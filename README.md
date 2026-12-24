@@ -141,3 +141,5 @@ nltk.download('punkt')
 - The camera access is necessary for the `take_picture()` function to work correctly.
 - Be cautious when using the "shut down" command, as it will immediately shut down your system without further confirmation.
 - This code is designed for educational purposes and may require additional error handling and improvements for production use.
+
+More of my work: [projects](https://ghoshsrinjoy.github.io/projects/) and [machine learning playgrounds](https://ghoshsrinjoy.github.io/spaces/) that run in your browser.
