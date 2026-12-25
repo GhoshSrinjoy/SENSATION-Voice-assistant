@@ -2,8 +2,8 @@
 
 # 🗣️ SENSATION – Voice Assistant  
 
-A fully offline, Python-based **voice-controlled assistant** that listens, speaks, and acts.  
-It tells you the time, your location, takes photos, shuts down your system, and more , all without an internet connection.  
+An offline, Python-based **voice-controlled assistant** that listens, speaks, and acts.  
+It tells you the time, your location, takes photos, shuts down your system, and more. Only your location needs the internet: it comes from ipapi.co.  
 
 Powered by **Vosk** for speech recognition and **pyttsx3** for text-to-speech, Sensation turns your Python environment into a smart, privacy-first voice companion.  
 
@@ -89,19 +89,21 @@ python build.py
 Alternatively, You can install the required dependencies using pip:
 
 ```
-pip install opencv-python datetime requests psutil nltk sounddevice pyttsx3 geocoder vosk
+pip install opencv-python requests psutil nltk sounddevice pyttsx3 geocoder vosk
 ```
 
-Also, make sure to download the NLTK tokenizer data by running the following in your Python environment:
+Also, make sure to download the NLTK tokenizer data. `build.py` only gets `punkt`, but some versions of NLTK need `punkt_tab`:
 
-```python
-import nltk
-nltk.download('punkt')
 ```
+pip install nltk
+python -m nltk.downloader punkt punkt_tab
+```
+
+`build.py` starts the assistant right away, so do this and step 1 of the [setup](#setup) before you use it.
 
 ## Setup
 
-1. **Vosk Language Model**: To use the Vosk speech recognition model, you need to download the appropriate model for your language. Replace `"path/vosk-model-small-en-in-0.4"` in the code with the actual path to your Vosk language model. You can download the model for your language from the Vosk GitHub repository: https://github.com/alphacep/vosk-api/tree/master/model
+1. **Vosk Language Model**: Download `vosk-model-small-en-in-0.4` from https://alphacephei.com/vosk/models and unpack it in the folder of this project. For another language, download its model from the same page and change the name in line 22 of `Sensation1.py`.
 
 - Make sure you have up-to-date pip and python3 versions:
   **Python version**: 3.5-3.9
@@ -109,7 +111,7 @@ nltk.download('punkt')
 
 2. **Camera Access**: For taking pictures, the code uses OpenCV (`cv2`) to access the camera. Make sure you have a camera connected to your computer, and the OpenCV library is properly installed.
 
-3. **User Picture Folder**: In the `take_picture()` function, replace `"C:/Users/Pictures/Clicked pictures"` with the path where you want to save the captured pictures.
+3. **User Picture Folder**: In the `take_picture()` function, replace `"C:/Users/User_name/Pictures/Clicked pictures"` (line 100 of `Sensation1.py`) with the path where you want to save the captured pictures.
 
 ## How to Use
 
@@ -128,10 +130,10 @@ nltk.download('punkt')
 - `time`: Get the current time.
 - `date`: Get today's date.
 - `day`: Get the current day.
-- `position`, `address`, `location`, `where am i now`: Get your current location.
+- `position`, `address`, `location`: Get your current location. This needs the internet.
 - `picture`, `photo`, `selfie`, `shot`: Take a picture using the connected camera and save it.
 - `shut`, `down`, `turn`, `off`: Shut down the system. The assistant will ask for confirmation before proceeding.
-- `stop`: Stop the voice assistant and exit.
+- `Stop Sensation`: Stop the voice assistant and exit. This is the only command with the trigger word at the end.
 
 **Note**: The assistant is designed to recognize the specific trigger word "Sensation" followed by a valid command from the list above. If you encounter issues with command recognition, try speaking clearly and ensure that the command you want to execute is included in the list of supported commands.
 
@@ -139,7 +141,7 @@ nltk.download('punkt')
 
 - The Vosk language model is responsible for recognizing your voice commands. Please ensure you have the correct model loaded and it supports your language.
 - The camera access is necessary for the `take_picture()` function to work correctly.
-- Be cautious when using the "shut down" command, as it will immediately shut down your system without further confirmation.
+- Be cautious when using the "shut down" command. The assistant asks first, but after your "yes", your system shuts down at once. Save your work before.
 - This code is designed for educational purposes and may require additional error handling and improvements for production use.
 
 More of my work: [projects](https://ghoshsrinjoy.github.io/projects/) and [machine learning playgrounds](https://ghoshsrinjoy.github.io/spaces/) that run in your browser.
