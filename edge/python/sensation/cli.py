@@ -19,9 +19,11 @@ ABOUT = """Offline navigation for blind people, without any window.
   sensation-edge check                    what is this computer, and which level fits?
   sensation-edge setup                    installs the recommended level
   sensation-edge map bremen               loads an offline map of a region
+  sensation-edge way --from 53.076,8.807 pharmacy     the way to a place
   sensation-edge look picture.jpg         what is in this picture?
 
-While it runs, type a question and press Enter, for example: where am I. An empty line asks what is in front of you.
+While it runs, type a question and press Enter, for example: where am I, or: take me to the nearest pharmacy.
+An empty line asks what is in front of you.
 It never says that a way is free or that you can cross. Keep using your cane, your dog and your ears."""
 
 
@@ -71,7 +73,9 @@ def run(args):
     from .voice import Voice, system_voice
 
     config = install.Config.load()
-    if config is None or not config.ready:
+    if args.camera == "none" and not (config and config.ready):
+        config = config or install.Config()  # the map alone needs no setup
+    elif config is None or not config.ready:
         config = install.setup(yes=not sys.stdin.isatty(), say=_say)
     elif config.level != "core" and config.machine != probe(install.home()).key():
         _note("This computer has changed since the setup. Please run: sensation-edge setup")
@@ -94,7 +98,7 @@ def run(args):
             elif e.level or e.kind == "problem":
                 _say(e.text)
 
-    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, calm=args.calm)
+    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, calm=args.calm, no_steps=args.no_steps)
     if path:
         _note(f"Map: {nav.guide.region}, {nav.guide.date}. {maps.CREDIT}")
     else:
@@ -194,6 +198,35 @@ def walk(args):
                 _say(json.dumps(dict(seconds=t, kind=n.kind, metres=n.metres, text=n.text)) if args.json else f"{t // 60}:{t % 60:02} {n.text}")
 
 
+def way(args):
+    """The way to a place, to look at it before the walk."""
+    from .walk import Fix, Guide, positions
+
+    with Guide(maps.choose(args.map) if args.map else _open_map(None, install.Config.load() or install.Config()) or maps.choose("")) as guide:
+        if args.start:
+            fix = Fix(*map(float, args.start.split(",")), 5.0)
+        else:
+            _note("I wait for a position.")
+            receiver = positions(args.gps)
+            fix = receiver.next(20)
+            receiver.close()
+            if fix is None:
+                raise install.SetupError(f"I have no position. {receiver.problem or ''} You can give one with --from, for example --from 53.0759,8.8072")
+        guide.update(fix)
+        found = guide.find(" ".join(args.to), 1)
+        if not found:
+            raise install.SetupError(f"I find nothing with the name {' '.join(args.to)} on this map.")
+        try:
+            text = guide.go(found[0], no_steps=args.no_steps)
+        except ValueError as e:
+            raise install.SetupError(str(e)) from e
+        if args.json:
+            return _say(json.dumps(dict(place=asdict(found[0]), text=text, turns=guide.turns, points=guide.way), ensure_ascii=False))
+        _say(text)
+        for metres, what in guide.turns:
+            _say(f"After {metres} meters: {what}.")
+
+
 def map_(args):
     if not args.name:
         there = maps.installed()
@@ -283,6 +316,7 @@ def main(argv=None):
     q.add_argument("--calm", action="store_true", help="the camera only says what is important")
     q.add_argument("--fps", type=int, default=12, help="most pictures in a second")
     q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+    q.add_argument("--no-steps", action="store_true", help="plan ways without steps if there are any")
     q.add_argument("--stay", action="store_true", help="go on when the input ends, for example as a service")
     add("check", check, "what is this computer, and which level fits? Changes nothing")
     q = add("setup", setup, "install the recommended level or another one", as_json=False)
@@ -300,6 +334,12 @@ def main(argv=None):
     q = add("walk", walk, "what would the map have said on a recorded walk?")
     q.add_argument("map")
     q.add_argument("walk", help="recording.gpx")
+    q = add("way", way, "the way to a place, to look at it before the walk")
+    q.add_argument("to", nargs="+", help="a kind of place, a name or an address")
+    q.add_argument("--from", dest="start", metavar="LAT,LON", help="where to start. Without it, the receiver is asked")
+    q.add_argument("--gps", default="auto", help="the receiver, as for run")
+    q.add_argument("--map", help="name of a region or a map file")
+    q.add_argument("--no-steps", action="store_true", help="leave out steps if there is another way")
     q = add("ask", ask, "what does a sentence mean? Nothing is carried out")
     q.add_argument("text", nargs="*", help="without it, one sentence in each line of the input")
     q = add("bench", bench, "how fast is this setup?")

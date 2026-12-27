@@ -6,6 +6,7 @@
 It tells what the map expects and what the camera recognizes. It never tells that a way is free or that somebody can
 cross. If the camera, the position or the light fails, it says so, because silence must not sound like safety."""
 
+import json
 import queue
 import re
 import statistics
@@ -13,12 +14,13 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 from . import install, walk
 from .camera import Camera, Pictures, now_ms
 from .core import Proposal, Sensation
 from .questions import Eye
-from .scene import Scene, thing
+from .scene import THINGS, Scene, thing
 from .voice import Voice
 
 # Milliseconds on, off, on, ... for a phone or a vibrating belt.
@@ -26,8 +28,12 @@ PATTERNS = {3: (180, 60, 180, 60, 180), 2: (220,), 1: (), 0: ()}
 CANNOT = "I cannot tell whether the way is free or whether you can cross. Please use your cane, your dog, your ears or ask somebody."
 HELP = (
     "You can ask: What is in front of me? What comes next? Where am I? What is around me? "
-    "Find the door. Stop looking. Read the text. What time is it? Repeat. Be quiet. Go on."
+    "Where is the nearest pharmacy? Take me there. Take me to Main Street 7. How far is it? Stop the route. "
+    "Remember this place as home. Take me home. Take me back. "
+    "Find a chair. Stop looking. Read the text. What time is it? Repeat. Be quiet."
 )
+NO_MAP = "I have no map. Load one with: sensation-edge map, and the name of your region."
+NO_POSITION = "I have no position yet."
 
 
 @dataclass(frozen=True)
@@ -51,16 +57,8 @@ class Event:
         return {k: v for k, v in asdict(self).items() if v not in (None, "", ())}
 
 
-_FIND = [
-    re.compile(p, re.IGNORECASE)
-    for p in (
-        r"^(?:please )?(?:help me )?(?:find|look for|search for|search|guide me to|lead me to|take me to)\s+(?:(?:the|a|an|my|some|any|next|nearest)\s+)*(.+?)[.?!]*$",
-        r"^(?:where is|where's|where are)\s+(?:(?:the|a|an|my|some|any|next|nearest)\s+)*(.+?)[.?!]*$",
-        r"^(?:bitte )?(?:finde|suche|such|zeig mir|bring mich zu[rm]?|führe mich zu[rm]?|führ mich zu[rm]?)\s+(?:(?:mir|die|der|das|den|dem|eine?[nmr]?|meine?[nmr]?|nächste[nrsm]?)\s+)*(.+?)[.?!]*$",
-        r"^(?:wo ist|wo sind|wo gibt es)\s+(?:(?:hier|die|der|das|den|dem|eine?[nmr]?|meine?[nmr]?|nächste[nrsm]?)\s+)*(.+?)[.?!]*$",
-    )
-]
-_GERMAN = {
+# What people call the things that a camera can find, in both languages.
+_CALLED = {
     "tür": "door", "türe": "door", "ausgang": "door", "eingang": "door", "exit": "door", "entrance": "door", "treppe": "stairs", "stufen": "stairs",
     "steps": "stairs", "staircase": "stairs", "rolltreppe": "escalator", "aufzug": "elevator", "fahrstuhl": "elevator", "lift": "elevator",
     "bank": "bench", "sitzbank": "bench", "stuhl": "chair", "sitzplatz": "chair", "seat": "chair", "empty seat": "chair", "hocker": "stool",
@@ -80,13 +78,50 @@ _SAFETY = re.compile(
 )
 
 
+_NO_STEPS = re.compile(r"\s+(without (any )?(steps|stairs)|ohne (treppen?|stufen))$")
+# The camera knows these too, but the map knows them farther away. A bank can also be one for sitting, in German.
+_ON_THE_MAP = {"toilet", "elevator", "taxi", "train", "bus", "bus stop", "bank"}
+_SIDES = {"ahead": "ahead", "behind you": "behind you", "left": "to your left", "right": "to your right"}
+
+
+class SavedPlaces:
+    """Places that somebody has named, such as home. They lie in one file on this computer and nowhere else."""
+
+    def __init__(self, path):
+        self._path = Path(path)
+        try:
+            self._all = {str(k): (float(v[0]), float(v[1])) for k, v in json.loads(self._path.read_text("utf8")).items()}
+        except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+            self._all = {}
+
+    def __iter__(self):
+        return iter(self._all)
+
+    def get(self, name) -> "walk.Place | None":
+        at = self._all.get(name)
+        return walk.Place(name, *at) if at else None
+
+    def set(self, name, at):
+        """at is latitude and longitude, or None to forget the place."""
+        if at is None:
+            self._all.pop(name, None)
+        else:
+            self._all[name] = at
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        part = self._path.with_suffix(".part")
+        part.write_text(json.dumps(self._all, ensure_ascii=False, indent=1), "utf8")
+        part.replace(self._path)
+
+
 class Navigator:
     """Runs camera, positions and voice on threads of their own. Everything that it says arrives as an Event."""
 
-    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, voice=None, on_event=None, fps=12, view_degrees=65.0, calm=False, eye=None):  # fmt: skip
+    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, voice=None, on_event=None, fps=12, view_degrees=65.0, calm=False, eye=None, places=None, no_steps=False):  # fmt: skip
         """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
         detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
-        voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera."""
+        voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera.
+        places: the file for named places, usually places.json in the data folder.
+        no_steps: plan ways without steps if there are any."""
         self.config = config or install.Config.load() or install.Config()
         self.guide = walk.Guide(map) if map else None
         self.session, self.scene, self._scene_form = Sensation(), None, None
@@ -99,6 +134,8 @@ class Navigator:
         self._events, self._lock = queue.Queue(maxsize=1000), threading.RLock()
         self._stop, self._threads = threading.Event(), []
         self._said, self._guiding, self._yaw, self._last_fix = "", True, None, None
+        self.places = SavedPlaces(places or install.home() / "places.json")
+        self._fix, self._start, self._found, self._no_steps = None, None, None, no_steps
         self._shot, self._wanted, self._late = None, None, False
         self.latency = deque(maxlen=200)  # milliseconds from the picture to its sentence
         self.looked, self.dropped = 0, 0
@@ -172,14 +209,20 @@ class Navigator:
     def fix(self, fix: walk.Fix):
         """A new position, from the receiver or from your own program."""
         with self._lock:
-            self._last_fix = time.monotonic()
+            self._last_fix, self._fix = time.monotonic(), fix
+            if self._start is None and fix.accuracy < 20:
+                self._start = walk.Place("the start", fix.lat, fix.lon)
             if self.guide is None:
                 return
             news = self.guide.update(fix)
         for n in news:
-            if self._guiding or n.kind == "position":
-                level = 2 if n.kind in ("crossing", "steps", "rails", "position") else 1
-                self._emit(Event("map", n.text + self._confirmed(n), level, pattern=PATTERNS[level], detail=n.kind))
+            if self._guiding or n.kind in ("position", "turn", "route", "arrival"):
+                level = 2 if n.kind in ("crossing", "steps", "rails", "position", "turn", "route", "arrival") else 1
+                more = self._confirmed(n)
+                if n.kind == "arrival" and self._camera_name("door"):
+                    self._look_for("door")
+                    more = " The camera looks for a door now."
+                self._emit(Event("map", n.text + more, level, n.degrees, PATTERNS[level], n.kind))
 
     def _confirmed(self, n) -> str:
         """The camera can add what it sees right now. If it sees nothing, nothing is said about it."""
@@ -320,9 +363,6 @@ class Navigator:
             return answer("", 0)
         if _SAFETY.search(text):
             return answer(CANNOT)
-        for p in _FIND:
-            if m := p.match(text):
-                return self._find(m[1].strip())
         if re.match(r"^(stop looking|stop searching|cancel|never ?mind|hör auf zu suchen|abbrechen)\b", text, re.IGNORECASE):
             self._look_for(None)
             return answer("I stopped looking.")
@@ -330,6 +370,17 @@ class Navigator:
             return answer("That was too long for me.")
         p = self.session.route(text)
         match p.tool:
+            case "find":
+                return self._find(p.argument)
+            case "goto":
+                return self._go(p.argument)
+            case "far":
+                with self._lock:
+                    return answer(self.guide.rest() if self.guide else NO_MAP)
+            case "leave":
+                return self._leave()
+            case "remember" | "forget" | "places":
+                return self._remember(p.tool, p.argument)
             case "look":
                 if self.eye and re.search(r"\b(describe|beschreib\w*)\b", text, re.IGNORECASE):
                     return self._picture(None)
@@ -346,7 +397,9 @@ class Navigator:
             case "ahead" | "next" | "around" if self.pictures is not None:
                 return answer(self._now())
             case "ahead" | "next" | "around" | "where":
-                return answer("I have no map. Load one with: sensation-edge map, and the name of your region.")
+                return answer(NO_MAP)
+            case "guideoff" if self.guide and self.guide.way:
+                return self._leave()
             case "guideon" | "guideoff":
                 self._guiding = p.tool == "guideon"
                 return answer("I announce what the map expects." if self._guiding else "The map is quiet now. The camera still warns.")
@@ -392,18 +445,95 @@ class Navigator:
             if self.scene is not None:
                 self.scene.look_for(name)
 
-    def _find(self, words) -> Event:
-        name = _GERMAN.get(words.lower(), words.lower())
+    def _camera_name(self, words) -> str | None:
+        """What the camera calls this thing, if it can find it."""
         names = {t.name for t in self.scene.things} if self.scene else set()
-        known = next((n for n in (name, name.removesuffix("s"), thing(name).name) if n in names), None)
+        name = _CALLED.get(words, words)
+        return next((n for n in (name, name.removesuffix("s"), thing(name).name) if n in names), None)
+
+    @staticmethod
+    def _on_the_map(words) -> bool:
+        """Doors and chairs are looked for with the camera only, whether there is one or not."""
+        name = _CALLED.get(words, words)
+        if words in _ON_THE_MAP or name in _ON_THE_MAP:
+            return True
+        return words not in _CALLED and not any(n in THINGS for n in (name, name.removesuffix("s")))
+
+    def _find(self, words) -> Event:
+        """The camera looks for things that are here, and the map for places that are farther away."""
+        answer = lambda t, **more: Event("answer", t, 2, **more)
+        known, places, on_the_map = self._camera_name(words), [], self._on_the_map(words)
+        if self.guide and self._fix and on_the_map:
+            with self._lock:
+                places = self.guide.find(words, 3)
         if known:
             self._look_for(known)
-            return Event("answer", f"I am looking for the {known}. Turn slowly. Say stop looking to end this.", 2)
+        if places:
+            self._found = places[0]
+            all_ = [f"{p}, {_about(p.metres)} {_SIDES.get(p.direction, 'to the ' + p.direction)}" for p in places]
+            text = f"{all_[0]}. {''.join(f'Then {a}. ' for a in all_[1:])}To go to {'the first one' if places[1:] else 'it'}, say: take me there."
+            text = text[0].upper() + text[1:] if places[0].exact else f"I find nothing with the name {words}, but this: {text}"
+            return answer(text + (f" The camera looks for a {known} too." if known else ""), detail="places")
+        if known:
+            return answer(f"I am looking for the {known}. Turn slowly. Say stop looking to end this.")
         if self.eye and self._shot is not None:
             return self._picture(f"Where in the picture is the {words}? Say left, right or middle.")
+        if self.guide and on_the_map and self._fix:
+            return answer(f"I find nothing with the name {words} on the map.")
         if self.scene is None:
-            return Event("answer", self._now(), 2)
-        return Event("answer", f"I do not know how to recognize {words}.", 2)
+            return answer(NO_POSITION if self.guide and on_the_map else self._now())
+        return answer(f"I do not know how to recognize {words}." + (" Without a position I cannot look on the map either." if self.guide and on_the_map else ""))
+
+    def _go(self, words) -> Event:
+        """Plans the way to a place. No words mean the one that was found last."""
+        answer = lambda t: Event("answer", t, 2, detail="route")
+        plain = _NO_STEPS.sub("", words)
+        if plain and self.places.get(plain) is None and not self._on_the_map(plain):
+            return self._find(plain)
+        if self.guide is None:
+            return self._find(plain) if self._camera_name(plain) else answer(NO_MAP)
+        with self._lock:
+            if self._fix is None:
+                return answer(NO_POSITION)
+            place = self.places.get(plain) or (self._start if plain == "start" else None if plain else self._found)
+            if place is None and plain == "home":
+                return answer("I do not know where your home is. When you are there, say: remember this place as home.")
+            if place is None and not plain:
+                return answer("Which place? Say for example: take me to the nearest pharmacy.")
+            place = place or next(iter(self.guide.find(plain, 1)), None)
+            if place is None:
+                return answer(f"I find nothing with the name {plain} on the map.")
+            self._found = place
+            if not place.exact and plain:
+                return answer(f"I find nothing with the name {plain}. Do you mean {place}, {_about(place.metres)} away? Then say: take me there.")
+            try:
+                return answer(self.guide.go(place, no_steps=self._no_steps or plain != words))
+            except ValueError as e:
+                return answer(str(e))
+
+    def _leave(self) -> Event:
+        with self._lock:
+            going = bool(self.guide and self.guide.way)
+            if going:
+                self.guide.leave()
+        text = "I stopped the way. The map still announces what comes." if going else "I am not guiding you to a place."
+        return Event("answer", text, 2, detail="route")
+
+    def _remember(self, tool, name) -> Event:
+        answer = lambda t: Event("answer", t, 2, detail="places")
+        if tool == "places":
+            return answer(f"I know these places: {', '.join(self.places)}." if list(self.places) else "You have not saved a place. Say for example: remember this place as home.")
+        if tool == "forget":
+            there = self.places.get(name) is not None
+            if there:
+                self.places.set(name, None)
+            return answer(f"I have forgotten {name}." if there else f"I know no place with the name {name}.")
+        if self._fix is None or time.monotonic() - self._last_fix > 10:
+            return answer(NO_POSITION)
+        if self._fix.accuracy > 30:
+            return answer("The position is too inaccurate now. Please try it again outside.")
+        self.places.set(name, (self._fix.lat, self._fix.lon))
+        return answer(f"I remember this place as {name}. It can be wrong by {max(5, round(self._fix.accuracy / 5) * 5)} meters.")
 
     def _picture(self, question, read=False) -> Event:
         if self._shot is None:
@@ -423,4 +553,13 @@ class Navigator:
             latency_p95_ms=round(ages[len(ages) * 95 // 100]) if ages else None,
             position=self._last_fix is not None and time.monotonic() - self._last_fix < 5,
             looking_for=self._wanted,
+            going=self.guide.rest() if self.guide and self.guide.way else None,
         )
+
+
+def _about(metres) -> str:
+    """Distances as people say them."""
+    if metres >= 1000:
+        return f"{metres / 1000:.1f} kilometers"
+    step = 5 if metres < 100 else 10
+    return f"{max(5, round(metres / step) * step)} meters"

@@ -19,7 +19,7 @@ sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Navigator, Scene, Sensation, import_map, install, levels, maps, positions, thing
+from sensation import Fix, Guide, Navigator, Place, Scene, Sensation, import_map, install, levels, maps, positions, thing
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
 from sensation.runtime import Result
@@ -142,6 +142,26 @@ class Walking(unittest.TestCase):
             self.assertEqual([n.kind for n in said], ["position"])
             with self.assertRaises(ValueError):
                 g.update(Fix(float("nan"), 8.0))
+
+    def test_places_and_ways(self):
+        with Guide(MAP) as g:
+            with self.assertRaisesRegex(ValueError, "no position"):
+                g.find("pharmacy")
+            g.update(Fix(*position(2, -50), 4.0, 0.0))
+            for words, title in (("Apotheke", "Rose Pharmacy"), ("the nearest pharmacy", "Rose Pharmacy"), ("Main Street 7", "Main Street 7"), ("toilet", "the toilets"), ("Village School", "Village School"), ("bus stop", "bus stop Village Green")):
+                self.assertEqual(g.find(words)[0].title, title)
+            school = g.find("school")[0]
+            self.assertTrue(school.entrance and school.exact)  # the point is its main entrance
+            self.assertAlmostEqual(school.lat, position(-100, 120)[0], places=5)
+            self.assertEqual(g.find("moon base"), [])
+            text = g.go(g.find("bakery")[0])
+            self.assertRegex(text, r"^The way to Corner Bakery: 290 meters, about 5 minutes\. First 150 meters along Main Street, then turn right into Mill Lane\.")
+            self.assertEqual([t for _, t in g.turns], ["turn right into Mill Lane", "Corner Bakery"])
+            self.assertGreater(len(g.way), 2)
+            g.leave()
+            self.assertEqual((g.way, g.turns), ([], []))
+            self.assertIn("one flight of steps", g.go(Place("the garden", *position(0, 300))))
+        self.assertRegex(run("way", "--map", MAP, "--from", "{:.6f},{:.6f}".format(*position(2, -50)), "bakery"), "After 1(49|50) meters: turn right into Mill Lane.")
 
     def test_wrong_files(self):
         bad = Path(FOLDER.name) / "bad.map"
@@ -381,6 +401,51 @@ class Speaking(unittest.TestCase):
         v.close()
 
 
+class Going(unittest.TestCase):
+    """From a spoken wish to the last turn, with the map alone."""
+
+    def test_the_way_to_a_place(self):
+        with tempfile.TemporaryDirectory() as folder, Navigator(map=MAP, config=install.Config(), places=Path(folder) / "places.json") as nav:
+            said = []
+            nav._on_event = said.append
+            self.assertIn("no position", nav.ask("Where is the pharmacy?").text)
+            walk_ = list(up_the_street(start=-60, end=170))
+            nav.fix(walk_[0])
+            self.assertIn("do not know where your home is", nav.ask("Take me home").text)
+            self.assertIn("remember this place as home", nav.ask("Hier wohne ich").text)
+            self.assertIn("Which place", nav.ask("Take me there").text)
+            found = nav.ask("Where is the nearest bakery?").text
+            self.assertRegex(found, "^Corner Bakery, 2[12]0 meters to the northeast. To go to it, say: take me there")
+            way = nav.ask("Take me there").text
+            self.assertIn("then turn right into Mill Lane", way)
+            self.assertIn("Corner Bakery", nav.state()["going"])
+            self.assertIn("Still", nav.ask("How far is it?").text)
+            for f in walk_[1:]:
+                nav.fix(f)
+                if any(e.text.startswith("Now turn right into Mill Lane") for e in said):
+                    break
+            turn = next(e for e in said if e.text.startswith("Now turn right"))
+            self.assertTrue(60 < turn.degrees < 120 and turn.level == 2 and turn.pattern)
+            # Whoever does not turn hears it, and gets a new way.
+            for f in walk_[walk_.index(f) + 1 :]:
+                nav.fix(f)
+            self.assertTrue(any("You have left the way" in e.text for e in said), [e.text for e in said])
+            self.assertIn("stopped the way", nav.ask("Stop the route").text)
+            self.assertIn("not guiding you", nav.ask("Wie weit ist es noch?").text)
+            self.assertIn("The way to home", nav.ask("Bring mich nach Hause").text)
+            self.assertIn("The way to the start", nav.ask("Take me back").text)
+            self.assertIn("find nothing", nav.ask("Take me to the moon base").text)
+            self.assertIn("home", nav.ask("Which places do you know?").text)
+            # A door is looked for with the camera and never on the map, and there is no camera here.
+            self.assertEqual(nav.ask("Where is the door?").text, "I have no camera.")
+            self.assertIn("Do you mean Rose Pharmacy", nav.ask("Take me to Rose Pharmacie").text)
+            self.assertIn("The way to Rose Pharmacy", nav.ask("Take me there").text)
+            self.assertIn("I have forgotten home", nav.ask("Forget the place home").text)
+        again = Navigator(map=MAP, config=install.Config(), places=Path(FOLDER.name) / "nothing.json")
+        self.assertEqual(list(again.places), [])
+        again.close()
+
+
 @unittest.skipIf(numpy is None, "needs numpy")
 class Together(unittest.TestCase):
     """The whole way with invented pictures and a detector that knows what is in them."""
@@ -429,6 +494,7 @@ class Together(unittest.TestCase):
             self.assertIn("Door", nav.ask("What is in front of me?").text)
             self.assertIn("looking for the door", nav.ask("Finde die Tür").text)
             self.assertIn("do not know how to recognize", nav.ask("Find the unicorn").text)
+            self.assertIn("no position", nav.ask("Take me to the bakery").text)
 
             for _ in range(60):  # a hand on the lens is not an empty street
                 self.pictures.put(numpy.zeros_like(street), now_ms())

@@ -24,13 +24,36 @@ class News:
     """Something that the map expects ahead. A map can be out of date, and a position is off by some metres.
 
     kind is crossing, steps, rails, stop, bollard, gate, barrier, lift, junction, works, street or position.
-    look says what a camera could confirm: crossing, steps or nothing. places are the points on the map."""
+    On the way to a place it can also be turn, route or arrival.
+    look says what a camera could confirm: crossing, steps or nothing. places are the points on the map.
+    degrees says where to turn on the way to a place, negative is left."""
 
     kind: str
     text: str
     metres: float | None = None
     look: str = ""
     places: tuple[tuple[float, float], ...] = ()
+    degrees: float | None = None
+
+
+@dataclass(frozen=True)
+class Place:
+    """A place on the map. title is how it is said. direction is ahead, left, right, behind you, or north without a heading.
+    exact is False if only a part of the words fits or the name is written differently. Then it is better to ask back."""
+
+    title: str
+    lat: float
+    lon: float
+    name: str = ""
+    what: str = ""
+    metres: float = 0.0
+    direction: str = ""
+    street: str = ""
+    entrance: bool = False
+    exact: bool = True
+
+    def __str__(self):
+        return self.title
 
 
 class Guide(Handle):
@@ -61,9 +84,9 @@ class Guide(Handle):
             lines = n.text(n.guide_text, self._handle).splitlines() if count else []
         out = []
         for line in lines:
-            kind, metres, look, places, text = line.split("\t")
+            kind, metres, look, places, degrees, text = line.split("\t")
             points = tuple(tuple(map(float, p.split(","))) for p in places.split())
-            out.append(News(kind, text, float(metres) if metres else None, look, points))
+            out.append(News(kind, text, float(metres) if metres else None, look, points, float(degrees) if degrees else None))
         return out
 
     def facing(self, degrees: float):
@@ -82,6 +105,51 @@ class Guide(Handle):
     def around(self) -> str:
         """What is around me?"""
         return self._ask(3)
+
+    def find(self, words: str, most: int = 5) -> list[Place]:
+        """Places for a kind ("pharmacy", "Apotheke"), a name or an address, the best first. Needs a position first."""
+        data = words.encode()
+        with self._lock:
+            count = n.guide_find(self._active(), data, len(data), most)
+            text = n.text(n.guide_text, self._handle)
+        if count < 0:
+            raise ValueError(text or "These words cannot be used.")
+        out = []
+        for line in text.splitlines():
+            title, name, what, metres, direction, lat, lon, street, door, exact = line.split("\t")
+            out.append(Place(title, float(lat), float(lon), name, what, float(metres), direction, street, door == "1", exact == "1"))
+        return out
+
+    def go(self, place: Place, no_steps: bool = False) -> str:
+        """Plans the way to a place and returns it in some sentences. The next positions then also bring its turns.
+
+        It is what the map suggests, not a promise that the way is free. ValueError if there is no way."""
+        name, street = place.title.encode(), place.street.encode()
+        with self._lock:
+            code = n.guide_go(self._active(), place.lat, place.lon, name, len(name), street, len(street), int(no_steps) | 2 * place.entrance)
+            text = n.text(n.guide_text, self._handle)
+        if code < 0:
+            raise ValueError(text or f"Not a place: {place}")
+        return text
+
+    def leave(self):
+        """Ends the way to a place."""
+        with self._lock:
+            n.guide_leave(self._active())
+
+    def rest(self) -> str:
+        """How far is it, and what is the next turn?"""
+        return self._ask(6)
+
+    @property
+    def way(self) -> list[tuple[float, float]]:
+        """The points of the way that is being followed, or nothing."""
+        return [tuple(map(float, p.split(","))) for p in self._ask(7).split()]
+
+    @property
+    def turns(self) -> list[tuple[int, str]]:
+        """What to do on this way: metres from its start and the instruction. The last one is the place itself."""
+        return [(int(m), text) for m, text in (line.split("\t") for line in self._ask(8).splitlines())]
 
     @property
     def region(self) -> str:

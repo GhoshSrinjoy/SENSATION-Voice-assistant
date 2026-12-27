@@ -3,6 +3,7 @@
 Offline navigation for blind people. It is a program without any window, and a Python package for your own programs.
 
 * **Position and map:** a GPS receiver and an offline map announce crossings, traffic lights, steps, rails, bollards, stops and streets before you reach them.
+* **Destinations:** say "Take me to the nearest pharmacy" or "Take me to Main Street 7". It plans the way on foot and announces every turn.
 * **Camera:** it names people, vehicles and obstacles with their direction and distance, and warns when something comes closer.
 * **Language:** ask in English or German, for example "Where am I?", "What comes next?", "What is in front of me?" or "Find a chair".
 
@@ -57,7 +58,30 @@ Then type a question and press Enter. An empty line asks what is in front of you
 | `sensation-edge walk bremen walk.gpx` | what would the map have said on this walk? |
 | `sensation-edge bench` | how fast is this setup? |
 
-It also says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures, or a computer that has become too slow.
+### Go to a place
+
+Ask in English or German. Everything happens on the map in your computer, so nobody learns where you want to go.
+
+| You say | What happens |
+|---|---|
+| "Where is the nearest bus stop?" | up to three places with their distance and direction |
+| "Take me there", "Take me to Main Street 7", "Bring mich zum Bahnhof" | it plans the way and announces every turn twice, some meters before and at the corner |
+| "Take me to the station without steps" | another way, if there is one. `--no-steps` does that always |
+| "How far is it?" | the rest of the way and the next turn |
+| "Stop the route" | it only announces what comes, as before |
+| "Remember this place as home", "Take me home", "Take me back" | your own places are in one file on your computer. "Back" is where you started |
+
+An answer sounds like this:
+
+> The way to station Bremen Hauptbahnhof: 1100 meters, about 18 minutes. First 90 meters along Am Markt, then turn right into Sögestraße.
+
+It prefers paths, pavements and crossings with a traffic light to short cuts over busy roads, and it says how many flights of steps and how many busy roads without a known traffic light are on the way. If you leave the way, it notices that after about 30 meters and plans a new one. `sensation-edge way --from 53.0759,8.8072 Hauptbahnhof` shows a way before you walk it.
+
+This is what the map suggests. It does not know building sites, parked cars or locked gates, and at the end you are near the place and not at its door.
+
+### When something is missing
+
+It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures, or a computer that has become too slow.
 
 ### Connect it to another program
 
@@ -94,12 +118,14 @@ with Sensation() as s:
 with Guide("bremen.map") as guide:
     for news in guide.update(Fix(53.0759, 8.8072, accuracy=5.0, time=0.0)):
         print(news.kind, news.metres, news.text)
+    place = guide.find("pharmacy")[0]  # its name, position, distance and direction
+    print(guide.go(place))             # from now on, update also returns the turns
 ```
 
 * `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
 * `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
 * `Scene` turns these tracks into sentences: direction, distance, time until contact.
-* `Guide` knows the map, `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
+* `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
 * `sensation.vision.Detector` runs a model with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
 
 For phones and devices without Python, `cargo build --release --lib` makes a native library with the interface in [sensation.h](include/sensation.h). Rust programs can use the crate directly.
@@ -114,16 +140,18 @@ For phones and devices without Python, `cargo build --release --lib` makes a nat
 | small | standard | 512 | 85.8 |
 | nano | light | 512 | 77.8 |
 
+**Finding the way.** 450 random pairs of addresses in Bremen, Hamburg and Liechtenstein: it found a way for each one, in 3 milliseconds usually and in 27 at most. For 50 of them in Bremen, an [independent route service](https://routing.openstreetmap.de) for people on foot planned ways of the same length (median 0.99, nine of ten between 0.88 and 1.08). On 99 pieces of recorded walks, each about 600 meters long, it guided to the end 97 times, and twice the map had no way there. The turns were tried with simulated positions that are wrong by 4 meters: "now" came 9 meters before the corner (median, nine of ten between 2 and 16).
+
 **Understanding commands.** Sentences that were not used for training. "Other" counts sentences that got a wrong tool. The rest was answered with a question or left out.
 
 | Test | Sentences | Right | Other |
 |---|---:|---:|---:|
-| Requests from [CLINC150](https://github.com/clinc/oos-eval), English | 284 | 79.6% | 1.1% |
-| Questions of blind people about their pictures, [VizWiz](https://vizwiz.org), English | 2,116 | 71.5% | 2.9% |
-| Time, alarms and volume from [MASSIVE](https://github.com/alexa/massive), German | 215 | 55.3% | 6.0% |
-| Sentences about something else, English | 5,299 | 88.3% | 11.7% |
+| Requests from [CLINC150](https://github.com/clinc/oos-eval), English | 284 | 79.6% | 1.4% |
+| Questions of blind people about their pictures, [VizWiz](https://vizwiz.org), English | 2,116 | 71.1% | 3.6% |
+| Time, alarms and volume from [MASSIVE](https://github.com/alexa/massive), German | 215 | 55.3% | 7.0% |
+| Sentences about something else, English | 5,299 | 86.5% | 13.5% |
 
-On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. One sentence takes about 10 microseconds.
+On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. So do requests for places: the program knows about 340 ways to begin them and words for 150 kinds of places. One sentence takes about 10 microseconds.
 
 **Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090. The time counts from the picture of the camera to the decision what to say.
 

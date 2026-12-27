@@ -79,7 +79,9 @@ class Sensation(Handle):
             return n.width(self._active())
 
     def route(self, text: str) -> Proposal:
-        """The tool that an English or German sentence asks for. Nothing is carried out."""
+        """The tool that an English or German sentence asks for. Nothing is carried out.
+
+        The argument is a time, a program or a place: "Take me to the nearest pharmacy" gives goto and pharmacy."""
         data = text.encode()
         out = n.Proposal()
         with self._lock:

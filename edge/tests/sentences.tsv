@@ -117,3 +117,42 @@ en	guideon	Start the navigation
 en	guideon	Start guiding me
 de	guideon	Schalte die Navigation ein
 de	guideon	Navigation an
+en	goto	Take me to the nearest pharmacy
+en	goto	Can you take me to the train station, please?
+en	goto	How do I get to Main Street 7?
+en	goto	Go to the next bus stop
+en	goto	Take me there
+en	goto	Take me home
+en	goto	Take me back to where I started
+en	find	Where is the nearest supermarket?
+en	find	Is there a toilet near me?
+en	find	Find the door
+en	find	Help me find a chair
+en	find	How far is Baker Street?
+en	remember	Remember this place as home
+en	places	Which places do you know?
+en	forget	Forget the place doctor
+en	far	How far is it?
+en	far	When do I turn?
+en	leave	Stop the route
+en	ahead	How far is the next junction?
+en	next	Go to the next song
+en	alarms	Is there an alarm for six on Monday?
+de	goto	Bring mich zur nächsten Apotheke
+de	goto	Könntest du mich bitte zum Bahnhof führen?
+de	goto	Wie komme ich zur Osterstraße 12?
+de	goto	Bring mich hin
+de	goto	Bring mich nach Hause
+de	goto	Ich möchte zum Rathaus
+de	find	Wo ist die nächste Haltestelle?
+de	find	Gibt es hier eine Toilette?
+de	find	Finde die Tür
+de	find	Hilf mir, die Treppe zu finden
+de	remember	Merke dir diesen Ort als Arzt
+de	remember	Hier wohne ich
+de	places	Welche Orte kennst du?
+de	far	Wie weit ist es noch?
+de	far	Wo muss ich abbiegen?
+de	leave	Beende die Route
+de	ahead	Wie weit ist es noch bis zur nächsten Kreuzung?
+de	desktop	Zeig mir den Desktop

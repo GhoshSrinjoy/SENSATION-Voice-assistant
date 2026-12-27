@@ -1,6 +1,6 @@
 # SENSATION
 
-SENSATION is an offline voice assistant for blind people. The desktop application can listen, speak, read text, describe pictures, set alarms and control a computer. The [SENSATION Edge package](edge/README.md) is the part for walking, without any window: an offline map with GPS, a camera that names things and warns when they come closer, and questions in English and German. It installs with pip and also works inside other programs.
+SENSATION is an offline voice assistant for blind people. The desktop application can listen, speak, read text, describe pictures, set alarms and control a computer. The [SENSATION Edge package](edge/README.md) is the part for walking, without any window: an offline map with GPS that also leads to a place, a camera that names things and warns when they come closer, and questions in English and German. It installs with pip and also works inside other programs.
 
 Start in practice mode. Speech recognition and model predictions can be wrong. Nothing in here can know whether a way is free or whether you can cross a street, and the warnings of the camera have not been tested on real walks yet.
 

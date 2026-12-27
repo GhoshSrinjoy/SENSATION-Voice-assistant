@@ -56,7 +56,7 @@ pub(crate) fn normal(s: &str) -> String {
 }
 
 /// Sentences that always work, whatever the model thinks of them.
-fn phrases() -> HashMap<&'static str, &'static str> {
+pub(crate) fn phrases() -> HashMap<&'static str, &'static str> {
     include_str!("phrases.txt")
         .lines()
         .filter_map(|l| l.split_once(" = "))
@@ -490,7 +490,7 @@ fn action(t: &str) -> &'static str {
     }
 }
 
-fn polite(n: &str) -> &str {
+pub(crate) fn polite(n: &str) -> &str {
     let mut s = n
         .strip_prefix("okay ")
         .or_else(|| n.strip_prefix("um "))
@@ -507,6 +507,8 @@ fn polite(n: &str) -> &str {
         "kannst du bitte ",
         "kannst du ",
         "können sie bitte ",
+        "könntest du bitte ",
+        "könntest du ",
         "könnten sie bitte ",
         "könnten sie ",
     ] {
