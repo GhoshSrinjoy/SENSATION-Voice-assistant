@@ -1,0 +1,226 @@
+"""Runs a model on the fastest part of this computer, after checking that it gives the same results there.
+
+Speed alone is not enough. A graphics driver can be fast and find nothing, and then a street looks empty.
+So every way of running a model has to find the same things as the plain processor before it is used."""
+
+import importlib
+import importlib.util
+import json
+import subprocess
+import sys
+import time
+import zlib
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Backend:
+    name: str
+    title: str
+    module: str = ""  # Python module of the plug-in
+    needs: str = ""  # what pip has to install for it
+    kind: str = ""  # CPU, GPU or NPU
+    megabytes: int = 0
+
+
+# Exact versions of the plug-ins, because one release worked here and the next one did not.
+BACKENDS = {
+    b.name: b
+    for b in (
+        Backend("cpu", "the processor"),
+        Backend("openvino", "the processor with OpenVINO", "onnxruntime_ep_openvino", "onnxruntime-ep-openvino==1.9.0", "CPU", 78),
+        Backend("openvino-gpu", "Intel graphics with OpenVINO", "onnxruntime_ep_openvino", "onnxruntime-ep-openvino==1.9.0", "GPU", 78),
+        Backend("openvino-npu", "the Intel neural processor", "onnxruntime_ep_openvino", "onnxruntime-ep-openvino==1.9.0", "NPU", 78),
+        Backend("webgpu", "graphics with WebGPU", "onnxruntime_ep_webgpu", "onnxruntime-ep-webgpu==0.5.0", "GPU", 14),
+        Backend(
+            "nvidia", "NVIDIA graphics", "onnxruntime_ep_nv_tensorrt_rtx", "onnxruntime-ep-nv-tensorrt-rtx-cu12==0.5.1", "GPU", 170
+        ),
+        Backend("cuda", "NVIDIA graphics with CUDA", kind="GPU"),
+        Backend("coreml", "Apple graphics and neural engine", kind="GPU"),
+    )
+}
+_BUILT_IN = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "coreml": "CoreMLExecutionProvider"}
+_registered = set()
+
+
+def installed() -> list[str]:
+    """The backends whose packages are there. Whether they work is another question, see measure()."""
+    if importlib.util.find_spec("onnxruntime") is None or importlib.util.find_spec("numpy") is None:
+        return []
+    import onnxruntime as ort
+
+    have = ort.get_available_providers()
+    return [b.name for b in BACKENDS.values() if (importlib.util.find_spec(b.module) if b.module else _BUILT_IN[b.name] in have)]
+
+
+def _devices(b: Backend):
+    import onnxruntime as ort
+
+    if not hasattr(ort, "register_execution_provider_library"):
+        raise RuntimeError("This version of onnxruntime is too old for plug-ins.")
+    plugin = importlib.import_module(b.module)
+    path = plugin.get_library_path()
+    if b.module not in _registered:
+        ort.register_execution_provider_library(plugin.get_ep_name(), path)
+        _registered.add(b.module)
+    mine = [d for d in ort.get_ep_devices() if d.ep_metadata.get("library_path") == path and d.device.type.name == b.kind]
+    # The fastest graphics processor first, as Windows sorts them.
+    return sorted(mine, key=lambda d: int(d.device.metadata.get("DxgiHighPerformanceIndex", 0)))
+
+
+def session(model, backend="cpu", *, sizes=None, threads=0, cache=None):
+    """Opens a model. sizes fixes named dimensions, which most graphics processors need.
+
+    cache is a folder where NVIDIA graphics keep the prepared model. The next start then takes half a second, not six."""
+    import onnxruntime as ort
+
+    b = BACKENDS[backend]
+    options = ort.SessionOptions()
+    options.log_severity_level = 4
+    for name, value in (sizes or {}).items():
+        options.add_free_dimension_override_by_name(name, value)
+    if threads:
+        options.intra_op_num_threads = threads
+    # Waiting in a loop for the next picture would cost battery and heat.
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    if not b.module:
+        provider = _BUILT_IN[backend]
+        if provider not in ort.get_available_providers():
+            raise RuntimeError(f"onnxruntime has no {provider} here.")
+        if backend == "cuda" and hasattr(ort, "preload_dlls"):
+            ort.preload_dlls()
+        settings = {"ModelFormat": "MLProgram"} if backend == "coreml" else {}
+        s = ort.InferenceSession(str(model), options, providers=[(provider, settings), "CPUExecutionProvider"][: 1 if backend == "cpu" else 2])
+        if provider not in s.get_providers():
+            raise RuntimeError(f"{b.title} cannot be used.")
+        return s
+    devices = _devices(b)
+    if not devices:
+        raise RuntimeError(f"There is no {b.kind} that {b.title} can use.")
+    settings = {}
+    if backend == "openvino" and threads:
+        # The number of threads above does not reach the plug-in.
+        settings["load_config"] = json.dumps({"CPU": {"INFERENCE_NUM_THREADS": str(threads)}})
+    ready = None
+    if backend == "nvidia" and cache:
+        folder = Path(cache)
+        folder.mkdir(parents=True, exist_ok=True)
+        version = devices[0].ep_metadata.get("version", "")
+        ready = folder / "-".join([Path(model).stem, *(str(v) for v in (sizes or {}).values()), version, ort.__version__ + ".onnx"])
+        settings["nv_runtime_cache_path"] = str(folder / "nvidia")
+    options.add_provider_for_devices(devices[:1], settings)
+    if ready is None:
+        return ort.InferenceSession(str(model), options)
+    if ready.exists() and ready.stat().st_mtime >= Path(model).stat().st_mtime:
+        try:
+            return ort.InferenceSession(str(ready), options)
+        except Exception:
+            pass  # made by another driver, so it is made again
+    ready.unlink(missing_ok=True)
+    options.add_session_config_entry("ep.context_enable", "1")
+    options.add_session_config_entry("ep.context_embed_mode", "1")
+    options.add_session_config_entry("ep.context_file_path", str(ready))
+    return ort.InferenceSession(str(model), options)
+
+
+@dataclass(frozen=True)
+class Result:
+    """How a model runs with one backend and one input size."""
+
+    backend: str
+    size: int
+    ok: bool = False
+    ms: float = 0.0  # median per picture, with preparation
+    p95: float = 0.0
+    cpu_ms: float = 0.0  # processor time per picture, a measure for heat and battery
+    load_s: float = 0.0
+    same: int = 0  # how many things of the reference it finds
+    total: int = 0
+    extra: int = 0  # how many it finds in addition
+    error: str = ""
+
+
+def pictures():
+    """The test pictures: a street crossing by Tony Alter (CC BY 2.0, flickr.com/photos/78428166@N00/4825346691),
+    also mirrored, darker and in part, so that a lucky hit is not enough."""
+    import numpy as np
+
+    a = np.frombuffer(zlib.decompress(Path(__file__).with_name("crossing.bin").read_bytes()), np.uint8).reshape(300, 400, 3)
+    return [a, a[:, ::-1], a // 2, a[60:270, 0:280], a[30:240, 120:400]]
+
+
+def compare(reference, found) -> tuple[int, int, int]:
+    """How many boxes are the same, how many there should be and how many are too many."""
+
+    def overlap(a, b):
+        w, h = min(a[4], b[4]) - max(a[2], b[2]), min(a[5], b[5]) - max(a[3], b[3])
+        if w <= 0 or h <= 0:
+            return 0.0
+        return w * h / ((a[4] - a[2]) * (a[5] - a[3]) + (b[4] - b[2]) * (b[5] - b[3]) - w * h)
+
+    # What the reference is not sure about may be missing or added without harm.
+    sure = [r for r in reference if r[1] >= 0.55]
+    same = sum(any(f[0] == r[0] and overlap(r, f) > 0.85 for f in found) for r in sure)
+    extra = sum(f[1] >= 0.6 and not any(f[0] == r[0] and overlap(r, f) > 0.7 for r in reference) for f in found)
+    return same, len(sure), extra
+
+
+def _measure(job):
+    """Runs in a process of its own and prints one line per size."""
+    from .vision import Detector
+
+    shots = pictures()
+    for size in job["sizes"]:
+        r = {"backend": job["backend"], "size": size}
+        try:
+            t = time.perf_counter()
+            d = Detector(job["model"], job["labels"], backend=job["backend"], size=size, threads=job["threads"], minimum=0.4)
+            found = [d(p, bgr=False) for p in shots]
+            r["load_s"] = round(time.perf_counter() - t, 2)
+            plain = d if job["backend"] == "cpu" else Detector(job["model"], job["labels"], size=size, threads=4, minimum=0.4)
+            for p, f in zip(shots, found):
+                same, total, extra = compare(plain(p, bgr=False), f)
+                r["same"], r["total"], r["extra"] = r.get("same", 0) + same, r.get("total", 0) + total, r.get("extra", 0) + extra
+            times, work, end = [], time.process_time(), time.perf_counter() + job["seconds"]
+            while time.perf_counter() < end or len(times) < 5:
+                t = time.perf_counter()
+                d(shots[len(times) % len(shots)], bgr=False)
+                times.append(1000 * (time.perf_counter() - t))
+            r["cpu_ms"] = round(1000 * (time.process_time() - work) / len(times), 1)
+            times.sort()
+            r["ms"], r["p95"] = round(times[len(times) // 2], 1), round(times[len(times) * 95 // 100], 1)
+            r["ok"] = r["total"] > 0 and r["same"] >= 0.95 * r["total"] and r["extra"] <= 0.05 * r["total"]
+        except Exception as e:
+            r["error"] = f"{type(e).__name__}: {e}"[:300]
+        print(json.dumps(r), flush=True)
+
+
+def measure(model, labels, backend, sizes, *, threads=0, seconds=1.0, wait=120) -> list[Result]:
+    """Speed and correctness of one backend, in a process of its own, so that a crash of a driver does no harm."""
+    job = dict(model=str(model), labels=list(labels), backend=backend, sizes=list(sizes), threads=threads, seconds=seconds)
+    out, error = "", ""
+    try:
+        done = subprocess.run(
+            [sys.executable, "-m", "sensation.runtime"],
+            input=json.dumps(job).encode(),
+            capture_output=True,
+            timeout=wait,
+            cwd=Path(__file__).resolve().parent.parent,
+        )
+        out, error = done.stdout.decode("utf8", "replace"), done.stderr.decode("utf8", "replace").strip()[-300:]
+        if done.returncode and not error:
+            error = f"stopped with code {done.returncode}"
+    except subprocess.TimeoutExpired as e:
+        out, error = (e.stdout or b"").decode("utf8", "replace"), f"no answer after {wait} seconds"
+    results = [Result(**json.loads(line)) for line in out.splitlines() if line.startswith('{"backend"')]
+    done_sizes = {r.size for r in results}
+    return results + [Result(backend, s, error=error or "stopped") for s in sizes if s not in done_sizes]
+
+
+def as_dict(r: Result) -> dict:
+    return asdict(r)
+
+
+if __name__ == "__main__":
+    _measure(json.load(sys.stdin))

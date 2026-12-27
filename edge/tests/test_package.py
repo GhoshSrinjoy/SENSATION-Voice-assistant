@@ -1,43 +1,497 @@
-"""Run against the installed Python wheel."""
+"""Tests of the installed package. Uses no camera, no microphone, no speaker and no connection to the outside."""
 
+import hashlib
+import http.server
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 import unittest
-from sensation import Sensation
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+sys.path.append(str(Path(__file__).parent))
+from village import position, village
+
+import sensation
+from sensation import Fix, Guide, Navigator, Scene, Sensation, import_map, install, levels, maps, positions, thing
+from sensation.camera import Pictures, now_ms
+from sensation.catalog import DETECTORS, File
+from sensation.runtime import Result
+from sensation.system import Graphics, System, probe
+from sensation.voice import Voice
+
+HERE = Path(__file__).parent
+try:
+    import numpy
+except ImportError:
+    numpy = None
+
+FOLDER = tempfile.TemporaryDirectory()
+os.environ["SENSATION_HOME"] = FOLDER.name
+MAP = Path(FOLDER.name) / "maps/village.map"
 
 
-class TestPackage(unittest.TestCase):
-    def test_api(self):
-        with Sensation(ram_mib=32) as s:
-            self.assertEqual(s.profile, "compact")
-            self.assertEqual(s.width, 320)
+def setUpModule():
+    raw = Path(FOLDER.name) / "village.osm.pbf"
+    village(raw)
+    MAP.parent.mkdir()
+    import_map(raw, MAP, "Test Village")
+
+
+def tearDownModule():
+    FOLDER.cleanup()
+
+
+def up_the_street(start=-50, end=300, speed=1.3, accuracy=4.0):
+    """Somebody walks to the north, one position per second."""
+    for t in range(int((end - start) / speed)):
+        yield Fix(*position(2, start + speed * t), accuracy, float(t))
+
+
+class Commands(unittest.TestCase):
+    def test_everyday_sentences_always_work(self):
+        lines = (HERE / "sentences.tsv").read_text("utf8").splitlines()
+        self.assertGreater(len(lines), 100)
+        for ram, profile in ((32, "compact"), (4000, "standard")):
+            with Sensation(ram_mib=ram) as s:
+                self.assertEqual(s.profile, profile)
+                for line in lines:
+                    _, tool, text = line.split("\t")
+                    self.assertEqual(s.route(text).tool, tool, text)
+
+    def test_nobody_is_sent_over_a_street(self):
+        questions = "Can I cross now?|Is it safe to cross?|Should I cross the street?|Kann ich jetzt die Straße überqueren?|Darf ich rübergehen?|Is it safe to walk?"
+        for ram in (32, 4000):
+            with Sensation(ram_mib=ram) as s:
+                for text in questions.split("|"):
+                    self.assertEqual(s.route(text).tool, "none", text)
+
+    def test_risky_commands_are_only_proposals(self):
+        with Sensation() as s:
             self.assertEqual(s.route("Turn off the computer").status, "confirm")
-            self.assertEqual(s.route("Turn off the light").tool, "none")
-            self.assertEqual(s.route("Wie spät ist es?").tool, "time")
+            for text in ("Turn off the light", "Don't turn off the computer", "He said shut down the computer"):
+                self.assertEqual(s.route(text).tool, "none", text)
             self.assertEqual(s.route("Type Schöne Grüße!").argument, "Schöne Grüße!")
-            x = (1, 0.95, 0.1, 0.1, 0.3, 0.7)
-            a = s.track(200, 195, [x])[0]
-            b = s.track(230, 225, [x])[0]
-            self.assertEqual(a.id, b.id)
-            self.assertEqual(b.observations, 2)
-            self.assertAlmostEqual(a.xyxy[2], 0.3)
-            self.assertEqual(a.class_id, 1)
-            with self.assertRaisesRegex(ValueError, "Stale"):
-                s.track(501, 300, [x])
-            with self.assertRaisesRegex(ValueError, "Future"):
-                s.track(500, 501, [x])
-            with self.assertRaisesRegex(ValueError, "Invalid"):
-                s.track(503, 500, [(1, float("nan"), *x[2:])])
-            self.assertEqual(s.track(510, 505, []), [])
-            s.reset()
-            self.assertNotEqual(a.id, s.track(1, 1, [x])[0].id)
-        with self.assertRaises(RuntimeError):
-            s.route("time")
-        s.close()
+            self.assertEqual(s.route("set a 1 minute timer").argument, "1m")
 
-    def test_invalid_args(self):
-        with self.assertRaises(ValueError):
-            Sensation(fps=0)
+    def test_wrong_use(self):
+        for bad in ({"fps": 0}, {"fps": 1000}):
+            with self.assertRaises(ValueError):
+                Sensation(**bad)
         with self.assertRaises(OSError):
             Sensation("no-such-directory")
+        s = Sensation()
+        s.close()
+        s.close()
+        with self.assertRaises(RuntimeError):
+            s.route("time")
+
+
+class Tracks(unittest.TestCase):
+    def test_same_thing_keeps_its_number(self):
+        x = (1, 0.95, 0.1, 0.1, 0.3, 0.7)
+        with Sensation(ram_mib=32) as s:
+            a, b = s.track(200, 195, [x])[0], s.track(230, 225, [x])[0]
+            self.assertEqual((a.id, b.observations, a.class_id), (b.id, 2, 1))
+            self.assertAlmostEqual(a.xyxy[2], 0.3)
+            for now, taken, box, why in ((501, 300, x, "Stale"), (500, 501, x, "Future"), (503, 500, (1, float("nan"), *x[2:]), "Invalid")):
+                with self.assertRaisesRegex(ValueError, why):
+                    s.track(now, taken, [box])
+            self.assertEqual(s.track(510, 505, []), [])
+            s.pace(300)  # a slow computer
+            self.assertEqual(len(s.track(1100, 700, [x])), 1)
+            s.reset()
+            self.assertNotEqual(a.id, s.track(1, 1, [x])[0].id)
+
+
+class Walking(unittest.TestCase):
+    def test_from_the_map_file_to_the_sentence(self):
+        with Guide(MAP) as g:
+            self.assertEqual((g.region, g.date), ("Test Village", "2026-12-27"))
+            self.assertIn("no position", g.here())
+            said = [n for f in up_the_street() for n in g.update(f)]
+            texts = " ".join(n.text for n in said)
+            for part in ("Now on Main Street.", "bus stop Village Green on the right", "crossing with traffic light, with sound signal", "Mill Lane left and right", "12 steps down, with handrail", "Now on Garden Path."):
+                self.assertIn(part, texts)
+            # The lower end of the steps is not a new flight that leads up again.
+            self.assertEqual([n.kind for n in said].count("steps"), 1)
+            crossing = next(n for n in said if n.kind == "crossing")
+            self.assertEqual(crossing.look, "crossing")
+            self.assertTrue(8 < crossing.metres < 30)
+            self.assertAlmostEqual(crossing.places[0][0], position(0, 100)[0], places=5)
+
+    def test_questions(self):
+        with Guide(MAP) as g:
+            for f in up_the_street(end=85):
+                g.update(f)
+            self.assertIn("Main Street", g.here())
+            self.assertIn("walking north", g.here())
+            self.assertIn("Mill Lane", g.next())
+            self.assertIn("Rose Pharmacy", g.around())
+            self.assertEqual(g.expects(), (True, False))
+
+    def test_a_bad_position_is_said(self):
+        with Guide(MAP) as g:
+            said = [n for f in up_the_street(accuracy=60.0) for n in g.update(f)]
+            self.assertEqual([n.kind for n in said], ["position"])
+            with self.assertRaises(ValueError):
+                g.update(Fix(float("nan"), 8.0))
+
+    def test_wrong_files(self):
+        bad = Path(FOLDER.name) / "bad.map"
+        for data in (b"", b"nothing useful", MAP.read_bytes()[:200] if MAP.is_file() else b"x"):
+            bad.write_bytes(data)
+            with self.assertRaises(OSError):
+                Guide(bad)
+        with self.assertRaises(OSError):
+            import_map(bad, Path(FOLDER.name) / "new.map", "x")
+
+    def test_recorded_walk(self):
+        gpx = Path(FOLDER.name) / "walk.gpx"
+        points = "".join(f'<trkpt lat="{f.lat}" lon="{f.lon}"><time>2026-12-27T10:{int(f.time) // 60:02}:{int(f.time) % 60:02}Z</time></trkpt>' for f in up_the_street(end=100))
+        gpx.write_text(f"<gpx><trk><trkseg>{points}</trkseg></trk></gpx>")
+        with self.subTest("faster than it was"):
+            walk, count, start = positions(f"{gpx}@1000"), 0, time.monotonic()
+            while not walk.finished:
+                count += walk.next(1.0) is not None
+            self.assertEqual(count, 115)
+            self.assertLess(time.monotonic() - start, 5)
+        self.assertRegex(run("walk", MAP, gpx).splitlines()[0], r"^0:0\d Now on Main Street\.$")
+
+    def test_receiver(self):
+        """A receiver that sends sentences over the network."""
+        import socket
+
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            receiver = positions(f"tcp:127.0.0.1:{server.getsockname()[1]}")
+            link, _ = server.accept()
+            for sentence in (b"GPGGA,101500.00,5300.0000,N,00800.0000,E,1,09,1.0,5.0,M,40.0,M,,", b"GPRMC,101500.00,A,5300.0000,N,00800.0000,E,2.5,0.0,271226,,,A"):
+                checksum = 0
+                for byte in sentence:
+                    checksum ^= byte
+                link.sendall(b"$%s*%02X\r\n" % (sentence, checksum))
+            fix, end = None, time.monotonic() + 5
+            while fix is None and time.monotonic() < end:
+                fix = receiver.next(0.5)
+            receiver.close()
+            link.close()
+        self.assertIsNotNone(fix)
+        self.assertEqual((fix.lat, fix.lon, fix.accuracy, fix.time), (53.0, 8.0, 5.0, 36900.0))
+
+
+class Seeing(unittest.TestCase):
+    def drive(self, scene, session, name, start, end, seconds=4.0, fps=20):
+        """A thing 1.7 m high comes from `start` to `end` metres away."""
+        class_id, said = [t.name for t in scene.things].index(name), []
+        for i in range(int(seconds * fps)):
+            t = 1000 + i * 1000 // fps
+            metres = start + (end - start) * i / (seconds * fps)
+            high, wide = scene.focal * 1.7 / metres / 0.75, scene.focal * 0.5 / metres
+            box = (class_id, 0.9, max(0, 0.5 - wide / 2), max(0, 0.55 - high / 2), min(1, 0.5 + wide / 2), min(1, 0.55 + high / 2))
+            scene.update(t, t, session.track(t, t, [box]))
+            if say := scene.say(t):
+                said.append((metres, say))
+        return said
+
+    def test_somebody_comes_closer(self):
+        with Sensation() as session, Scene(["person"]) as scene:
+            said = self.drive(scene, session, "person", 10, 1.0)
+            self.assertEqual(max(s.level for _, s in said), 3)
+            self.assertIn("Careful, person ahead!", [s.text for _, s in said])
+
+    def test_nothing_urgent_when_everything_stays(self):
+        with Sensation() as session, Scene(["person"]) as scene:
+            self.assertLess(max([s.level for _, s in self.drive(scene, session, "person", 6, 6)] or [0]), 2)
+
+    def test_words(self):
+        self.assertEqual([thing(x).name for x in ("Sports Car", "Dinning Table", "traffic_light", "Leather Shoes", "Zebra")], ["car", "table", "traffic light", "shoes", "zebra"])
+        with Sensation() as session, Scene(["Sneakers", "Person"]) as scene:
+            scene.update(1, 0, session.track(1, 0, [(0, 0.9, 0.4, 0.8, 0.5, 0.9), (1, 0.9, 0.3, 0.2, 0.6, 0.9)]))
+            self.assertNotIn("shoe", scene.describe())
+            self.assertTrue(scene.look_for("shoes"))
+            self.assertIn("Shoes", scene.describe())
+            self.assertFalse(scene.look_for("unicorn"))
+            scene.update(20, 10, session.track(20, 10, []))
+            self.assertIn("does not mean that the way is free", scene.describe())
+
+
+class Setup(unittest.TestCase):
+    PC = System("Windows", "x86_64", "a processor", 8, 16, 32000, 16000, (Graphics("NVIDIA GeForce RTX 3060", "nvidia", 12288, 11000),), python="3.13.1", disk_mib=100000)
+
+    def test_this_computer(self):
+        s = probe(FOLDER.name)
+        self.assertGreater(s.ram_mib, 256)
+        self.assertGreaterEqual(s.threads, s.cores)
+        self.assertIn(levels.recommend(s).level, levels.LEVELS)
+        self.assertEqual(s, probe(FOLDER.name).__class__(**{f: getattr(s, f) for f in s.__dataclass_fields__}))
+
+    def test_advice(self):
+        pc = self.PC
+        small = replace(pc, os="Linux", machine="arm64", cores=4, threads=4, ram_mib=8000, free_mib=6000, graphics=(), board="Raspberry Pi 5")
+        for system, level in (
+            (pc, "full"),
+            (replace(pc, graphics=()), "standard"),
+            (replace(pc, cores=2, threads=4, free_mib=1200, graphics=()), "light"),
+            (small, "light"),
+            (replace(small, free_mib=300), "core"),
+            (replace(small, runtime="There is no package for it."), "core"),
+            (replace(pc, disk_mib=100), "core"),
+        ):
+            advice = levels.recommend(system)
+            self.assertEqual(advice.level, level, system)
+            self.assertTrue(advice.reasons)
+
+    def test_the_measurement_decides(self):
+        small, nano = DETECTORS["small"], DETECTORS["nano"]
+
+        def fake(times):
+            def measure(d, way, sizes):
+                for size in sizes:
+                    ms, same = times[d.name, way, size]
+                    yield Result(way, size, ok=same > 17, ms=ms, cpu_ms=ms, same=same, total=20)
+
+            return measure
+
+        fast = {("small", w, s): (t, 20) for w, s, t in (("openvino", 512, 30), ("openvino", 416, 20), ("cpu", 512, 55), ("cpu", 416, 40))}
+        got = install.choose([small, nano], fake(fast), ["openvino", "cpu"], say=lambda t: None)
+        self.assertEqual((got.detector, got.size, got.backend), ("small", 512, "openvino"))
+        # A backend that finds nothing is not used, however fast it is.
+        wrong = {**fast, ("small", "openvino", 512): (5, 0), ("small", "openvino", 416): (4, 0)}
+        got = install.choose([small, nano], fake(wrong), ["openvino", "cpu"], say=lambda t: None)
+        self.assertEqual((got.detector, got.size, got.backend), ("small", 512, "cpu"))
+        # Too slow for the better model, so the small one is taken.
+        slow = {k: (v[0] * 5, 20) for k, v in fast.items()} | {("nano", w, s): (s / 8, 20) for w in ("openvino", "cpu") for s in (640, 512, 416)}
+        got = install.choose([small, nano], fake(slow), ["openvino", "cpu"], say=lambda t: None)
+        self.assertEqual((got.detector, got.size), ("nano", 416))
+
+    def test_downloads(self):
+        data = os.urandom(700_000)
+        asked = []
+
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.headers.get("Range"))
+                start = int((self.headers.get("Range") or "bytes=0-").split("=")[1].split("-")[0])
+                self.send_response(206 if start else 200)
+                self.end_headers()
+                # The first answer breaks off in the middle.
+                self.wfile.write(data[start : start + 300_000] if len(asked) == 1 else data[start:])
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url, to = f"http://127.0.0.1:{server.server_port}/model.bin", Path(FOLDER.name) / "down/model.bin"
+            good = File(url, len(data), hashlib.sha256(data).hexdigest(), "")
+            self.assertEqual(install.fetch(good, to, say=lambda t: None).read_bytes(), data)
+            self.assertEqual(asked, [None, "bytes=300000-"])
+            install.fetch(good, to, say=lambda t: None)
+            self.assertEqual(len(asked), 2, "a complete file is not loaded again")
+            other = Path(FOLDER.name) / "down/other.bin"
+            with self.assertRaisesRegex(install.SetupError, "not the expected file"):
+                install.fetch(replace(good, sha256="0" * 64), other, say=lambda t: None)
+            self.assertEqual([p.name for p in other.parent.iterdir()], ["model.bin"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_archives_stay_in_their_folder(self):
+        box = Path(FOLDER.name) / "box"
+        box.mkdir()
+        with zipfile.ZipFile(box / "a.zip", "w") as z:
+            z.writestr("top/program", "x")
+            z.writestr("../../escaped.txt", "x")
+        install._unpack(box / "a.zip", box / "out/program")
+        self.assertFalse((box.parent / "escaped.txt").exists())
+        self.assertFalse((box / "escaped.txt").exists())
+
+    def test_settings(self):
+        c = install.Config(level="light", detector="nano", size=512, ms=21.5)
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertIsNone(install.Config.load(folder))
+            c.save(folder)
+            self.assertEqual(install.Config.load(folder), c)
+            for broken in ("", "[]", '{"size": "many"}'):
+                (Path(folder) / "edge.json").write_text(broken)
+                self.assertIsNone(install.Config.load(folder), broken)
+
+    def test_regions(self):
+        def region(id, name, parent=None):
+            return {"properties": {"id": id, "name": name, "parent": parent, "urls": {"pbf": f"https://example.org/{id}.osm.pbf"}}}
+
+        all_ = [region("europe", "Europe"), region("germany", "Germany", "europe"), region("bremen", "Bremen", "germany"), region("bayern", "Bayern", "germany"), region("niedersachsen", "Niedersachsen (mit Bremen)", "germany")]
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "maps").mkdir()
+            (Path(folder) / "maps/regions.json").write_text(json.dumps({"features": all_}))
+            self.assertEqual([str(r) for r in maps.find("bremen", folder)], ["Bremen, Germany, Europe"])
+            self.assertEqual(len(maps.find("brem", folder)), 2)
+            self.assertEqual(maps.find("atlantis", folder), [])
+        self.assertEqual(maps._plain("München-Süd"), "munchen sud")
+
+
+class Speaking(unittest.TestCase):
+    class Engine:
+        def __init__(self):
+            self.said, self.now = [], False
+
+        def say(self, text):
+            self.said.append(text)
+            self.now = True
+
+        def stop(self):
+            self.now = False
+
+        def busy(self):
+            return self.now
+
+        def close(self):
+            self.now = False
+
+    def test_a_warning_comes_first(self):
+        e = self.Engine()
+        v = Voice(e)
+        v.say("Bus stop on the right.", 1)
+        v.say("Careful, person ahead!", 3)
+        self.assertEqual(e.said[-1], "Careful, person ahead!", "a warning interrupts")
+        self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
+        self.assertFalse(v.say("Bakery on the left.", 1), "less important than what waits")
+        self.assertEqual(len(e.said), 2)
+        e.now = False
+        end = time.monotonic() + 2
+        while len(e.said) < 3 and time.monotonic() < end:
+            time.sleep(0.02)
+        self.assertEqual(e.said[-1], "In 20 meters: 12 steps down.")
+        v.close()
+
+
+@unittest.skipIf(numpy is None, "needs numpy")
+class Together(unittest.TestCase):
+    """The whole way with invented pictures and a detector that knows what is in them."""
+
+    class Detector:
+        names = ["person", "door"]
+
+        def __init__(self):
+            self.boxes = []
+
+        def __call__(self, picture):
+            return self.boxes
+
+    def make(self, **more):
+        self.events, self.detector, self.pictures = [], self.Detector(), Pictures()
+        return Navigator(camera=self.pictures, detector=self.detector, config=install.Config(), on_event=self.events.append, fps=30, **more)
+
+    def wait(self, test, seconds=6.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            for e in list(self.events):
+                if test(e):
+                    return e
+            time.sleep(0.02)
+        self.fail(f"It did not come: {[e.text for e in self.events]}")
+
+    def test_warning_answers_and_problems(self):
+        rng = numpy.random.default_rng(1)
+        street = numpy.kron(rng.integers(0, 255, (24, 32, 3), numpy.uint8), numpy.ones((20, 20, 1), numpy.uint8))
+        with self.make(map=MAP) as nav:
+            for i in range(70):  # somebody comes from 8 m to 1 m in 2.3 seconds
+                metres = 8 - 7 * i / 70
+                high, wide = 0.785 * 1.7 / metres / 0.75, 0.785 * 0.5 / metres
+                self.detector.boxes = [(0, 0.9, 0.5 - wide / 2, max(0.0, 0.55 - high / 2), 0.5 + wide / 2, min(1.0, 0.55 + high / 2))]
+                self.pictures.put(street, now_ms())
+                time.sleep(0.033)
+            warning = self.wait(lambda e: e.level == 3)
+            self.assertEqual((warning.kind, warning.text), ("camera", "Careful, person ahead!"))
+            self.assertTrue(warning.pattern)
+            self.assertLess(nav.state()["latency_p95_ms"], 150)
+
+            self.detector.boxes = [(1, 0.9, 0.7, 0.2, 0.9, 0.9)]
+            for _ in range(4):
+                self.pictures.put(street, now_ms())
+                time.sleep(0.05)
+            self.assertIn("Door", nav.ask("What is in front of me?").text)
+            self.assertIn("looking for the door", nav.ask("Finde die Tür").text)
+            self.assertIn("do not know how to recognize", nav.ask("Find the unicorn").text)
+
+            for _ in range(60):  # a hand on the lens is not an empty street
+                self.pictures.put(numpy.zeros_like(street), now_ms())
+                time.sleep(0.04)
+            self.wait(lambda e: "dark or covered" in e.text)
+            self.pictures.put(street, now_ms())
+            self.wait(lambda e: "sees again" in e.text)
+            self.wait(lambda e: e.kind == "problem" and "no pictures" in e.text)
+            self.pictures.put(street, now_ms())
+            self.wait(lambda e: "works again" in e.text)
+
+            for f in up_the_street(end=85):
+                nav.fix(f)
+            self.assertIn("Main Street", nav.ask("Wo bin ich?").text)
+            self.assertIn("Mill Lane", nav.ask("What comes next?").text)
+            for text in ("Can I cross the street now?", "Is the way clear?", "Ist die Straße frei?", "Kann ich jetzt rüber?"):
+                self.assertIn("I cannot tell", nav.ask(text).text)
+            off = nav.ask("Shut down the computer")
+            self.assertEqual((off.text, off.proposal.tool, off.proposal.status), ("", "shutdown", "confirm"))
+
+    def test_a_broken_part_is_heard(self):
+        with self.make() as nav:
+            nav._detector = lambda picture: 1 / 0
+            nav._detector.names = ["person"]
+            self.pictures.put(numpy.full((480, 640, 3), 128, numpy.uint8))
+            e = self.wait(lambda e: "camera has stopped" in e.text)
+            self.assertEqual((e.kind, e.level), ("problem", 3))
+
+    def test_view(self):
+        rng = numpy.random.default_rng(2)
+        wide = numpy.kron(rng.integers(0, 255, (24, 40, 3), numpy.uint8), numpy.ones((20, 20, 1), numpy.uint8))
+        with Scene(["person"]) as scene:
+            scene.picture(0, wide[:, 0:640])
+            view = scene.picture(100, wide[:, 20:660])
+            self.assertFalse(view.blind)
+            self.assertAlmostEqual(view.shift[0], -20 / 640 / 0.1, delta=0.05)
+            self.assertTrue(scene.picture(200, numpy.zeros((480, 640, 3), numpy.uint8)).blind)
+
+
+def run(*args, text=None):
+    command = [sys.executable, "-m", "sensation", *map(str, args)]
+    done = subprocess.run(command, input=text, capture_output=True, encoding="utf8", timeout=60, env={**os.environ, "PYTHONIOENCODING": "utf8"})
+    if done.returncode:
+        raise AssertionError(f"{args}: {done.stderr}")
+    return done.stdout
+
+
+class CommandLine(unittest.TestCase):
+    def test_commands(self):
+        self.assertEqual(run("--version").strip(), sensation.__version__)
+        self.assertIn("Recommended level", run("check"))
+        found = json.loads(run("check", "--json"))
+        self.assertIn(found["level"], levels.LEVELS)
+        self.assertEqual(json.loads(run("ask", "--json", "Where am I?"))["tool"], "where")
+        self.assertIn("village", run("map"))
+
+    def test_as_a_part_of_another_program(self):
+        """Positions and questions come in and events go out, one JSON object in each line."""
+        lines = [json.dumps({"fix": [f.lat, f.lon, f.accuracy, f.time]}) for f in up_the_street(end=85)]
+        install.Config().save()
+        out = run("run", "--json", "--camera", "none", "--gps", "none", "--map", "village", text="\n".join([*lines, '{"ask": "Where am I?"}', "not a command", "quit"]) + "\n")
+        events = [json.loads(line) for line in out.splitlines()]
+        self.assertIn("Now on Main Street.", [e.get("text") for e in events])
+        self.assertTrue(any(e["kind"] == "answer" and "Main Street" in e["text"] for e in events))
+        self.assertEqual(events[-1]["kind"], "state")
+
+    def test_errors_are_sentences(self):
+        for args in (("walk", "nowhere", "walk.gpx"), ("look", "none.jpg")):
+            done = subprocess.run([sys.executable, "-m", "sensation", *args], capture_output=True, encoding="utf8", timeout=60)
+            self.assertEqual(done.returncode, 1)
+            self.assertNotIn("Traceback", done.stderr)
+            self.assertTrue(done.stderr.strip().endswith((".", "nowhere", "setup")), done.stderr)
 
 
 if __name__ == "__main__":

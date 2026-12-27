@@ -1,0 +1,426 @@
+"""Everything together: camera, map, positions, spoken commands and sentences, without any window.
+
+    with Navigator(camera=0, gps="auto", map="bremen.map", on_event=print) as nav:
+        nav.ask("What is in front of me?")
+
+It tells what the map expects and what the camera recognizes. It never tells that a way is free or that somebody can
+cross. If the camera, the position or the light fails, it says so, because silence must not sound like safety."""
+
+import queue
+import re
+import statistics
+import threading
+import time
+from collections import deque
+from dataclasses import asdict, dataclass, field
+
+from . import install, walk
+from .camera import Camera, Pictures, now_ms
+from .core import Proposal, Sensation
+from .questions import Eye
+from .scene import Scene, thing
+from .voice import Voice
+
+# Milliseconds on, off, on, ... for a phone or a vibrating belt.
+PATTERNS = {3: (180, 60, 180, 60, 180), 2: (220,), 1: (), 0: ()}
+CANNOT = "I cannot tell whether the way is free or whether you can cross. Please use your cane, your dog, your ears or ask somebody."
+HELP = (
+    "You can ask: What is in front of me? What comes next? Where am I? What is around me? "
+    "Find the door. Stop looking. Read the text. What time is it? Repeat. Be quiet. Go on."
+)
+
+
+@dataclass(frozen=True)
+class Event:
+    """Something to say or show.
+
+    kind: camera, map, answer, status or problem. level: 0 for a screen only, 1 worth knowing, 2 important, 3 a warning
+    that interrupts. degrees is the direction, negative is left. pattern is for vibration. proposal is a command
+    that this package does not carry out, such as an alarm: the program around it can."""
+
+    kind: str
+    text: str
+    level: int = 1
+    degrees: float | None = None
+    pattern: tuple[int, ...] = ()
+    detail: str = ""
+    proposal: Proposal | None = None
+    time: float = field(default_factory=time.time)
+
+    def as_dict(self) -> dict:
+        return {k: v for k, v in asdict(self).items() if v not in (None, "", ())}
+
+
+_FIND = [
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"^(?:please )?(?:help me )?(?:find|look for|search for|search|guide me to|lead me to|take me to)\s+(?:(?:the|a|an|my|some|any|next|nearest)\s+)*(.+?)[.?!]*$",
+        r"^(?:where is|where's|where are)\s+(?:(?:the|a|an|my|some|any|next|nearest)\s+)*(.+?)[.?!]*$",
+        r"^(?:bitte )?(?:finde|suche|such|zeig mir|bring mich zu[rm]?|führe mich zu[rm]?|führ mich zu[rm]?)\s+(?:(?:mir|die|der|das|den|dem|eine?[nmr]?|meine?[nmr]?|nächste[nrsm]?)\s+)*(.+?)[.?!]*$",
+        r"^(?:wo ist|wo sind|wo gibt es)\s+(?:(?:hier|die|der|das|den|dem|eine?[nmr]?|meine?[nmr]?|nächste[nrsm]?)\s+)*(.+?)[.?!]*$",
+    )
+]
+_GERMAN = {
+    "tür": "door", "türe": "door", "ausgang": "door", "eingang": "door", "exit": "door", "entrance": "door", "treppe": "stairs", "stufen": "stairs",
+    "steps": "stairs", "staircase": "stairs", "rolltreppe": "escalator", "aufzug": "elevator", "fahrstuhl": "elevator", "lift": "elevator",
+    "bank": "bench", "sitzbank": "bench", "stuhl": "chair", "sitzplatz": "chair", "seat": "chair", "empty seat": "chair", "hocker": "stool",
+    "tisch": "table", "bett": "bed", "sofa": "couch", "ampel": "traffic light", "traffic lights": "traffic light", "zebrastreifen": "crosswalk",
+    "übergang": "crosswalk", "crossing": "crosswalk", "zebra crossing": "crosswalk", "pedestrian crossing": "crosswalk", "bushaltestelle": "bus stop",
+    "haltestelle": "bus stop", "bus": "bus", "auto": "car", "taxi": "car", "zug": "train", "fahrrad": "bicycle", "bike": "bicycle", "hund": "dog",
+    "person": "person", "mensch": "person", "somebody": "person", "someone": "person", "people": "person", "jemand": "person", "jemanden": "person",
+    "mülleimer": "trash can", "papierkorb": "trash can", "bin": "trash can", "trash bin": "trash can", "garbage can": "trash can", "rubbish bin": "trash can",
+    "toilette": "toilet", "waschbecken": "sink", "koffer": "suitcase", "rucksack": "backpack", "flasche": "bottle", "tasse": "cup", "becher": "cup",
+    "handy": "phone", "telefon": "phone", "smartphone": "phone", "cellphone": "phone", "schlüssel": "key", "keys": "key", "laterne": "street light",
+    "straßenlaterne": "street light", "lamp post": "street light", "kinderwagen": "stroller", "rollstuhl": "wheelchair", "schuhe": "shoes",
+}  # fmt: skip
+_SAFETY = re.compile(
+    r"\b(can|may|should|could|is it|am i|are we)\b.*\b(cross|safe|safely|clear|go now|walk now)\b|\b(way|road|street|path) (is )?(clear|free)\b"
+    r"|\b(kann|darf|soll|ist es|bin ich)\b.*\b(überqueren|rüber|hinüber|sicher|frei|losgehen)\b|\b(weg|straße) (ist )?frei\b",
+    re.IGNORECASE,
+)
+
+
+class Navigator:
+    """Runs camera, positions and voice on threads of their own. Everything that it says arrives as an Event."""
+
+    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, voice=None, on_event=None, fps=12, view_degrees=65.0, calm=False, eye=None):  # fmt: skip
+        """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
+        detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
+        voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera."""
+        self.config = config or install.Config.load() or install.Config()
+        self.guide = walk.Guide(map) if map else None
+        self.session, self.scene, self._scene_form = Sensation(), None, None
+        self._view, self._calm, self._fps = view_degrees, calm, max(1, min(30, fps))
+        self.pictures = camera if camera is None or isinstance(camera, Pictures) else Camera(camera)
+        self._detector = detector
+        self._places = walk.positions(gps) if isinstance(gps, str) else gps
+        self.voice, self._on_event = voice or Voice(), on_event
+        self.eye = eye or (Eye(install.home() / "models/eye", max(2, self.config.threads)) if self.config.questions else None)
+        self._events, self._lock = queue.Queue(maxsize=1000), threading.RLock()
+        self._stop, self._threads = threading.Event(), []
+        self._said, self._guiding, self._yaw, self._last_fix = "", True, None, None
+        self._shot, self._wanted, self._late = None, None, False
+        self.latency = deque(maxlen=200)  # milliseconds from the picture to its sentence
+        self.looked, self.dropped = 0, 0
+
+    # ---- life ----
+
+    def start(self):
+        for name, work, needed in (("look", self._look, self.pictures), ("walk", self._walk, self._places)):
+            if needed is not None:
+                t = threading.Thread(target=self._guarded, args=(work,), name=name, daemon=True)
+                t.start()
+                self._threads.append(t)
+        return self
+
+    def close(self):
+        self._stop.set()
+        if self.pictures is not None:
+            self.pictures.close()
+        for t in self._threads:
+            t.join(5)
+        for x in (self._places, self.guide, self.scene, self.session, self.voice, self.eye):
+            if x is not None:
+                x.close()
+
+    def __enter__(self):
+        return self.start()
+
+    def __exit__(self, *args):
+        self.close()
+
+    def _guarded(self, work):
+        """A thread that ends must be heard, not only logged."""
+        try:
+            work()
+        except Exception as e:
+            if not self._stop.is_set():
+                what = "camera" if work == self._look else "position"
+                self._emit(Event("problem", f"The part for the {what} has stopped. {e}", 3, pattern=PATTERNS[3], detail=type(e).__name__))
+
+    def finished(self) -> bool:
+        """True when a recorded video and a recorded walk are over. Never with a real camera or receiver."""
+        camera = self.pictures is None or self.pictures.finished
+        return camera and (self._places is None or getattr(self._places, "finished", False))
+
+    # ---- what comes out ----
+
+    def _emit(self, e: Event):
+        if e.level > 0 and e.text:
+            self._said = e.text if e.kind != "status" else self._said
+            self.voice.say(e.text, e.level)
+        try:
+            self._events.put_nowait(e)
+        except queue.Full:
+            # Nobody reads them. The newest matter most.
+            self._events.get_nowait()
+            self._events.put_nowait(e)
+        if self._on_event:
+            self._on_event(e)
+
+    def events(self, wait=None):
+        """Yields events as they come. Ends when nothing came for `wait` seconds, or when the navigator is closed."""
+        while not self._stop.is_set():
+            try:
+                yield self._events.get(timeout=wait or 0.5)
+            except queue.Empty:
+                if wait:
+                    return
+
+    # ---- positions ----
+
+    def fix(self, fix: walk.Fix):
+        """A new position, from the receiver or from your own program."""
+        with self._lock:
+            self._last_fix = time.monotonic()
+            if self.guide is None:
+                return
+            news = self.guide.update(fix)
+        for n in news:
+            if self._guiding or n.kind == "position":
+                level = 2 if n.kind in ("crossing", "steps", "rails", "position") else 1
+                self._emit(Event("map", n.text + self._confirmed(n), level, pattern=PATTERNS[level], detail=n.kind))
+
+    def _confirmed(self, n) -> str:
+        """The camera can add what it sees right now. If it sees nothing, nothing is said about it."""
+        if n.look and self.scene is not None and self.latency:
+            wanted = {"crossing": ("traffic light", "crosswalk"), "steps": ("stairs", "escalator")}[n.look]
+            if name := next((s.name for s in self._seen if s.name in wanted), None):
+                return f" The camera sees {'' if name == 'stairs' else 'an ' if name[0] in 'aeiou' else 'a '}{name}."
+        return ""
+
+    def facing(self, degrees: float):
+        """The compass of the device in degrees from north."""
+        with self._lock:
+            if self.guide is not None:
+                self.guide.facing(degrees)
+
+    def turning(self, radians_per_second: float):
+        """The gyroscope of the device, turning to the right is positive. Better than guessing it from the picture."""
+        self._yaw = (time.monotonic(), radians_per_second)
+
+    def _walk(self):
+        told, start = False, time.monotonic()
+        while not self._stop.is_set():
+            fix = self._places.next(0.5)
+            if self._places.problem:
+                self._emit(Event("problem", self._places.problem, 2, pattern=PATTERNS[2]))
+                told = True
+            elif fix is not None:
+                if told:
+                    self._emit(Event("status", "I have a position again."))
+                    told = False
+                self.fix(fix)
+            elif not told and time.monotonic() - (self._last_fix or start) > 15 and not getattr(self._places, "finished", False):
+                self._emit(Event("problem", "I have no position. The map is silent until I have one.", 2, pattern=PATTERNS[2]))
+                told = True
+
+    # ---- the camera ----
+
+    _seen = ()
+
+    def _look(self):
+        if self._detector is None:
+            self._detector = install.open_detector(self.config)
+        last, silent, blind, told = -1, time.monotonic(), None, ""
+        step = 1 / self._fps
+        while not self._stop.is_set():
+            begin = time.monotonic()
+            shot = self.pictures.newest(last, 0.5)
+            if shot is None:
+                if self.pictures.finished:
+                    return
+                if time.monotonic() - silent > 3:
+                    problem = self.pictures.problem or "The camera gives no pictures."
+                    if problem != told:
+                        told = problem
+                        self._seen = ()
+                        self._emit(Event("problem", f"{problem} I see nothing now.", 3, pattern=PATTERNS[3]))
+                continue
+            silent = time.monotonic()
+            if told:
+                told = ""
+                self._emit(Event("status", "The camera works again.", 2))
+            last, picture = shot
+            view = self._one(last, picture)
+            # A finger on the lens for a moment is nothing. Two seconds are.
+            if view is not None and view.blind:
+                blind = blind or time.monotonic()
+                if blind > 0 and time.monotonic() - blind > 2:
+                    self._emit(Event("problem", "The camera sees nothing. It is dark or covered.", 3, pattern=PATTERNS[3]))
+                    blind = -1.0
+            elif blind is not None and view is not None:
+                if blind < 0:
+                    self._emit(Event("status", "The camera sees again.", 2))
+                blind = None
+            self._stop.wait(max(0.0, step - (time.monotonic() - begin)))
+
+    def _one(self, captured, picture):
+        """One picture: find, follow, judge, and say what is worth it."""
+        height, width = picture.shape[:2]
+        if self._scene_form != (height, width):
+            scene = Scene(self._detector.names, view_degrees=self._view, aspect=height / width)
+            if self._wanted:
+                scene.look_for(self._wanted)
+            with self._lock:
+                old, self.scene, self._scene_form = self.scene, scene, (height, width)
+                self.session.reset()
+            if old is not None:
+                old.close()
+        view = self.scene.picture(captured, picture)
+        boxes = self._detector(picture)
+        now = now_ms()
+        self._shot = picture
+        try:
+            tracks = self.session.track(now, captured, boxes)
+        except ValueError:
+            self.dropped += 1  # older than the limit, so it says nothing about now
+            self._keep_pace(now - captured)
+            return view
+        shift = view.shift[0] if view.shift else 0.0
+        turning = self._yaw[1] if self._yaw and time.monotonic() - self._yaw[0] < 0.3 else None
+        seen = self.scene.update(now, captured, tracks, shift=shift, yaw_rate=turning)
+        self._seen = seen
+        say = self.scene.say(now, speaking=self.voice.speaking)
+        self.latency.append(now_ms() - captured)
+        self.looked += 1
+        self._keep_pace(now - captured)
+        if say is not None and (say.level > 1 or not self._calm or self._wanted):
+            first = max(seen, key=lambda s: s.level, default=None)
+            self._emit(Event("camera", say.text, say.level, round(first.degrees, 1) if first else None, PATTERNS[say.level]))
+        return view
+
+    def _keep_pace(self, age):
+        """Slow computers get longer limits for the age of a picture, instead of throwing all of them away.
+        If it becomes much slower than it was, for example because it is hot, that is said."""
+        n = self.looked + self.dropped
+        if n not in (5, 20) and n % 50:
+            return
+        typical = statistics.median(list(self.latency)[-50:]) if self.latency else age
+        self.session.pace(int(max(typical, 1000 / self._fps, age if not self.latency else 0)))
+        late = typical > max(400, 4 * self.config.ms)
+        if late and not self._late:
+            self._emit(Event("problem", f"The camera is slow now. Warnings come {typical / 1000:.1f} seconds late.", 2, pattern=PATTERNS[2]))
+        elif self._late and not late:
+            self._emit(Event("status", "The camera is fast again."))
+        self._late = late
+
+    # ---- questions ----
+
+    def ask(self, text: str) -> Event:
+        """Answers a sentence in English or German, typed or recognized from speech. Never crosses a street for anybody."""
+        e = self._answer(" ".join(text.split()))
+        if e.text:
+            self._emit(e)
+        return e
+
+    def _answer(self, text) -> Event:
+        answer = lambda t, level=2, **more: Event("answer", t, level, **more)
+        if not text:
+            return answer("", 0)
+        if _SAFETY.search(text):
+            return answer(CANNOT)
+        for p in _FIND:
+            if m := p.match(text):
+                return self._find(m[1].strip())
+        if re.match(r"^(stop looking|stop searching|cancel|never ?mind|hör auf zu suchen|abbrechen)\b", text, re.IGNORECASE):
+            self._look_for(None)
+            return answer("I stopped looking.")
+        if len(text.encode()) > 1024:
+            return answer("That was too long for me.")
+        p = self.session.route(text)
+        match p.tool:
+            case "look":
+                if self.eye and re.search(r"\b(describe|beschreib\w*)\b", text, re.IGNORECASE):
+                    return self._picture(None)
+                return answer(self._now())
+            case "ahead" | "next" if self.guide:
+                with self._lock:
+                    return answer(self.guide.next())
+            case "around" if self.guide and not self._wants_camera(text):
+                with self._lock:
+                    return answer(self.guide.around())
+            case "where" if self.guide:
+                with self._lock:
+                    return answer(self.guide.here())
+            case "ahead" | "next" | "around" if self.pictures is not None:
+                return answer(self._now())
+            case "ahead" | "next" | "around" | "where":
+                return answer("I have no map. Load one with: sensation-edge map, and the name of your region.")
+            case "guideon" | "guideoff":
+                self._guiding = p.tool == "guideon"
+                return answer("I announce what the map expects." if self._guiding else "The map is quiet now. The camera still warns.")
+            case "readphoto" | "readwindow" | "photo" | "screen" if self.eye:
+                return self._picture(None, read=p.tool.startswith("read"))
+            case "readphoto" | "readwindow":
+                return answer("I cannot read text with this setup. That needs: sensation-edge setup --level full.")
+            case "photo" | "screen":
+                return answer(self._now())
+            case "repeat":
+                return answer(self._said or "I have said nothing yet.")
+            case "stop" | "end" | "mute":
+                self.voice.stop()
+                self._look_for(None)
+                return answer("", 0)
+            case "help":
+                return answer(HELP)
+            case "time":
+                return answer(time.strftime("It is %H:%M."))
+            case "date":
+                return answer(time.strftime("It is %A, %B ") + str(int(time.strftime("%d"))) + ".")
+            case "none":
+                question = text.endswith("?") or re.match(r"(what|which|who|how|is|are|does|was|welche|wer|wie|ist|sind)\b", text, re.IGNORECASE)
+                if self.eye and self._shot is not None and question:
+                    return self._picture(text)
+                return answer("I did not understand that. Say help to hear what I know.")
+            case _:
+                return Event("answer", "", 0, detail=p.tool, proposal=p)
+
+    def _wants_camera(self, text) -> bool:
+        return self.pictures is not None and re.search(r"\b(camera|see|kamera|siehst)\b", text, re.IGNORECASE) is not None
+
+    def _now(self) -> str:
+        if self.pictures is None:
+            return "I have no camera."
+        if self.scene is None or not self.latency:
+            return "I have no picture yet."
+        return self.scene.describe()
+
+    def _look_for(self, name):
+        with self._lock:
+            self._wanted = name
+            if self.scene is not None:
+                self.scene.look_for(name)
+
+    def _find(self, words) -> Event:
+        name = _GERMAN.get(words.lower(), words.lower())
+        names = {t.name for t in self.scene.things} if self.scene else set()
+        known = next((n for n in (name, name.removesuffix("s"), thing(name).name) if n in names), None)
+        if known:
+            self._look_for(known)
+            return Event("answer", f"I am looking for the {known}. Turn slowly. Say stop looking to end this.", 2)
+        if self.eye and self._shot is not None:
+            return self._picture(f"Where in the picture is the {words}? Say left, right or middle.")
+        if self.scene is None:
+            return Event("answer", self._now(), 2)
+        return Event("answer", f"I do not know how to recognize {words}.", 2)
+
+    def _picture(self, question, read=False) -> Event:
+        if self._shot is None:
+            return Event("answer", self._now(), 2)
+        try:
+            return Event("answer", self.eye.ask(self._shot, question, read=read), 2, detail="picture")
+        except (RuntimeError, OSError) as e:
+            return Event("problem", str(e), 2)
+
+    def state(self) -> dict:
+        """How it is going, for a status line or a log."""
+        ages = sorted(self.latency)
+        return dict(
+            pictures=self.looked,
+            too_old=self.dropped,
+            latency_ms=round(ages[len(ages) // 2]) if ages else None,
+            latency_p95_ms=round(ages[len(ages) * 95 // 100]) if ages else None,
+            position=self._last_fix is not None and time.monotonic() - self._last_fix < 5,
+            looking_for=self._wanted,
+        )

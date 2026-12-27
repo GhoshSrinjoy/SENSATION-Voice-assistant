@@ -1,0 +1,324 @@
+"""sensation-edge: checks the computer, sets it up and runs without any window.
+
+Every line of output is one plain sentence, so a screen reader or a braille display can follow it."""
+
+import argparse
+import json
+import os
+import sys
+import threading
+from dataclasses import asdict
+from pathlib import Path
+
+from . import __version__, install, levels, maps
+from .system import probe
+
+ABOUT = """Offline navigation for blind people, without any window.
+
+  sensation-edge                          sets up what is missing and starts
+  sensation-edge check                    what is this computer, and which level fits?
+  sensation-edge setup                    installs the recommended level
+  sensation-edge map bremen               loads an offline map of a region
+  sensation-edge look picture.jpg         what is in this picture?
+
+While it runs, type a question and press Enter, for example: where am I. An empty line asks what is in front of you.
+It never says that a way is free or that you can cross. Keep using your cane, your dog and your ears."""
+
+
+def _say(text):
+    print(text, flush=True)
+
+
+def _note(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def check(args):
+    s = probe(install.home())
+    advice = levels.recommend(s)
+    if args.json:
+        ways = levels.backends(s, advice.level)
+        return _say(json.dumps(dict(system=s.as_dict(), level=advice.level, reasons=advice.reasons, backends=ways, megabytes=levels.megabytes(s, advice.level))))
+    for line in levels.describe(s):
+        _say(line)
+    _say(f"Recommended level: {advice.level}. {' '.join(advice.reasons)}")
+    for x in levels.LEVELS.values():
+        mb = levels.megabytes(s, x.name)
+        _say(f"Level {x.name}: {x.gives}. {f'Loads up to {mb} MB.' if mb else 'Needs nothing more.'}")
+    if config := install.Config.load():
+        _say(f"Installed: level {config.level} in {install.home()}.")
+    else:
+        _say("Nothing is set up yet. Start: sensation-edge setup")
+
+
+def setup(args):
+    install.setup(args.level, yes=args.yes or not sys.stdin.isatty(), say=_say)
+
+
+def _open_map(name, config):
+    """The map that somebody asked for, or the only one that there is."""
+    if name:
+        return maps.choose(name)
+    if config.map and Path(config.map).exists():
+        return Path(config.map)
+    there = list(maps.installed().values())
+    return there[0] if len(there) == 1 else None
+
+
+def run(args):
+    from .navigator import Navigator
+    from .voice import Voice, system_voice
+
+    config = install.Config.load()
+    if config is None:
+        config = install.setup(yes=not sys.stdin.isatty(), say=_say)
+    elif config.level != "core" and config.machine != probe(install.home()).key():
+        _note("This computer has changed since the setup. Please run: sensation-edge setup")
+    camera = None if args.camera == "none" or config.level == "core" and args.camera is None else args.camera or "0"
+    gps = None if args.gps == "none" else args.gps or "auto"
+    path = _open_map(args.map, config)
+    voice = None
+    if not args.quiet and not args.json:
+        try:
+            voice = Voice(system_voice(args.rate))
+        except OSError as e:
+            _note(f"{e} I write the sentences instead.")
+
+    lock = threading.Lock()
+
+    def show(e):
+        with lock:
+            if args.json:
+                _say(json.dumps(e.as_dict(), ensure_ascii=False))
+            elif e.level or e.kind == "problem":
+                _say(e.text)
+
+    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, calm=args.calm)
+    if path:
+        _note(f"Map: {nav.guide.region}, {nav.guide.date}. {maps.CREDIT}")
+    else:
+        _note("There is no map. Load one with: sensation-edge map, and the name of your region.")
+    _note("Ready. Type a question, or help. Type quit to end.")
+    done = threading.Event()
+
+    def listen():
+        """Questions from the keyboard or from another program, one in each line."""
+        for line in sys.stdin:
+            line = line.strip()
+            if line.lower() in ("quit", "exit", "q", "ende", "beenden"):
+                break
+            try:
+                _command(nav, line, args.json)
+            except (ValueError, KeyError, TypeError) as e:
+                _note(f"I cannot use this line: {e}")
+        done.set()
+
+    # Without a keyboard, for example as a service, the input ends at once and nothing may stop then.
+    talk = threading.Thread(target=listen, name="input", daemon=True)
+    if sys.stdin and not sys.stdin.closed:
+        talk.start()
+    with nav:
+        try:
+            while not (done.wait(0.2) and not args.stay):
+                if nav.finished():
+                    break
+        except KeyboardInterrupt:
+            pass
+        if args.json:
+            _say(json.dumps(dict(kind="state", **nav.state())))
+
+
+def _command(nav, line, as_json):
+    """A question, or with --json also positions and directions from another program such as a phone."""
+    from .walk import Fix
+
+    if as_json and line.startswith("{"):
+        data = json.loads(line)
+        if "ask" in data:
+            nav.ask(str(data["ask"]))
+        if "fix" in data:
+            nav.fix(Fix(*map(float, data["fix"])))
+        if "facing" in data:
+            nav.facing(float(data["facing"]))
+        if "turning" in data:
+            nav.turning(float(data["turning"]))
+        return
+    nav.ask(line or "What is in front of me?")
+
+
+def look(args):
+    """One picture, for trying it out and for other programs."""
+    config = install.Config.load()
+    if config is None or not config.detector:
+        raise install.SetupError("The camera is not set up. Please run: sensation-edge setup")
+    import cv2
+    import numpy
+
+    from .questions import Eye
+    from .scene import Scene
+
+    try:
+        picture = cv2.imdecode(numpy.fromfile(args.picture, numpy.uint8), cv2.IMREAD_COLOR)
+    except OSError as e:
+        raise install.SetupError(f"I cannot open {args.picture}. {e.strerror or e}.") from e
+    if picture is None:
+        raise install.SetupError(f"{args.picture} is not a picture that I can read.")
+    if args.question or args.read:
+        eye = Eye(install.home() / "models/eye", config.threads)
+        try:
+            return _say(eye.ask(picture, args.question, read=args.read))
+        finally:
+            eye.close()
+    from .core import Sensation
+
+    detector = install.open_detector(config)
+    height, width = picture.shape[:2]
+    with Sensation() as session, Scene(detector.names, view_degrees=args.view, aspect=height / width) as scene:
+        found = detector(picture)
+        seen = scene.update(1, 0, session.track(1, 0, found))
+        if args.json:
+            return _say(json.dumps([dict(asdict(s), box=f[2:], confidence=round(f[1], 3)) for s, f in zip(seen, found)]))
+        _say(scene.describe())
+
+
+def walk(args):
+    """What would the map have said on a recorded walk?"""
+    from .walk import Guide, read_gpx
+
+    with Guide(maps.choose(args.map)) as guide:
+        track = read_gpx(args.walk)
+        for fix in track:
+            for n in guide.update(fix):
+                t = int(fix.time - track[0].time)
+                _say(json.dumps(dict(seconds=t, kind=n.kind, metres=n.metres, text=n.text)) if args.json else f"{t // 60}:{t % 60:02} {n.text}")
+
+
+def map_(args):
+    if not args.name:
+        there = maps.installed()
+        for name, path in there.items():
+            _say(f"{name}, {path}")
+        if not there:
+            _say("There is no map yet. Load one with: sensation-edge map, and the name of your region, for example bremen.")
+        return
+    name = " ".join(args.name)
+    if name.endswith(".pbf"):
+        from .walk import import_map
+
+        target = install.home() / "maps" / (Path(name).name.split(".")[0].removesuffix("-latest") + ".map")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _say(import_map(name, target, args.title or target.stem.title()))
+    else:
+        found = maps.find(name)
+        if not found:
+            raise install.SetupError(f"I know no region with the name {name}. Try the name of the state or the country.")
+        exact = [r for r in found if maps._plain(r.name) == maps._plain(name) or maps._plain(r.id) == maps._plain(name)]
+        if len(exact) != 1 and len(found) > 1:
+            _say(f"There are {len(found)} regions for {name}. Please use one of these names:")
+            for r in found[:20]:
+                _say(f"{r.id}: {r}")
+            return
+        region = (exact or found)[0]
+        mb = maps.size(region) >> 20
+        if mb > 400 and not args.yes:
+            inside = [r for r in maps.regions() if r.parents and r.parents[0] == region.name]
+            _say(f"{region} has {mb} MB and needs about {max(1, mb // 100)} GB of memory while the map is made.")
+            if inside:
+                _say(f"Smaller parts of it: {', '.join(r.id for r in inside[:30])}.")
+            return _say("Add --yes to load it anyway.")
+        target = maps.load(region, say=_say)
+    config = install.Config.load() or install.Config()
+    config.map = str(target)
+    config.save()
+    _say(f"I use this map from now on: {target}")
+
+
+def ask(args):
+    """What does a sentence mean? Nothing is carried out."""
+    from .core import Sensation
+
+    with Sensation() as s:
+        for text in [" ".join(args.text)] if args.text else map(str.strip, sys.stdin):
+            p = s.route(text)
+            _say(json.dumps(asdict(p), ensure_ascii=False) if args.json else f"{p.tool} {p.argument} {p.status}".replace("  ", " "))
+
+
+def bench(args):
+    """How fast is this setup, from the picture to its boxes?"""
+    from . import runtime, vision
+    from .catalog import DETECTORS
+
+    config = install.Config.load()
+    if config is None or not config.detector:
+        raise install.SetupError("The camera is not set up. Please run: sensation-edge setup")
+    d = DETECTORS[config.detector]
+    for r in runtime.measure(install.home() / d.file.to, vision.labels(d.labels), config.backend, [config.size], threads=config.threads, seconds=args.seconds):
+        if args.json:
+            _say(json.dumps(runtime.as_dict(r)))
+        elif r.error:
+            _say(r.error)
+        else:
+            _say(f"{d.name} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} things found as they should be.")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser("sensation-edge", description=ABOUT, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="command", metavar="command")
+
+    def add(name, work, text, *, as_json=True):
+        q = sub.add_parser(name, help=text, description=text)
+        q.set_defaults(work=work)
+        if as_json:
+            q.add_argument("--json", action="store_true", help="output for other programs")
+        return q
+
+    q = add("run", run, "camera, positions, map and voice together")
+    q.add_argument("--camera", help="number, video file, address or none. 0 is the first camera")
+    q.add_argument("--gps", help="auto, com3, /dev/ttyACM0, gpsd, tcp:host:port, udp:port, windows, a recorded walk.gpx or none")
+    q.add_argument("--map", help="name of a region or a map file")
+    q.add_argument("--quiet", action="store_true", help="write the sentences and do not speak")
+    q.add_argument("--rate", type=int, default=2, help="speed of the voice from -10 to 10")
+    q.add_argument("--calm", action="store_true", help="the camera only says what is important")
+    q.add_argument("--fps", type=int, default=12, help="most pictures in a second")
+    q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+    q.add_argument("--stay", action="store_true", help="go on when the input ends, for example as a service")
+    add("check", check, "what is this computer, and which level fits? Changes nothing")
+    q = add("setup", setup, "install the recommended level or another one", as_json=False)
+    q.add_argument("--level", choices=list(levels.LEVELS))
+    q.add_argument("--yes", action="store_true", help="do not ask")
+    q = add("map", map_, "load the offline map of a region, or list the maps", as_json=False)
+    q.add_argument("name", nargs="*", help="a region such as bremen, or a file.osm.pbf")
+    q.add_argument("--title", help="the name for a map from a file")
+    q.add_argument("--yes", action="store_true", help="also load a very big region")
+    q = add("look", look, "what is in a picture?")
+    q.add_argument("picture")
+    q.add_argument("question", nargs="?", help="a question about it, needs the level full")
+    q.add_argument("--read", action="store_true", help="read its text, needs the level full")
+    q.add_argument("--view", type=float, default=65.0, help="how many degrees the picture shows from left to right")
+    q = add("walk", walk, "what would the map have said on a recorded walk?")
+    q.add_argument("map")
+    q.add_argument("walk", help="recording.gpx")
+    q = add("ask", ask, "what does a sentence mean? Nothing is carried out")
+    q.add_argument("text", nargs="*", help="without it, one sentence in each line of the input")
+    q = add("bench", bench, "how fast is this setup?")
+    q.add_argument("--seconds", type=float, default=5.0)
+
+    argv = sys.argv[1:] if argv is None else argv
+    for stream in (sys.stdout, sys.stderr, sys.stdin):
+        if stream and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf8", errors="replace")
+    # Without a command it starts, because that is what somebody without a screen wants most of the time.
+    args = p.parse_args(argv if argv and argv[0] in (*sub.choices, "-h", "--help", "--version") else ["run", *argv])
+    try:
+        args.work(args)
+    except KeyboardInterrupt:
+        return 130
+    except (install.SetupError, OSError, RuntimeError) as e:
+        if isinstance(e, BrokenPipeError) or isinstance(e, OSError) and e.errno == 22 and not e.filename:
+            # The program that read the output has ended. Windows calls that an invalid argument.
+            sys.stdout = open(os.devnull, "w")
+            return 0
+        _note(str(e))
+        return 1
+    return 0

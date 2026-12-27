@@ -1,57 +1,147 @@
 # SENSATION Edge
 
-Run the offline router with `cargo run --release -- route` from this folder. Enter one complete German or English transcript per line. Each output contains a tool, argument and status, separated by tabs. The package never executes actions. Only final transcripts should reach it.
+Offline navigation for blind people. It is a program without any window, and a Python package for your own programs.
 
-## Python
+* **Position and map:** a GPS receiver and an offline map announce crossings, traffic lights, steps, rails, bollards, stops and streets before you reach them.
+* **Camera:** it names people, vehicles and obstacles with their direction and distance, and warns when something comes closer.
+* **Language:** ask in English or German, for example "Where am I?", "What comes next?", "What is in front of me?" or "Find a chair".
 
-Build with Rust 1.94 or newer and Python 3.10 or newer using `python -m pip install .`. The resulting wheel contains the native code and both starter models. It needs no GPU, network connection or Python ML library at runtime.
+Everything runs on your computer. After the setup it needs no connection, and it never sends pictures, positions or questions anywhere.
+
+> **It cannot know whether a way is free or whether you can cross a street, and it never says so.** Maps are out of date, cameras miss things, and positions are wrong by several meters. It has not been tested with blind people yet. Keep using your cane, your dog and your ears.
+
+## Install and start
+
+You need Python 3.10 or newer and, as long as there are no ready packages on PyPI, [Rust](https://rustup.rs) 1.94 or newer.
+
+```sh
+pip install "sensation-edge @ git+https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant@rebuild#subdirectory=edge"
+sensation-edge
+```
+
+`pip` cannot look at a computer while it installs something. So the first start of `sensation-edge` does that:
+
+1. It checks the processor, the memory, the graphics processor and the Python version.
+2. It recommends one of four levels and says why.
+3. It installs what this level needs. Every file has a fixed version and is compared with its checksum.
+4. It tries the possible ways to run the model, compares their results with those of the main processor and keeps the best one that is fast enough. A way that is fast but finds nothing is not used.
+
+| Level | What it can do | Loads about |
+|---|---|---:|
+| core | walking guide with offline maps, commands in English and German, tracks for a detector of your own | nothing |
+| light | also names people, vehicles and common obstacles | 190 MB |
+| standard | a better model that knows 365 kinds of things | 420 MB |
+| full | the best model, reads text and answers questions about a picture | 1.1 GB |
+
+`sensation-edge check` only shows the recommendation. `sensation-edge setup --level light` installs another level.
+
+## Use it
+
+Load a map of your region first. Any region of [Geofabrik](https://download.geofabrik.de) works.
+
+```sh
+sensation-edge map bremen
+sensation-edge
+```
+
+Then type a question and press Enter. An empty line asks what is in front of you. Every line of output is one plain sentence, so a screen reader or a braille display can follow it. The voice of your system speaks as well, and a warning interrupts everything else.
+
+| Command | Meaning |
+|---|---|
+| `sensation-edge --camera 1 --gps com3` | another camera, and a GPS receiver at a serial port |
+| `sensation-edge --gps tcp:192.168.1.5:11123` | positions from a phone that shares its GPS |
+| `sensation-edge --quiet` | writes the sentences without speaking |
+| `sensation-edge --camera walk.mp4 --gps walk.gpx` | a recorded walk instead of a camera and a receiver |
+| `sensation-edge look photo.jpg` | what is in this picture? |
+| `sensation-edge look photo.jpg "What color is the door?"` | a question about it, with the level full |
+| `sensation-edge walk bremen walk.gpx` | what would the map have said on this walk? |
+| `sensation-edge bench` | how fast is this setup? |
+
+It also says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures, or a computer that has become too slow.
+
+### Connect it to another program
+
+With `--json` every event is one JSON object in one line, and positions, directions and questions can come in the same way. So a phone, a vibrating belt or another program can use it without knowing Python.
+
+```sh
+sensation-edge run --json --camera none --gps none --map bremen
+{"fix": [53.0759, 8.8072, 5.0, 0]}
+{"facing": 90}
+{"ask": "What is around me?"}
+```
+
+An event has a `kind` (camera, map, answer, status or problem), a `level` from 0 to 3, a `text`, the direction in `degrees` and a `pattern` for vibration in milliseconds.
+
+## Use it in your own program
 
 ```python
-from sensation import Sensation
+from sensation import Navigator
 
-with Sensation(fps=30) as session:
-    print(session.profile, session.width)
-    print(session.route("Turn off the light"))
-    tracks = session.track(1010, 1000, [(1, 0.95, 0.1, 0.1, 0.3, 0.7)])
-    print(tracks)
+with Navigator(camera=0, gps="auto", map="bremen.map", on_event=print) as nav:
+    nav.ask("What is in front of me?")
+    input()
 ```
 
-Pass `models=path` to use your own compatible SENR01 files named compact.bin and standard.bin. Pass `ram_mib` to tell the library how much memory your app can use. The default 0 detects available RAM when possible. The session serializes Python calls. Use separate sessions for concurrent workers.
+Every part also works alone, and `import sensation` needs no other package:
 
-## Rust and native mobile hosts
+```python
+from sensation import Fix, Guide, Scene, Sensation
 
-Use `sensation-edge = { path = "edge" }` from a Rust project alongside this folder. The Rust API exposes `Router`, `Session`, `LatestFrame<T>` and the map and camera types in `fusion`. See [the example](examples/session.rs). The crate has no external Rust dependencies.
+with Sensation() as s:
+    s.route("Wo bin ich?")            # tool='where', status='propose'
+    s.route("Turn off the computer")  # tool='shutdown', status='confirm'
 
-`cargo build --release --lib` also builds a native shared library and static library. [The C header](include/sensation.h) defines the handles, buffers and return codes for mobile and embedded hosts. Use one session per camera. Reset it on camera switches or a new time base. Close it once. Client code must supply camera permissions, sensor timestamps, a detector, the UI and speech output. An Android or iOS build needs the platform toolchain and a host application.
-
-## Streaming contract
-
-The track command reads one line per frame with `now_ms captured_ms` followed by zero to 64 groups of `class_id confidence left top right bottom`. Use a single monotonic clock and normalized coordinates. For example, enter these lines in `sensation-edge track`.
-
-```
-1010 1000 1 0.95 0.10 0.10 0.30 0.70
-1043 1033 1 0.94 0.11 0.10 0.31 0.70
+with Guide("bremen.map") as guide:
+    for news in guide.update(Fix(53.0759, 8.8072, accuracy=5.0, time=0.0)):
+        print(news.kind, news.metres, news.text)
 ```
 
-Output gives the capture time, count, then one group per observation with the ID, class and two image-plane velocity components per second. The last field recommends a detector width. A new track starts with zero velocity. Never interpret image motion as distance or physical speed.
+* `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
+* `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
+* `Scene` turns these tracks into sentences: direction, distance, time until contact.
+* `Guide` knows the map, `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
+* `sensation.vision.Detector` runs a model with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
 
-* A host should submit frames to a one-slot LatestFrame buffer, release its lock, and run detection on the newest frame. Use the original capture timestamp when processing the result.
-* The tracker rejects inputs older than 150 ms, future or out-of-order results, invalid coordinates and oversized batches. It filters confidence below 0.5. Empty accepted results and errors are different outcomes. Neither establishes that a path is clear.
-* Association uses predicted position and box overlap with one-to-one same-class matching. Unseen tracks remain eligible for at most 250 ms and are omitted from current results. Occlusion, turns and camera motion can still swap IDs.
-* The session starts at 320 or 512 pixels. Every 20 samples it compares p95 capture-to-result age against the requested frame interval. It steps down after an overrun and steps up only after three comfortable windows, capped by the memory budget. Width choices are 320, 512 and 640. Apply the recommendation at the next supported detector size. No frame rate is guaranteed.
-* Router selection uses available memory and 64 startup samples. Below 64 MiB free or above a 250 microsecond p95 target the compact model is preferred. Override with SENSATION_RAM_MIB or SENSATION_BUDGET_US. The memory limits are heuristics.
+For phones and devices without Python, `cargo build --release --lib` makes a native library with the interface in [sensation.h](include/sensation.h). Rust programs can use the crate directly.
 
-## Models and evaluation
+## How well and how fast
 
-The repository includes 2,278 newly written English and German examples in tools/starter.tsv, including template variations. The columns are language, tool, argument and sentence. Both starter models use weighted cross-entropy, a higher cost for false high-impact proposals and signed 8-bit feature weights. Rebuild them with `python tools/train.py --dest new-models` using NumPy and PyTorch. The grouped development split is small. Related wording can span partitions. The shipped compact and standard classifiers reached 68.5% and 70.4% raw tool accuracy on 267 held-out starter examples. These are development models. Tool accuracy excludes slot extraction. Scores do not measure reliability in the field.
+**Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.
 
-Run `sensation-edge bench` on each device. The benchmark excludes model load, speech recognition, camera acquisition, detection and spoken feedback. It times a small fixed transcript set and 16 synthetic boxes after warmup. Real applications should measure capture-to-feedback latency, stale drops, ID changes, power use and thermal slowdown on representative recordings.
+| Model | Level | Input | Precision |
+|---|---|---:|---:|
+| medium | full | 640 | 87.8 |
+| small | standard | 512 | 85.8 |
+| nano | light | 512 | 77.8 |
 
-The map interface keeps map expectations and camera observations separate and expires results using host-supplied limits. This package cannot decide whether to cross a road or warn reliably of collisions.
+**Understanding commands.** Sentences that were not used for training. "Other" counts sentences that got a wrong tool. The rest was answered with a question or left out.
 
+| Test | Sentences | Right | Other |
+|---|---:|---:|---:|
+| Requests from [CLINC150](https://github.com/clinc/oos-eval), English | 284 | 77.1% | 1.1% |
+| Questions of blind people about their pictures, [VizWiz](https://vizwiz.org), English | 2,116 | 71.5% | 2.9% |
+| Time, alarms and volume from [MASSIVE](https://github.com/alexa/massive), German | 215 | 55.3% | 6.0% |
+| Sentences about something else, English | 5,299 | 88.3% | 11.7% |
 
-## Optional video replay
+On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. One sentence takes about 10 microseconds.
 
-The Python example in tools/replay.py accepts a local DETR-ResNet-50 Transformers checkpoint directory and a prerecorded clip. Install the wheel and provide PyTorch, matching torchvision, Transformers, timm and PyAV. The example uses CUDA Graphs and FP16 on CUDA, with a CPU path selectable via --cpu. Run `python tools/replay.py /path/to/checkpoint /path/to/clip.mp4 --frames 90`. Model files stay on the device. The script processes one decoded frame at a time and applies changes to the recommended width. It reports box observations, stale frames and warm processing time, excluding decoding and initialization of each shape. This example does not run a live camera.
+**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090. The time counts from the picture of the camera to the decision what to say.
 
-For retraining use the tools directory in the source checkout. The native crate and Python wheel bundle the two starter models and omit the training corpus and video checkpoints.
+| Way | Model and input | Median | 95% of the pictures |
+|---|---|---:|---:|
+| NVIDIA graphics | medium, 640 | 25 ms | 45 ms |
+| any graphics processor (WebGPU) | small, 512 | 35 ms | 53 ms |
+| processor, 4 threads (OpenVINO) | small, 512 | 78 ms | 93 ms |
+| processor, 2 threads | nano, 416 | 65 ms | 93 ms |
+
+The setup measures your own computer. Nothing was measured on a phone, and nobody has checked yet how early the warnings come on a real street.
+
+## Build and test
+
+```sh
+cargo test --features import,location
+pip install ./edge
+python edge/tests/test_package.py
+```
+
+`tools/train.py` trains the two command models again. It needs NumPy and PyTorch and takes half a minute. The sources of all sentences, of the test picture and of everything that the setup loads are in [NOTICE.md](NOTICE.md).

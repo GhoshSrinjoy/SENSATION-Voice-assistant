@@ -1,0 +1,149 @@
+"""The compiled core and its functions. See include/sensation.h for their contract."""
+
+import ctypes as c
+import sys
+from pathlib import Path
+
+EXTENSION = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
+library = c.CDLL(str(Path(__file__).with_name("native" + EXTENSION)))
+
+
+class Box(c.Structure):
+    _fields_ = [
+        ("class_id", c.c_uint32),
+        ("confidence", c.c_float),
+        ("xyxy", c.c_float * 4),
+    ]
+
+
+class Track(c.Structure):
+    _fields_ = [
+        ("id", c.c_uint64),
+        ("observation", Box),
+        ("velocity", c.c_float * 2),
+        ("observations", c.c_uint32),
+    ]
+
+
+class Proposal(c.Structure):
+    _fields_ = [
+        ("tool", c.c_char * 32),
+        ("status", c.c_char * 16),
+        ("argument", c.c_char * 1025),
+    ]
+
+
+class Fix(c.Structure):
+    _fields_ = [
+        ("lat", c.c_double),
+        ("lon", c.c_double),
+        ("accuracy", c.c_float),
+        ("time", c.c_double),
+    ]
+
+
+class View(c.Structure):
+    _fields_ = [
+        ("shift", c.c_float * 2),
+        ("light", c.c_float),
+        ("contrast", c.c_float),
+        ("known", c.c_uint32),
+    ]
+
+
+class Seen(c.Structure):
+    _fields_ = [
+        ("id", c.c_uint64),
+        ("class_id", c.c_uint32),
+        ("level", c.c_uint32),
+        ("degrees", c.c_float),
+        ("metres", c.c_float),
+        ("seconds", c.c_float),
+        ("aside", c.c_float),
+    ]
+
+
+Progress = c.CFUNCTYPE(None, c.POINTER(c.c_char), c.c_size_t, c.c_void_p)
+
+_H, _P = c.c_void_p, c.POINTER
+_U32, _I32, _U64, _SIZE, _F32, _TEXT = c.c_uint32, c.c_int32, c.c_uint64, c.c_size_t, c.c_float, c.c_char_p
+
+
+def _function(name, result, *args):
+    f = getattr(library, "sensation_" + name)
+    f.restype, f.argtypes = result, list(args)
+    return f
+
+
+open_ = _function("open", _H, _TEXT, _SIZE, _U64, _U32)
+close = _function("close", None, _H)
+width = _function("width", _U32, _H)
+profile = _function("profile", _U32, _H)
+reset = _function("reset", None, _H)
+pace = _function("pace", None, _H, _U32)
+route = _function("route", _I32, _H, _TEXT, _SIZE, _P(Proposal))
+track = _function("track", _I32, _H, _U64, _U64, _P(Box), _SIZE, _P(Track))
+free_mib = _function("free_mib", _U64)
+
+guide_open = _function("guide_open", _H, _TEXT, _SIZE, _TEXT, _SIZE)
+guide_close = _function("guide_close", None, _H)
+guide_update = _function("guide_update", _I32, _H, _P(Fix))
+guide_facing = _function("guide_facing", None, _H, _F32)
+guide_ask = _function("guide_ask", _I32, _H, _U32)
+guide_text = _function("guide_text", _H, _H, _P(_SIZE))
+map_import = _function("map_import", _I32, _TEXT, _SIZE, _TEXT, _SIZE, _TEXT, _SIZE, Progress, _H, _TEXT, _SIZE)
+
+place_open = _function("place_open", _H, _TEXT, _SIZE)
+place_close = _function("place_close", None, _H)
+place_next = _function("place_next", _I32, _H, _U32, _P(Fix))
+place_text = _function("place_text", _H, _H, _P(_SIZE))
+gpx = _function("gpx", c.c_int64, _TEXT, _SIZE, _P(Fix), _SIZE)
+
+scene_open = _function("scene_open", _H, _F32, _F32)
+scene_close = _function("scene_close", None, _H)
+scene_reset = _function("scene_reset", None, _H)
+scene_class = _function("scene_class", _I32, _H, _U32, _TEXT, _SIZE, _U32, _F32, _F32)
+scene_picture = _function("scene_picture", _I32, _H, _U64, _H, _SIZE, _U32, _U32, _U32, _U32, _P(View))
+scene_update = _function("scene_update", _I32, _H, _U64, _U64, _P(Track), _SIZE, _F32, _P(Seen))
+scene_look_for = _function("scene_look_for", None, _H, c.c_int64)
+scene_say = _function("scene_say", _I32, _H, _U64, _I32)
+scene_describe = _function("scene_describe", _I32, _H)
+scene_text = _function("scene_text", _H, _H, _P(_SIZE))
+
+prepare = _function(
+    "prepare", _I32, _H, _SIZE, _U32, _U32, _U32, _U32, _I32, c.c_float * 3, c.c_float * 3, _H, _U32, _U32
+)
+
+
+def text(function, handle) -> str:
+    """The text that belongs to a handle. It is copied, because the next call replaces it."""
+    n = c.c_size_t()
+    p = function(handle, c.byref(n))
+    return c.string_at(p, n.value).decode() if n.value else ""
+
+
+def pixels(picture):
+    """Address, bytes, width, height, stride and channels of a picture from NumPy or anything else with a buffer.
+    The last item keeps the memory alive and must be held during the call."""
+    view = memoryview(picture)
+    if view.format not in ("B", "b", "c") or view.ndim not in (2, 3):
+        raise ValueError("A picture has the form (height, width) or (height, width, colours) with one byte per colour")
+    height, wide = view.shape[:2]
+    channels = view.shape[2] if view.ndim == 3 else 1
+    packed = view.ndim == 2 and view.strides[1] == 1 or view.ndim == 3 and view.strides[1:] == (channels, 1)
+    if not packed or view.strides[0] < wide * channels:
+        # Mirrored, turned or cut in a way that has no simple line length.
+        import numpy
+
+        return pixels(numpy.ascontiguousarray(picture))
+    stride = view.strides[0]
+    size = stride * (height - 1) + wide * channels if height and wide else 0
+    address = getattr(picture, "ctypes", None)
+    if address is not None:
+        return address.data, size, wide, height, stride, channels, picture
+    if not view.c_contiguous:
+        view, stride = memoryview(view.tobytes()), wide * channels
+        size = stride * height
+    raw = view.cast("B") if not view.readonly else bytearray(view)
+    memory = (c.c_ubyte * len(raw)).from_buffer(raw)
+    return c.addressof(memory), size, wide, height, stride, channels, memory
