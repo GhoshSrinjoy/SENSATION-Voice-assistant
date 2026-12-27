@@ -1,0 +1,4 @@
+include Cargo.toml Cargo.lock
+recursive-include src *.rs
+recursive-include include *.h
+recursive-include models *.bin
