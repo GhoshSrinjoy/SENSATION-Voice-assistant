@@ -1,0 +1,16 @@
+[package]
+name = "sensation-edge"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "Offline transcript routing and timestamped object tracking for SENSATION"
+repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+include = ["src/**", "models/*.bin", "include/*.h", "README.md", "examples/*.rs", "tests/*.rs"]
+
+[lib]
+crate-type = ["rlib", "cdylib", "staticlib"]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

@@ -1534,11 +1534,16 @@ dependencies = [
  "libc",
  "nokhwa",
  "osmpbf",
+ "sensation-edge",
  "serde_json",
  "sha2 0.10.9",
  "sherpa-onnx",
  "windows 0.101.0",
 ]
+
+[[package]]
+name = "sensation-edge"
+version = "0.1.0"
 
 [[package]]
 name = "serde"

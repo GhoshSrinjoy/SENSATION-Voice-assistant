@@ -32,6 +32,11 @@ sensation setup                load what is missing
 sensation setup quiet          the same without speech
 sensation setup graphics       use the graphics card for pictures
 
+Offline edge tools (no device actions):
+sensation route [model-dir]    propose tools for one final transcript per line
+sensation track                track timestamped detections from standard input
+sensation bench                measure local router and tracker timing
+
 For tests:
 sensation try <wav files>      the whole program with recordings, in practice mode
 sensation say <speed> <wav file> <text>
@@ -57,6 +62,7 @@ fn main() {
             guide::walk(m, &place::gpx(&t));
             Ok(())
         }),
+        Some("route" | "track" | "bench") => sensation_edge::cli(&args).map_err(|e| e.to_string()),
         Some("understand") => {
             attempt::understand();
             Ok(())

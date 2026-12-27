@@ -1,147 +1,95 @@
-*“I asked my assistant to relax. It replied, ‘System optimization complete.’”*  
+# SENSATION
 
-# 🗣️ SENSATION – Voice Assistant  
+SENSATION is an offline voice assistant for blind people. The desktop application can listen, speak, read text, describe pictures, set alarms and control a computer. The portable [SENSATION Edge package](edge/README.md) proposes tools for English and German transcripts and tracks objects across successive sets of detections.
 
-An offline, Python-based **voice-controlled assistant** that listens, speaks, and acts.  
-It tells you the time, your location, takes photos, shuts down your system, and more. Only your location needs the internet: it comes from ipapi.co.  
+Start in practice mode. Speech recognition and model predictions can be wrong. The experimental walking and tracking tools have no collision-warning or safe-to-cross function.
 
-Powered by **Vosk** for speech recognition and **pyttsx3** for text-to-speech, Sensation turns your Python environment into a smart, privacy-first voice companion.  
+## Try it without a microphone
 
+Install Rust 1.94 or newer. From the repository root, run the following command. This standalone package includes its starter models and needs no model download.
 
-
-## Executive Summary  
-
-Sensation listens for a simple wake word , “**Sensation**” , followed by your command.  
-It recognizes intent, executes the task, and speaks back naturally.  
-
-All of this happens **locally**, without sending audio to external servers.  
-That means it’s fast, private, and completely under your control.  
-
-**Example interactions:**  
-> 🗣️ *“Sensation, what’s the time?”*  
-> 🗣️ *“Sensation, take a picture.”*  
-> 🗣️ *“Sensation, shut down the system.”*  
-
-Whether you’re automating your desktop or experimenting with voice AI, this project gives you a working foundation for intelligent offline assistants.  
-
----
-
-## Business Problem  
-
-Most voice assistants (Alexa, Siri, Google Assistant) rely on cloud APIs , which are:  
-- ❌ Slow when network conditions are poor  
-- ❌ Privacy-invasive by design  
-- ❌ Hard to customize or extend  
-
-**Sensation** solves this by using **Vosk**, an open-source offline speech model.  
-Everything runs locally , from recognition to response.  
-
-Ideal for developers, researchers, and anyone curious about building **edge AI** assistants that don’t depend on the cloud.  
-
----
-
-## Methodology  
-
-### 🧠 Core Components  
-- **Vosk** – Speech-to-text (offline ASR)  
-- **pyttsx3** – Text-to-speech (TTS)  
-- **OpenCV (cv2)** – Camera access for taking photos  
-- **Geocoder + Requests** – Location fetching  
-- **psutil + OS** – System control (shutdown, process handling)  
-- **NLTK** – Natural language tokenization and parsing  
-
-### ⚙️ How it Works  
-1. Listens for the trigger word **“Sensation”**  
-2. Converts voice to text via **Vosk**  
-3. Matches the intent (time, date, photo, etc.)  
-4. Executes the corresponding function  
-5. Uses **pyttsx3** to respond audibly  
-
-All of this happens inside a continuous loop with real-time threading for smooth performance.  
-
----
-
-## Dependencies
-
-The following python libraries are required for the implementation:
-
-- os
-- cv2 (OpenCV)
-- datetime
-- requests
-- psutil
-- re
-- json
-- time
-- threading
-- nltk
-- sounddevice
-- pyttsx3
-- geocoder
-- vosk
-- queue
-
-I have provided a build file that installs all the above-required dependencies and starts the Sensation application automatically:
-```
-python build.py
+```sh
+cargo run --release --manifest-path edge/Cargo.toml -- route
 ```
 
-Alternatively, You can install the required dependencies using pip:
+Type a complete request and press Enter. Each line of output has a tool, an optional argument and a status. No action runs in this mode.
 
+* “What time is it?” proposes the time tool.
+* “Turn off the light” returns none.
+* “Turn off the computer” marks a shutdown proposal for confirmation.
+* “Fahr den PC nicht runter” returns none.
+* “Was ist vor mir?” proposes a camera query.
+
+The statuses are propose, confirm, clarify and abstain. A host should read back ambiguous requests, ask for a separate confirmation before consequential actions and always allow cancellation. The desktop assistant retains its existing dialogue and action checks. The experimental router is available separately through the route command.
+
+## Use it as a package
+
+To install the Python binding from the checkout, use Python 3.10 or newer and the Rust toolchain.
+
+```sh
+python -m pip install ./edge
 ```
-pip install opencv-python requests psutil nltk sounddevice pyttsx3 geocoder vosk
+
+```python
+from sensation import Sensation
+
+with Sensation(fps=30) as session:
+    print(session.profile)
+    print(session.route("Wie spät ist es?"))
+    print(session.width)
 ```
 
-Also, make sure to download the NLTK tokenizer data. `build.py` only gets `punkt`, but some versions of NLTK need `punkt_tab`:
+To use Rust, add the local edge crate as a dependency. A C-compatible interface for mobile and embedded hosts is in [sensation.h](edge/include/sensation.h). See [package instructions](edge/README.md) for tracking input, alternate models, native builds and video replay. The native library needs an application to supply camera detections, audio, permissions and an accessible interface. There is no standalone phone app in this branch.
 
+## Run the desktop assistant
+
+The desktop build uses native audio and platform libraries. Build it on Windows with the MSVC Rust toolchain and C++ build tools, or use a Linux development environment with ALSA headers and pkg-config. The first setup needs a connection, curl and tar to download and verify local speech and picture models. Subsequent use runs locally. The internet setting defaults to off.
+
+```sh
+cargo build --release --locked
+cargo run --release --locked -- text
+cargo run --release --locked -- setup
+cargo run --release --locked -- practice
 ```
-pip install nltk
-python -m nltk.downloader punkt punkt_tab
+
+The text command is keyboard practice. The practice command accepts speech and describes what it would do. Once you are familiar with the commands, running `sensation` without arguments enables live desktop actions. Running `sensation text real` enables actions from typed input. The desktop speech setup currently uses English models. Bilingual text routing does not install a German speech recognizer.
+
+* `sensation look photo.jpg` describes a saved picture. Add `read` to request printed text.
+* `sensation understand` prints the desktop parser's interpretation of typed input.
+* `sensation route` prints offline model proposals. Supply a model directory as an optional final argument.
+* `sensation track` reads timestamped detection boxes. It never opens a camera.
+* `sensation bench` measures warm routing and track association locally.
+* `sensation walk <map-directory> <recording.gpx>` replays a recorded walk against a prepared map. A mapped feature is only an expectation.
+
+Set `SENSATION_HOME` to choose a data directory. A portable installation can use a sensation-data directory beside the executable. Otherwise the application uses the user's local application data directory. Keep model assets and personal recordings outside the repository.
+
+## Performance and limits
+
+The edge library chooses a compact or standard router from available memory and measured startup latency. A tracker processes up to 64 normalized boxes per frame. When processing slows, it recommends a smaller detector width. The host can replace queued frames with the newest one to prevent a growing backlog.
+
+Local development measurements on Windows used an optimized build. The standard starter router took 3.6 microseconds at the 95th percentile on five repeated example transcripts. Associating 16 synthetic boxes took 1.4 microseconds at the same percentile. These timings exclude the detector and speech processing. Run the benchmark on your target device.
+
+| Recorded indoor video with DETR-ResNet-50 | Median | 95th percentile | Frames discarded as stale |
+| --- | ---: | ---: | ---: |
+| RTX 3090, 90 frames | 7.7 ms | 14.2 ms | 0 |
+| CPU, 40 frames | 99.2 ms | 166.3 ms | 8 |
+
+The replay includes preprocessing, detection and native tracking of decoded frames. It excludes video decoding, model and shape initialization, audio and speech. The CPU path exceeded a 30 fps budget even as the input width dropped. These results do not measure pedestrian safety or end-to-end response time. The bundled starter classifiers achieved 68.5% and 70.4% raw tool accuracy on their development holdout. They are intended for supervised evaluation.
+
+## Development priorities
+
+1. Test a smaller quantized detector on actual Android and ARM hardware. Measure sustained capture-to-feedback delay, dropped frames, heat and battery use.
+2. Connect a native camera and accessible audio controls. Prioritize interruption and urgent feedback over lengthy picture descriptions.
+3. Evaluate the router on unseen speakers, accented speech, background noise and negations. Measure argument correctness and false actions separately.
+4. Collect consented, synchronized outdoor recordings with motion and distance references. Validate tracking and warning behavior with independent ground truth and supervised accessibility testing before considering mobility use.
+
+## Checks
+
+```sh
+cargo test --locked
+cargo test --locked --manifest-path edge/Cargo.toml
+cargo run --release --manifest-path edge/Cargo.toml -- bench
+python edge/tests/test_package.py
 ```
 
-`build.py` starts the assistant right away, so do this and step 1 of the [setup](#setup) before you use it.
-
-## Setup
-
-1. **Vosk Language Model**: Download `vosk-model-small-en-in-0.4` from https://alphacephei.com/vosk/models and unpack it in the folder of this project. For another language, download its model from the same page and change the name in line 22 of `Sensation1.py`.
-
-- Make sure you have up-to-date pip and python3 versions:
-  **Python version**: 3.5-3.9
-  **pip version**: 20.3 and newer.
-
-2. **Camera Access**: For taking pictures, the code uses OpenCV (`cv2`) to access the camera. Make sure you have a camera connected to your computer, and the OpenCV library is properly installed.
-
-3. **User Picture Folder**: In the `take_picture()` function, replace `"C:/Users/User_name/Pictures/Clicked pictures"` (line 100 of `Sensation1.py`) with the path where you want to save the captured pictures.
-
-## How to Use
-
-1. Run the script in your Python environment, and the Sensation assistant will welcome you.
-
-2. The assistant listens to your voice input. Just say the trigger word "Sensation" followed by a specific command (e.g., "Sensation, what's the time?").
-
-3. The assistant will recognize your command and perform the corresponding task.
-
-4. For the "shutdown_system" command, the assistant will ask for your confirmation before shutting down the system.
-
-5. To exit the assistant, simply say "Stop Sensation," and it will bid you goodbye.
-
-## Supported Commands
-
-- `time`: Get the current time.
-- `date`: Get today's date.
-- `day`: Get the current day.
-- `position`, `address`, `location`: Get your current location. This needs the internet.
-- `picture`, `photo`, `selfie`, `shot`: Take a picture using the connected camera and save it.
-- `shut`, `down`, `turn`, `off`: Shut down the system. The assistant will ask for confirmation before proceeding.
-- `Stop Sensation`: Stop the voice assistant and exit. This is the only command with the trigger word at the end.
-
-**Note**: The assistant is designed to recognize the specific trigger word "Sensation" followed by a valid command from the list above. If you encounter issues with command recognition, try speaking clearly and ensure that the command you want to execute is included in the list of supported commands.
-
-## Important Considerations
-
-- The Vosk language model is responsible for recognizing your voice commands. Please ensure you have the correct model loaded and it supports your language.
-- The camera access is necessary for the `take_picture()` function to work correctly.
-- Be cautious when using the "shut down" command. The assistant asks first, but after your "yes", your system shuts down at once. Save your work before.
-- This code is designed for educational purposes and may require additional error handling and improvements for production use.
-
-More of my work: [projects](https://ghoshsrinjoy.github.io/projects/) and [machine learning playgrounds](https://ghoshsrinjoy.github.io/spaces/) that run in your browser.
+The Python checks require an installed wheel or source installation. The Android ARM64 and Linux ARM64 and x86-64 static libraries have been cross-compiled. Device testing is still pending.

@@ -8,6 +8,7 @@ repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
 publish = false
 
 [dependencies]
+sensation-edge = { path = "edge" }
 sherpa-onnx = "2.0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 serde_json = "1"
