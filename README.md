@@ -1,8 +1,8 @@
 # SENSATION
 
-SENSATION is an offline voice assistant for blind people. The desktop application can listen, speak, read text, describe pictures, set alarms and control a computer. The portable [SENSATION Edge package](edge/README.md) proposes tools for English and German transcripts and tracks objects across successive sets of detections.
+SENSATION is an offline voice assistant for blind people. The desktop application can listen, speak, read text, describe pictures, set alarms and control a computer. The [SENSATION Edge package](edge/README.md) is the part for walking, without any window: an offline map with GPS, a camera that names things and warns when they come closer, and questions in English and German. It installs with pip and also works inside other programs.
 
-Start in practice mode. Speech recognition and model predictions can be wrong. The experimental walking and tracking tools have no collision-warning or safe-to-cross function.
+Start in practice mode. Speech recognition and model predictions can be wrong. Nothing in here can know whether a way is free or whether you can cross a street, and the warnings of the camera have not been tested on real walks yet.
 
 ## Try it without a microphone
 
@@ -22,24 +22,14 @@ Type a complete request and press Enter. Each line of output has a tool, an opti
 
 The statuses are propose, confirm, clarify and abstain. A host should read back ambiguous requests, ask for a separate confirmation before consequential actions and always allow cancellation. The desktop assistant retains its existing dialogue and action checks. The experimental router is available separately through the route command.
 
-## Use it as a package
-
-To install the Python binding from the checkout, use Python 3.10 or newer and the Rust toolchain.
+## Walk with it, without a window
 
 ```sh
-python -m pip install ./edge
+pip install ./edge
+sensation-edge
 ```
 
-```python
-from sensation import Sensation
-
-with Sensation(fps=30) as session:
-    print(session.profile)
-    print(session.route("Wie spät ist es?"))
-    print(session.width)
-```
-
-To use Rust, add the local edge crate as a dependency. A C-compatible interface for mobile and embedded hosts is in [sensation.h](edge/include/sensation.h). See [package instructions](edge/README.md) for tracking input, alternate models, native builds and video replay. The native library needs an application to supply camera detections, audio, permissions and an accessible interface. There is no standalone phone app in this branch.
+The first start checks the computer, recommends a level that suits it, installs it and measures that it really works. Then load a map with `sensation-edge map bremen`, or the name of your region. The [package instructions](edge/README.md) show every command, how to use it from Python, Rust, C or any other program, and how well and how fast it is.
 
 ## Run the desktop assistant
 
@@ -63,33 +53,19 @@ The text command is keyboard practice. The practice command accepts speech and d
 
 Set `SENSATION_HOME` to choose a data directory. A portable installation can use a sensation-data directory beside the executable. Otherwise the application uses the user's local application data directory. Keep model assets and personal recordings outside the repository.
 
-## Performance and limits
+## Next steps
 
-The edge library chooses a compact or standard router from available memory and measured startup latency. A tracker processes up to 64 normalized boxes per frame. When processing slows, it recommends a smaller detector width. The host can replace queued frames with the newest one to prevent a growing backlog.
-
-Local development measurements on Windows used an optimized build. The standard starter router took 3.6 microseconds at the 95th percentile on five repeated example transcripts. Associating 16 synthetic boxes took 1.4 microseconds at the same percentile. These timings exclude the detector and speech processing. Run the benchmark on your target device.
-
-| Recorded indoor video with DETR-ResNet-50 | Median | 95th percentile | Frames discarded as stale |
-| --- | ---: | ---: | ---: |
-| RTX 3090, 90 frames | 7.7 ms | 14.2 ms | 0 |
-| CPU, 40 frames | 99.2 ms | 166.3 ms | 8 |
-
-The replay includes preprocessing, detection and native tracking of decoded frames. It excludes video decoding, model and shape initialization, audio and speech. The CPU path exceeded a 30 fps budget even as the input width dropped. These results do not measure pedestrian safety or end-to-end response time. The bundled starter classifiers achieved 68.5% and 70.4% raw tool accuracy on their development holdout. They are intended for supervised evaluation.
-
-## Development priorities
-
-1. Test a smaller quantized detector on actual Android and ARM hardware. Measure sustained capture-to-feedback delay, dropped frames, heat and battery use.
-2. Connect a native camera and accessible audio controls. Prioritize interruption and urgent feedback over lengthy picture descriptions.
-3. Evaluate the router on unseen speakers, accented speech, background noise and negations. Measure argument correctness and false actions separately.
-4. Collect consented, synchronized outdoor recordings with motion and distance references. Validate tracking and warning behavior with independent ground truth and supervised accessibility testing before considering mobility use.
+1. Test it on phones and small computers, with heat and battery use over hours, and build an app with speech, vibration and screen reader support around the native library.
+2. Record walks with the consent of everybody involved, together with blind people and mobility trainers, and check which warnings come, how early they come and which are wrong.
+3. Learn from such recordings what stays invisible today: curbs, open doors, branches at head height and other things without a name in the public models.
 
 ## Checks
 
 ```sh
 cargo test --locked
-cargo test --locked --manifest-path edge/Cargo.toml
+cargo test --locked --manifest-path edge/Cargo.toml --features import,location
 cargo run --release --manifest-path edge/Cargo.toml -- bench
 python edge/tests/test_package.py
 ```
 
-The Python checks require an installed wheel or source installation. The Android ARM64 and Linux ARM64 and x86-64 static libraries have been cross-compiled. Device testing is still pending.
+The Python tests need the installed package. A workflow builds and tries it on Linux, macOS and Windows, on x86 and ARM processors, whenever it changes.
