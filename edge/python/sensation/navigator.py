@@ -70,6 +70,8 @@ _CALLED = {
     "toilette": "toilet", "waschbecken": "sink", "koffer": "suitcase", "rucksack": "backpack", "flasche": "bottle", "tasse": "cup", "becher": "cup",
     "handy": "phone", "telefon": "phone", "smartphone": "phone", "cellphone": "phone", "schlüssel": "key", "keys": "key", "laterne": "street light",
     "straßenlaterne": "street light", "lamp post": "street light", "kinderwagen": "stroller", "rollstuhl": "wheelchair", "schuhe": "shoes",
+    "geländer": "handrail", "handlauf": "handrail", "poller": "bollard", "pfosten": "pole", "mast": "pole", "bordstein": "curb",
+    "bordsteinkante": "curb", "absperrung": "barrier", "schranke": "barrier", "baum": "tree", "leiter": "ladder",
 }  # fmt: skip
 _SAFETY = re.compile(
     r"\b(can|may|should|could|is it|am i|are we)\b.*\b(cross|safe|safely|clear|go now|walk now)\b|\b(way|road|street|path) (is )?(clear|free)\b"

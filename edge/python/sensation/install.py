@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from . import levels
+from . import levels, vision
 from .catalog import DETECTORS, EYE, SERVER, Detector, File
 from .system import System, probe
 
@@ -195,6 +195,51 @@ def pip(packages, say=print):
         raise SetupError("pip could not install the packages. " + " ".join(lines)[:600])
 
 
+def own(folder=None) -> dict[str, Detector]:
+    """Detectors that somebody gave to the setup as files, the best first."""
+    out = {}
+    for path in sorted((Path(folder or home()) / "models/detect/own").glob("*.onnx")):
+        try:
+            about = vision.about(path)
+            quality = {int(k): float(v) for k, v in json.loads(about.get("quality") or "{}").items()}
+        except (OSError, ValueError, AttributeError):
+            continue
+        # Without numbers a bigger input counts as better.
+        quality = quality or {640: 3.0, 512: 2.0, 416: 1.0}
+        out[path.stem] = Detector(path.stem, "", File("", path.stat().st_size, "", f"models/detect/own/{path.name}"), quality, "")
+    return dict(sorted(out.items(), key=lambda d: -max(d[1].quality.values())))
+
+
+def _take(models, folder: Path):
+    """Copies detectors of somebody into the data folder. "none" goes back to the public ones."""
+    to = folder / "models/detect/own"
+    if "none" in map(str, models):
+        for path in to.glob("*.onnx"):
+            path.unlink()
+        return
+    for path in map(Path, models):
+        try:
+            vision.labels(path)
+            if path.suffix != ".onnx" or path.stem in DETECTORS:
+                raise ValueError(f"{path.name} needs another name that ends with .onnx")
+        except (OSError, ValueError) as e:
+            raise SetupError(f"I cannot use this model. {getattr(e, 'strerror', None) or e}.") from e
+        if path.resolve() != (to / path.name).resolve():
+            to.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, to / "part")
+            (to / "part").replace(to / path.name)
+
+
+def model_of(name: str, folder=None) -> tuple[Path, list[str]] | None:
+    """The file and the classes of a detector. None if it is not there."""
+    folder = Path(folder or home())
+    d = DETECTORS.get(name) or own(folder).get(name)
+    path = folder / d.file.to if d else None
+    if path is None or not path.is_file() or path.stat().st_size != d.file.size:
+        return None
+    return path, vision.labels(d.labels or path)
+
+
 @dataclass(frozen=True)
 class Choice:
     detector: str
@@ -235,9 +280,12 @@ def choose(detectors: list[Detector], measure, ways, say=print) -> Choice | None
     return slowest
 
 
-def setup(level=None, *, folder=None, yes=False, say=print, ask=input, system: System | None = None) -> Config:
-    """Checks, recommends, installs and measures. `yes` takes the recommended level without a question."""
+def setup(level=None, *, models=(), folder=None, yes=False, say=print, ask=input, system: System | None = None) -> Config:
+    """Checks, recommends, installs and measures. `yes` takes the recommended level without a question.
+
+    models are files with detectors of your own. They are tried before the public ones, now and in every later setup."""
     folder = Path(folder or home())
+    _take(models, folder)
     s = system or probe(folder)
     advice = levels.recommend(s)
     for line in levels.describe(s):
@@ -251,7 +299,10 @@ def setup(level=None, *, folder=None, yes=False, say=print, ask=input, system: S
     x, needs = levels.LEVELS[level], levels.packages(s, level)
     say(f"Level {level}: {x.gives}.")
     if not yes and needs:
-        answer = ask(f"I load up to {levels.megabytes(s, level)} MB. Press Enter to go on, or type no: ").strip().lower()
+        try:
+            answer = ask(f"I load up to {levels.megabytes(s, level)} MB. Press Enter to go on, or type no: ").strip().lower()
+        except EOFError:  # nobody is there to answer. Windows calls even an empty input a terminal
+            answer = ""
         if answer not in ("", "y", "yes", "j", "ja"):
             raise SetupError("Stopped. Nothing was installed.")
     old = Config.load(folder)
@@ -277,7 +328,7 @@ def setup(level=None, *, folder=None, yes=False, say=print, ask=input, system: S
 
 
 def _camera(config: Config, x: levels.Level, s: System, folder: Path, say) -> Config:
-    from . import runtime, vision
+    from . import runtime
 
     there, threads = runtime.installed(), levels.threads(s)
     ways = [w for w in levels.backends(s, x.name) if w in there]
@@ -287,10 +338,10 @@ def _camera(config: Config, x: levels.Level, s: System, folder: Path, say) -> Co
     say("Measuring how fast this computer is. This takes about a minute.")
 
     def measure(d, way, sizes):
-        path = fetch(d.file, folder / d.file.to, say)
-        return runtime.measure(path, vision.labels(d.labels), way, sizes, threads=threads)
+        path = fetch(d.file, folder / d.file.to, say) if d.file.url else folder / d.file.to
+        return runtime.measure(path, vision.labels(d.labels or path), way, sizes, threads=threads)
 
-    best = choose([DETECTORS[d] for d in x.detectors], measure, ways, say)
+    best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
     if best is None or best.ms > SLOW:
         why = "No model gives correct results here." if best is None else f"One picture takes {best.ms:.0f} ms, and a warning would come too late."
         say(f"{why} I set up the level core without the camera.")
@@ -307,15 +358,11 @@ def _camera(config: Config, x: levels.Level, s: System, folder: Path, say) -> Co
 
 def open_detector(config: Config, folder=None):
     """The detector that the setup has chosen."""
-    from . import vision
-
-    folder, d = Path(folder or home()), DETECTORS[config.detector]
-    path = folder / d.file.to
-    if not path.is_file() or path.stat().st_size != d.file.size:
+    folder = Path(folder or home())
+    there = model_of(config.detector, folder)
+    if there is None:
         raise SetupError("The model for the camera is missing. Please run: sensation-edge setup")
-    return vision.Detector(
-        path, vision.labels(d.labels), backend=config.backend, size=config.size, threads=config.threads, cache=folder / "models/ready"
-    )
+    return vision.Detector(*there, backend=config.backend, size=config.size, threads=config.threads, cache=folder / "models/ready")
 
 
 def _questions(s: System, folder: Path, say) -> bool:

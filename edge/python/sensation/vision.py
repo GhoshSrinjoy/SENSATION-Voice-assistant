@@ -1,29 +1,80 @@
 """Finds things in a picture. Needs numpy and onnxruntime, which `sensation-edge setup` installs."""
 
 import ctypes as c
+import json
 from pathlib import Path
 
 from . import _native, runtime
 from .scene import thing
 
 
-def labels(name: str) -> list[str]:
-    """The class names of a detector in the order of its numbers."""
-    return Path(__file__).with_name("labels").joinpath(f"{name}.txt").read_text("utf8").splitlines()
+def about(model) -> dict[str, str]:
+    """What a model file (ONNX) says about itself. Reads only its outer fields, so the size does not matter."""
+    out, path = {}, Path(model)
+    with open(path, "rb") as f:
+
+        def number():
+            value = shift = 0
+            while byte := f.read(1):
+                value |= (byte[0] & 127) << shift
+                shift += 7
+                if byte[0] < 128:
+                    return value
+            raise EOFError
+
+        end = path.stat().st_size
+        try:
+            while f.tell() < end:
+                key = number()
+                field, kind = key >> 3, key & 7
+                if kind not in (0, 1, 2, 5) or not field:
+                    raise EOFError
+                size = {0: 0, 1: 8, 5: 4}.get(kind)
+                if size is None:
+                    size = number()
+                elif kind == 0:
+                    number()
+                if f.tell() + size > end:
+                    raise EOFError
+                if field != 14:  # everything except the notes
+                    f.seek(size, 1)
+                    continue
+                note, stop = {}, f.tell() + size
+                while f.tell() < stop:
+                    which = number() >> 3
+                    note[which] = f.read(number()).decode("utf8", "replace")
+                out[note.get(1, "")] = note.get(2, "")
+        except EOFError:
+            raise ValueError(f"{path.name} is not a complete model file (ONNX)") from None
+    return out
+
+
+def labels(name) -> list[str]:
+    """The class names of a detector in the order of its numbers: a list of this package, or from a model file.
+
+    A model file needs a note "labels" with a list in JSON."""
+    if Path(name).suffix != ".onnx":
+        return Path(__file__).with_name("labels").joinpath(f"{name}.txt").read_text("utf8").splitlines()
+    names = json.loads(about(name).get("labels") or "[]")
+    if not names or not isinstance(names, list):
+        raise ValueError(f"{Path(name).name} does not say what its classes are called. It needs a note labels with a list in JSON.")
+    return [str(n) for n in names]
 
 
 class Detector:
     """Finds things in one picture after the other and returns (class_id, confidence, x1, y1, x2, y2) from 0 to 1.
 
+    names are the classes of the model in the order of its numbers. Without them, the model file has to know them.
     An empty list means that nothing was recognized. It never means that the way is free."""
 
-    def __init__(self, model, names, *, backend="cpu", size=512, threads=0, minimum=0.5, cache=None):
+    def __init__(self, model, names=None, *, backend="cpu", size=512, threads=0, minimum=0.5, cache=None):
         import numpy
 
         if size % 32 or not 128 <= size <= 1280:
             raise ValueError("The size must be a multiple of 32 from 128 to 1280")
         self._np = numpy
-        self.names, self.size, self.minimum, self.backend = list(names), size, minimum, backend
+        self.names = list(names if names is not None else labels(model))
+        self.size, self.minimum, self.backend = size, minimum, backend
         # A sports car and a car are the same thing for somebody who walks, so they get the same number.
         first = {}
         self._same = [first.setdefault(thing(name).name, i) for i, name in enumerate(self.names)]

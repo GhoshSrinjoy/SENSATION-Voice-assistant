@@ -14,12 +14,13 @@ import unittest
 import zipfile
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Navigator, Place, Scene, Sensation, import_map, install, levels, maps, positions, thing
+from sensation import Fix, Guide, Navigator, Place, Scene, Sensation, import_map, install, levels, maps, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
 from sensation.runtime import Result
@@ -229,6 +230,24 @@ class Seeing(unittest.TestCase):
         with Sensation() as session, Scene(["person"]) as scene:
             self.assertLess(max([s.level for _, s in self.drive(scene, session, "person", 6, 6)] or [0]), 2)
 
+    def test_a_street_is_full_of_doors(self):
+        """A door is said when it is in the way or looked for, stairs always, and a curb only when somebody asks."""
+
+        def told(name, middle, metres, wanted=None):
+            with Sensation() as session, Scene([name]) as scene:
+                high, wide, said = scene.focal * 2.0 / metres / 0.75, scene.focal * 0.9 / metres, []
+                self.assertTrue(scene.look_for(wanted))
+                for t in range(0, 3000, 50):
+                    scene.update(t, t, session.track(t, t, [(0, 0.9, middle - wide / 2, 0.5 - high / 2, middle + wide / 2, 0.5 + high / 2)]))
+                    said.append(scene.say(t))
+                return next((s.text for s in said if s), None), scene.describe()
+
+        self.assertEqual(told("Door", 0.85, 5), (None, "Door on the right, about 5 meters."))
+        self.assertEqual(told("Door", 0.5, 4)[0], "Door ahead, about 4 meters.")
+        self.assertEqual(told("Door", 0.85, 5, "door")[0], "Door on the right, about 5 meters.")
+        self.assertEqual(told("Stairs", 0.85, 5)[0], "Stairs on the right.")
+        self.assertEqual(told("Curb", 0.5, 4), (None, "Curb ahead."))
+
     def test_words(self):
         self.assertEqual([thing(x).name for x in ("Sports Car", "Dinning Table", "traffic_light", "Leather Shoes", "Zebra")], ["car", "table", "traffic light", "shoes", "zebra"])
         with Sensation() as session, Scene(["Sneakers", "Person"]) as scene:
@@ -332,6 +351,48 @@ class Setup(unittest.TestCase):
         install._unpack(box / "a.zip", box / "out/program")
         self.assertFalse((box.parent / "escaped.txt").exists())
         self.assertFalse((box / "escaped.txt").exists())
+
+    def test_the_question_before_the_installation(self):
+        """Nothing is installed after a no. Without anybody to answer, for example in a service, it goes on."""
+
+        def nobody(question):
+            raise EOFError
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(install, "missing", return_value=[]), mock.patch.object(install, "_camera", side_effect=lambda config, *more: config) as camera:
+            common = dict(folder=folder, system=self.PC, say=lambda t: None)
+            with self.assertRaisesRegex(install.SetupError, "Nothing was installed"):
+                install.setup("standard", ask=lambda q: "no", **common)
+            self.assertFalse(camera.called or install.Config.load(folder))
+            install.setup("standard", ask=nobody, **common)
+            self.assertEqual((camera.call_count, install.Config.load(folder).level), (1, "standard"))
+
+    def test_a_detector_of_your_own(self):
+        """A model file brings the names of its classes, so it needs nothing else."""
+        size = lambda n: bytes([n]) if n < 128 else bytes([n & 127 | 128]) + size(n >> 7)
+        field = lambda number, data: bytes([number << 3 | 2]) + size(len(data)) + data
+        note = lambda key, value: field(14, field(1, key.encode()) + field(2, value.encode()))
+        start = b"\x08\x0a" + field(2, b"somebody") + field(7, bytes(100_000))  # version, author and the model itself
+        quiet = dict(yes=True, say=lambda t: None, system=self.PC)
+        with tempfile.TemporaryDirectory() as folder:
+            data, mine, nameless, cut = (Path(folder) / n for n in ("data", "mine.onnx", "nameless.onnx", "cut.onnx"))
+            whole = start + note("labels", '["Door", "Tree trunk"]') + note("quality", '{"512": 91.5, "416": 90}')
+            mine.write_bytes(whole)
+            nameless.write_bytes(start)
+            cut.write_bytes(whole[:50_000])
+            self.assertEqual(vision.labels(mine), ["Door", "Tree trunk"])
+            for wrong, why in ((nameless, "what its classes are called"), (cut, "not a complete model"), (Path(folder) / "no.onnx", "I cannot use")):
+                with self.assertRaisesRegex(install.SetupError, why):
+                    install.setup("core", models=[wrong], folder=data, **quiet)
+            self.assertEqual(install.own(data), {})
+            install.setup("core", models=[mine], folder=data, **quiet)
+            mine.unlink()  # the setup has its own copy, and later setups go on using it
+            install.setup("core", folder=data, **quiet)
+            self.assertEqual(install.own(data)["mine"].quality, {512: 91.5, 416: 90.0})
+            path, names = install.model_of("mine", data)
+            self.assertEqual((path.parent, names), (data / "models/detect/own", ["Door", "Tree trunk"]))
+            self.assertIsNone(install.model_of("small", data))
+            install.setup("core", models=["none"], folder=data, **quiet)
+            self.assertIsNone(install.model_of("mine", data))
 
     def test_settings(self):
         c = install.Config(level="light", detector="nano", size=512, ms=21.5)
@@ -444,6 +505,62 @@ class Going(unittest.TestCase):
         again = Navigator(map=MAP, config=install.Config(), places=Path(FOLDER.name) / "nothing.json")
         self.assertEqual(list(again.places), [])
         again.close()
+
+
+@unittest.skipIf(numpy is None, "needs numpy")
+class Trial(unittest.TestCase):
+    """A recorded walk compared with the marks of a person."""
+
+    class Detector:
+        names = ["person", "pole"]
+
+        def __call__(self, picture):
+            """The first pixel says how many decimeters away somebody is."""
+            metres = picture[0, 0, 0] / 10
+            high, wide = 0.785 * 1.7 / metres / 0.75, 0.785 * 0.5 / metres
+            return [(0, 0.9, 0.5 - wide / 2, max(0.0, 0.55 - high / 2), 0.5 + wide / 2, min(1.0, 0.55 + high / 2))] if metres < 9 else []
+
+    def walk(self):
+        """Somebody comes from 8 m to 1 m, between second 2 and second 6."""
+        for i in range(300):
+            t = i * 40
+            picture = numpy.zeros((48, 64, 3), numpy.uint8) + numpy.arange(64, dtype=numpy.uint8)[None, :, None]
+            picture[0, 0] = round(10 * (8 - 7 * (t - 2000) / 4000)) if 2000 <= t < 6000 else 200
+            yield t, picture
+
+    def test_marks_and_warnings(self):
+        heard, took = trial.replay(self.walk(), self.Detector(), latency=40)
+        self.assertEqual(set(took), {40})
+        warnings = [h for h in heard if h.level == 3]
+        self.assertTrue(warnings and all(h.name == "person" and 3 < h.seconds < 6.2 for h in warnings), heard)
+        good = trial.compare([trial.Mark(6.0, "person")], heard, 0.2)
+        self.assertEqual((good["announced"], good["warned"], good["missed"], good["wrong"]), (1, 1, [], []))
+        self.assertGreater(good["lead"][0], 1)
+        self.assertLess(good["chance"], 0.75)
+        bad = trial.compare([trial.Mark(1.5, "pole"), trial.Mark(6.0, "pole")], heard, 0.2)
+        self.assertEqual((bad["announced"], bad["other"], [m.seconds for m in bad["missed"]], len(bad["wrong"])), (0, 1, [1.5], len(warnings) - 1))
+        self.assertIn("Missed: 0:01.5 pole.", trial.sentences(bad))
+        # A computer that needs half a second for a picture warns later.
+        slow = trial.compare([trial.Mark(6.0, "person")], trial.replay(self.walk(), self.Detector(), latency=500)[0], 0.2)
+        self.assertLess(slow["lead"][0] if slow["lead"] else 0, good["lead"][0])
+
+    def test_warning_all_the_time_is_no_success(self):
+        heard = [trial.Heard(t, 3, "Careful, person ahead!", "person") for t in range(1, 60)]
+        r = trial.compare([trial.Mark(20, "person"), trial.Mark(40)], heard, 1.0)
+        self.assertEqual((r["announced"], r["warnings"]), (2, 59))
+        self.assertGreater(r["chance"], 1.9)
+        self.assertGreater(len(r["wrong"]), 50)
+        r = trial.compare([trial.Mark(20, "pole")], heard, 1.0)
+        self.assertEqual((r["announced"], r["other"], r["chance"]), (0, 1, 0))
+        self.assertTrue(any("59.0 in a minute" in s for s in trial.sentences(r)))
+
+    def test_a_list_of_marks(self):
+        path = Path(FOLDER.name) / "marks.csv"
+        path.write_text("# my way to work\n1:02.5, Tree Trunk\n\n12.4; pole\n7\n", "utf8")
+        self.assertEqual(trial.read_marks(path), [trial.Mark(7.0), trial.Mark(12.4, "pole"), trial.Mark(62.5, "Tree Trunk")])
+        path.write_text("pole, 12.4\n", "utf8")
+        with self.assertRaisesRegex(ValueError, "Line 1 .* does not begin with a time"):
+            trial.read_marks(path)
 
 
 @unittest.skipIf(numpy is None, "needs numpy")

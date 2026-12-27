@@ -56,6 +56,7 @@ Then type a question and press Enter. An empty line asks what is in front of you
 | `sensation-edge look photo.jpg` | what is in this picture? |
 | `sensation-edge look photo.jpg "What color is the door?"` | a question about it, with the level full |
 | `sensation-edge walk bremen walk.gpx` | what would the map have said on this walk? |
+| `sensation-edge validate walk.mp4 marks.csv` | how many dangers in a recorded walk were announced in time? |
 | `sensation-edge bench` | how fast is this setup? |
 
 ### Go to a place
@@ -95,6 +96,22 @@ sensation-edge run --json --camera none --gps none --map bremen
 ```
 
 An event has a `kind` (camera, map, answer, status or problem), a `level` from 0 to 3, a `text`, the direction in `degrees` and a `pattern` for vibration in milliseconds.
+
+### Test it on your own streets
+
+Record a walk with somebody who can see, and write down the moments when the walker would have touched something, one in each line:
+
+```
+# seconds or minutes:seconds, and what it was
+12.4, pole
+1:07.5, bicycle
+```
+
+`sensation-edge validate walk.mp4 marks.csv` plays the video as if it was live and says how many of them were announced, how many seconds before, and how many warnings came without a reason. `--latency 150` shows the same for a slower device that needs 150 milliseconds for a picture.
+
+### Use a detector of your own
+
+`sensation-edge setup --model walk.onnx` tries your model before the public ones, with the same checks. `--model none` goes back. The model takes pictures as `pixel_values` with numbers from 0 to 1 and returns `logits` and `pred_boxes`, like the detectors DETR, RT-DETR and D-FINE. The file needs a note (`metadata_props`) called `labels` with the names of its classes as a list in JSON. A second note `quality`, such as `{"640": 86, "512": 85.8}`, says which input size is the best.
 
 ## Use it in your own program
 
@@ -162,7 +179,7 @@ On top of that, 249 everyday sentences such as "Where am I?" always work, becaus
 | processor, 4 threads (OpenVINO) | small, 512 | 78 ms | 93 ms |
 | processor, 2 threads | nano, 416 | 65 ms | 93 ms |
 
-The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone, and nobody has checked yet how early the warnings come on a real street.
+The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone. On recorded walks through busy streets the camera still warns far too often, up to 67 times in a minute, mostly about people who only pass by. Until that is better, `--calm` and the map are the useful parts there.
 
 ## Build and test
 

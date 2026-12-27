@@ -55,7 +55,7 @@ def check(args):
 
 
 def setup(args):
-    install.setup(args.level, yes=args.yes or not sys.stdin.isatty(), say=_say)
+    install.setup(args.level, models=args.model or (), yes=args.yes or not sys.stdin.isatty(), say=_say)
 
 
 def _open_map(name, config):
@@ -279,20 +279,54 @@ def ask(args):
 
 def bench(args):
     """How fast is this setup, from the picture to its boxes?"""
-    from . import runtime, vision
-    from .catalog import DETECTORS
+    from . import runtime
 
     config = install.Config.load()
-    if config is None or not config.detector:
+    there = install.model_of(config.detector) if config and config.detector else None
+    if there is None:
         raise install.SetupError("The camera is not set up. Please run: sensation-edge setup")
-    d = DETECTORS[config.detector]
-    for r in runtime.measure(install.home() / d.file.to, vision.labels(d.labels), config.backend, [config.size], threads=config.threads, seconds=args.seconds):
+    for r in runtime.measure(*there, config.backend, [config.size], threads=config.threads, seconds=args.seconds):
         if args.json:
             _say(json.dumps(runtime.as_dict(r)))
         elif r.error:
             _say(r.error)
         else:
-            _say(f"{d.name} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} things found as they should be.")
+            _say(f"{config.detector} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} things found as they should be.")
+
+
+def validate(args):
+    """A recorded walk compared with what a person has marked in it."""
+    from . import trial
+
+    config = install.Config.load()
+    if config is None or not config.detector:
+        raise install.SetupError("The camera is not set up. Please run: sensation-edge setup")
+    try:
+        marks = trial.read_marks(args.marks) if args.marks else []
+    except ValueError as e:
+        raise install.SetupError(f"{e}.") from e
+    if not Path(args.video).is_file():
+        raise install.SetupError(f"There is no video {args.video}.")
+    end = 0
+
+    def pictures():
+        nonlocal end
+        for end, picture in trial.video(args.video):
+            yield end, picture
+
+    heard, took = trial.replay(pictures(), install.open_detector(config), fps=args.fps, view_degrees=args.view, latency=args.latency)
+    if not took:
+        raise install.SetupError(f"I cannot read pictures from {args.video}.")
+    result = trial.compare(marks, heard, end / 60_000)
+    if args.json:
+        plain = lambda x: asdict(x) if hasattr(x, "__dataclass_fields__") else x
+        result = {k: [plain(x) for x in v] if isinstance(v, list) else v for k, v in result.items()}
+        return _say(json.dumps(dict(result, heard=[asdict(h) for h in heard], milliseconds=sorted(took)[len(took) // 2]), ensure_ascii=False))
+    for h in heard if args.all or not args.marks else ():
+        _say(f"{trial.clock(h.seconds)} {h.text}")
+    if args.marks:
+        for line in trial.sentences(result):
+            _say(line)
 
 
 def main(argv=None):
@@ -322,6 +356,7 @@ def main(argv=None):
     q = add("setup", setup, "install the recommended level or another one", as_json=False)
     q.add_argument("--level", choices=list(levels.LEVELS))
     q.add_argument("--yes", action="store_true", help="do not ask")
+    q.add_argument("--model", action="append", metavar="FILE", help="a detector of your own (ONNX), tried before the public ones. none removes it")
     q = add("map", map_, "load the offline map of a region, or list the maps", as_json=False)
     q.add_argument("name", nargs="*", help="a region such as bremen, or a file.osm.pbf")
     q.add_argument("--title", help="the name for a map from a file")
@@ -334,6 +369,13 @@ def main(argv=None):
     q = add("walk", walk, "what would the map have said on a recorded walk?")
     q.add_argument("map")
     q.add_argument("walk", help="recording.gpx")
+    q = add("validate", validate, "how many dangers in a recorded walk were announced in time?")
+    q.add_argument("video", help="the recorded walk, such as walk.mp4")
+    q.add_argument("marks", nargs="?", help="a text file with a time and a name in each line, such as 12.4, pole. Without it, all sentences are shown")
+    q.add_argument("--all", action="store_true", help="show all sentences too")
+    q.add_argument("--latency", type=float, metavar="MS", help="as if a picture took so many milliseconds, for example on a phone")
+    q.add_argument("--fps", type=int, default=12, help="most pictures in a second")
+    q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
     q = add("way", way, "the way to a place, to look at it before the walk")
     q.add_argument("to", nargs="+", help="a kind of place, a name or an address")
     q.add_argument("--from", dest="start", metavar="LAT,LON", help="where to start. Without it, the receiver is asked")

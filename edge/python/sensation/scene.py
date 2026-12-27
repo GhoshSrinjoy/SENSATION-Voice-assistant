@@ -12,6 +12,7 @@ GROUPS = ("quiet", "obstacle", "person", "vehicle", "landmark", "worn")
 # What a thing means for somebody who walks: spoken name, group, usual width and height in metres, other names.
 # 0 means that the size differs too much to say anything about the distance. Everything else is quiet:
 # it is named when somebody asks, and it warns if it comes close. Worn things are only said when somebody looks for them.
+# A door is no landmark, because a street has one every few metres: it is said when it is in the way or looked for.
 _THINGS = """
 person               | person 0.5 1.7
 dog                  | person 0.3 0.55
@@ -45,7 +46,7 @@ traffic cone         | obstacle 0.35 0.7
 street light         | obstacle 0 0       | street lights
 pole                 | obstacle 0 0
 bollard              | obstacle 0.15 0.95
-tree                 | obstacle 0 0
+tree                 | obstacle 0 0       | tree trunk
 barrier              | obstacle 0 0       | hurdle, construction barrier
 ladder               | obstacle 0 0
 cart                 | obstacle 0.6 1.0   | trolley
@@ -53,7 +54,7 @@ suitcase             | obstacle 0.45 0.65 | luggage
 box                  | obstacle 0 0       | storage box
 barrel               | obstacle 0 0       | barrel/bucket
 potted plant         | obstacle 0 0       | pottedplant, houseplant, flowerpot
-door                 | landmark 0.9 2.0
+door                 | obstacle 0.9 2.0
 door handle          | landmark 0 0
 stairs               | landmark 0 0
 escalator            | landmark 0 0
@@ -65,6 +66,8 @@ stop sign            | landmark 0.75 0.75
 crosswalk sign       | landmark 0.6 0.6
 toilet               | landmark 0.4 0.75
 sink                 | landmark 0 0
+curb                 | quiet 0 0          | kerb
+handrail             | quiet 0 0          | railing, banister
 airplane             | quiet 0 0          | aeroplane
 screen               | quiet 0 0          | tvmonitor, monitor/tv, tv
 phone                | quiet 0 0          | cell phone, telephone
