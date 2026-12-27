@@ -1,4 +1,7 @@
-"""Builds the Rust library and puts it into a wheel that works with every Python version of one system."""
+"""Builds the Rust library and puts it into a wheel that works with every Python version of one system.
+
+A library that was built for another system can be packed too: SENSATION_LIBRARY is its path and SENSATION_PLATFORM the
+name of the system, for example manylinux_2_28_aarch64."""
 
 import json
 import os
@@ -16,6 +19,13 @@ from setuptools.command.build_py import build_py
 class NativeLibrary(build_py):
     def run(self):
         super().run()
+        library = os.environ.get("SENSATION_LIBRARY") or self.build_library()
+        folder = Path(self.build_lib) / "sensation"
+        for old in folder.glob("native.*"):
+            old.unlink()
+        shutil.copyfile(library, folder / f"native{Path(library).suffix}")
+
+    def build_library(self):
         if not shutil.which("cargo"):
             raise SystemExit("Building this package from source needs Rust 1.94 or newer: https://rustup.rs")
         if sys.platform == "darwin":
@@ -25,17 +35,13 @@ class NativeLibrary(build_py):
         if done.returncode:
             raise SystemExit("The Rust part could not be built. The reason is above.")
         end = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
-        library = next(
+        return next(
             file
             for message in map(json.loads, done.stdout.splitlines())
             if message.get("reason") == "compiler-artifact" and message["target"]["name"] == "sensation_edge"
             for file in message["filenames"]
             if file.endswith(end)
         )
-        folder = Path(self.build_lib) / "sensation"
-        for old in folder.glob("native.*"):
-            old.unlink()
-        shutil.copyfile(library, folder / f"native{end}")
 
 
 class Native(Distribution):
@@ -46,10 +52,8 @@ class Native(Distribution):
 class PlatformWheel(bdist_wheel):
     def get_tag(self):
         # The library has a C interface, so it depends on the system and not on the version of Python.
-        system = super().get_tag()[2]
-        if sys.platform == "darwin":
-            system = "macosx_11_0_" + platform.machine()
-        return "py3", "none", system
+        system = "macosx_11_0_" + platform.machine() if sys.platform == "darwin" else super().get_tag()[2]
+        return "py3", "none", os.environ.get("SENSATION_PLATFORM") or system
 
 
 setup(distclass=Native, cmdclass={"build_py": NativeLibrary, "bdist_wheel": PlatformWheel})

@@ -45,7 +45,8 @@ def check(args):
     for x in levels.LEVELS.values():
         mb = levels.megabytes(s, x.name)
         _say(f"Level {x.name}: {x.gives}. {f'Loads up to {mb} MB.' if mb else 'Needs nothing more.'}")
-    if config := install.Config.load():
+    config = install.Config.load()
+    if config and config.ready:
         _say(f"Installed: level {config.level} in {install.home()}.")
     else:
         _say("Nothing is set up yet. Start: sensation-edge setup")
@@ -70,7 +71,7 @@ def run(args):
     from .voice import Voice, system_voice
 
     config = install.Config.load()
-    if config is None:
+    if config is None or not config.ready:
         config = install.setup(yes=not sys.stdin.isatty(), say=_say)
     elif config.level != "core" and config.machine != probe(install.home()).key():
         _note("This computer has changed since the setup. Please run: sensation-edge setup")

@@ -3,6 +3,7 @@
 Speed alone is not enough. A graphics driver can be fast and find nothing, and then a street looks empty.
 So every way of running a model has to find the same things as the plain processor before it is used."""
 
+import ctypes
 import importlib
 import importlib.util
 import json
@@ -62,6 +63,8 @@ def _devices(b: Backend):
     plugin = importlib.import_module(b.module)
     path = plugin.get_library_path()
     if b.module not in _registered:
+        for file in Path(path).parent.glob("libcudart.so.*"):
+            ctypes.CDLL(str(file), ctypes.RTLD_GLOBAL)  # on Linux the plug-in does not find the library next to it
         ort.register_execution_provider_library(plugin.get_ep_name(), path)
         _registered.add(b.module)
     mine = [d for d in ort.get_ep_devices() if d.ep_metadata.get("library_path") == path and d.device.type.name == b.kind]

@@ -323,6 +323,15 @@ class Setup(unittest.TestCase):
                 (Path(folder) / "edge.json").write_text(broken)
                 self.assertIsNone(install.Config.load(folder), broken)
 
+    def test_a_map_before_the_setup(self):
+        """Somebody who only chose a map still gets the setup at the first start, and keeps the map."""
+        with tempfile.TemporaryDirectory() as folder:
+            install.Config(map="village.map").save(folder)
+            self.assertFalse(install.Config.load(folder).ready)
+            done = install.setup("core", folder=folder, yes=True, say=lambda t: None, system=self.PC)
+            self.assertTrue(done.ready)
+            self.assertEqual(done.map, "village.map")
+
     def test_regions(self):
         def region(id, name, parent=None):
             return {"properties": {"id": id, "name": name, "parent": parent, "urls": {"pbf": f"https://example.org/{id}.osm.pbf"}}}
@@ -479,7 +488,7 @@ class CommandLine(unittest.TestCase):
     def test_as_a_part_of_another_program(self):
         """Positions and questions come in and events go out, one JSON object in each line."""
         lines = [json.dumps({"fix": [f.lat, f.lon, f.accuracy, f.time]}) for f in up_the_street(end=85)]
-        install.Config().save()
+        install.Config(machine="this one").save()
         out = run("run", "--json", "--camera", "none", "--gps", "none", "--map", "village", text="\n".join([*lines, '{"ask": "Where am I?"}', "not a command", "quit"]) + "\n")
         events = [json.loads(line) for line in out.splitlines()]
         self.assertIn("Now on Main Street.", [e.get("text") for e in events])

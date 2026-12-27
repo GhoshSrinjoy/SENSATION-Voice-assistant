@@ -68,4 +68,4 @@ cargo run --release --manifest-path edge/Cargo.toml -- bench
 python edge/tests/test_package.py
 ```
 
-The Python tests need the installed package. A workflow builds and tries it on Linux, macOS and Windows, on x86 and ARM processors, whenever it changes.
+The Python tests need the installed package. So far it was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors. The workflow in `.github/workflows/edge.yml` can build and try it on Linux, macOS and Windows, on x86 and ARM, as soon as Actions is switched on for this repository.

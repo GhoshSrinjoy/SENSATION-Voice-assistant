@@ -7,14 +7,19 @@ import base64
 import ctypes
 import http.client
 import json
+import os
+import queue
+import re
 import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 DESCRIBE = "Describe what is in front of the camera for a blind person in two short sentences. Name the most important things and where they are. Do not guess."
+_HIDDEN = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # no console window
 READ = "Read out all text in this image exactly as it is written, line by line. If there is no readable text, answer only: no text."
 
 
@@ -50,6 +55,19 @@ class Eye:
     def installed(self) -> bool:
         return self._exe.is_file() and (self._folder / "model.gguf").is_file() and (self._folder / "eyes.gguf").is_file()
 
+    def problem(self) -> str:
+        """Why the program cannot start on this system. Empty if it can."""
+        try:
+            done = subprocess.run([str(self._exe), "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60, **_HIDDEN)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"The program for questions about pictures cannot start. {e}"
+        if done.returncode == 0:
+            return ""
+        if not (file := re.search(r"(\S+\.so\S*): cannot open", done.stderr)):
+            return f"The program for questions about pictures cannot start. {done.stderr.strip()[-200:]}"
+        how = " On Debian, Ubuntu and Raspberry Pi: sudo apt install libgomp1" if "gomp" in file[1] else ""
+        return f"The program for questions about pictures needs {file[1]}, which this system does not have.{how}"
+
     def _call(self, method, path, body=None, wait=120):
         c = http.client.HTTPConnection("127.0.0.1", self._port, timeout=wait)
         try:
@@ -74,22 +92,11 @@ class Eye:
         command = [str(self._exe), "-m", str(self._folder / "model.gguf"), "--mmproj", str(self._folder / "eyes.gguf"), "-c", "4096", "-np", "1"]
         command += ["--host", "127.0.0.1", "--port", str(self._port), "--jinja", "--no-webui", "-cram", "0", "--reasoning-budget", "0"]
         command += ["-t", t, "-tb", t, "-ngl", "99"]
-        import os
-
-        extra = {"creationflags": 0x08000000} if sys.platform == "win32" else {"preexec_fn": _die_with_parent} if sys.platform == "linux" else {}
-        self._process = subprocess.Popen(
-            command,
-            env={**os.environ, "LLAMA_API_KEY": self._key},
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            **extra,
-        )
-        self._job = _with_us(self._process)
+        self._start(command)
         end = time.monotonic() + 60
         while time.monotonic() < end:
             if self._process.poll() is not None:
-                raise RuntimeError("The model for questions stopped right after its start. Maybe there is not enough free memory.")
+                raise RuntimeError(self.problem() or "The model for questions stopped right after its start. Maybe there is not enough free memory.")
             try:
                 if self._call("GET", "/health", wait=5)[0] == 200:
                     return
@@ -98,6 +105,25 @@ class Eye:
             time.sleep(0.06)
         self.close()
         raise RuntimeError("The model for questions takes too long to start.")
+
+    def _start(self, command):
+        extra = {"preexec_fn": _die_with_parent} if sys.platform == "linux" else _HIDDEN
+        nothing, begun = subprocess.DEVNULL, queue.Queue()
+
+        def life():
+            try:
+                p = subprocess.Popen(command, env={**os.environ, "LLAMA_API_KEY": self._key}, stdin=nothing, stdout=nothing, stderr=nothing, **extra)
+            except OSError as e:
+                return begun.put(e)
+            begun.put(p)
+            p.wait()
+
+        # Linux ends the helper together with the thread that started it. So that is a thread which stays.
+        threading.Thread(target=life, name="questions", daemon=True).start()
+        got = begun.get()
+        if isinstance(got, OSError):
+            raise RuntimeError(f"The program for questions about pictures cannot start. {got}")
+        self._process, self._job = got, _with_us(got)
 
     def ask(self, picture, question=None, *, read=False) -> str:
         """Describes a picture, reads its text or answers a question. picture is as from OpenCV, blue first."""

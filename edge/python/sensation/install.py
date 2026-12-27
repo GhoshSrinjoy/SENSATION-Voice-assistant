@@ -55,7 +55,7 @@ class Config:
     ms: float = 0.0  # one picture, median
     cpu_ms: float = 0.0  # processor time for it
     questions: bool = False
-    machine: str = ""
+    machine: str = ""  # empty as long as only a map was chosen
     map: str = ""
 
     @classmethod
@@ -66,6 +66,11 @@ class Config:
             return cls(**{k: known[k](v) for k, v in raw.items() if k in known})
         except (OSError, ValueError, TypeError, AttributeError):
             return None
+
+    @property
+    def ready(self) -> bool:
+        """Has the setup been here? A map can be loaded before it."""
+        return bool(self.machine)
 
     def save(self, folder=None):
         path = Path(folder or home()) / "edge.json"
@@ -320,15 +325,21 @@ def _questions(s: System, folder: Path, say) -> bool:
         say("Questions about pictures are not available on this system.")
         return False
     say("Loading the model for questions about pictures.")
+    from .questions import Eye
+
+    ready, eye = folder / server.to / "ready.txt", Eye(folder / "models/eye")
     try:
         for f in EYE:
             fetch(f, folder / f.to, say)
-        if not (folder / server.to / "ready.txt").exists():
+        if not (ready.exists() and eye.installed):
             archive = fetch(server, folder / "models/loading" / server.url.rsplit("/", 1)[1], say)
             _unpack(archive, folder / server.to)
-            (folder / server.to / "ready.txt").write_text(archive.name, "utf8")
+            ready.write_text(archive.name, "utf8")
             archive.unlink()
+        if problem := eye.problem():
+            raise SetupError(problem if problem.endswith((".", "libgomp1")) else problem + ".")
     except SetupError as e:
-        say(f"{e} Everything else works without it.")
+        say(str(e))
+        say("Everything else works without it. After that has been solved, please run the setup again.")
         return False
     return True

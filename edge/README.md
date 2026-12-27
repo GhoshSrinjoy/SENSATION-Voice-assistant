@@ -118,7 +118,7 @@ For phones and devices without Python, `cargo build --release --lib` makes a nat
 
 | Test | Sentences | Right | Other |
 |---|---:|---:|---:|
-| Requests from [CLINC150](https://github.com/clinc/oos-eval), English | 284 | 77.1% | 1.1% |
+| Requests from [CLINC150](https://github.com/clinc/oos-eval), English | 284 | 79.6% | 1.1% |
 | Questions of blind people about their pictures, [VizWiz](https://vizwiz.org), English | 2,116 | 71.5% | 2.9% |
 | Time, alarms and volume from [MASSIVE](https://github.com/alexa/massive), German | 215 | 55.3% | 6.0% |
 | Sentences about something else, English | 5,299 | 88.3% | 11.7% |
@@ -134,7 +134,7 @@ On top of that, 249 everyday sentences such as "Where am I?" always work, becaus
 | processor, 4 threads (OpenVINO) | small, 512 | 78 ms | 93 ms |
 | processor, 2 threads | nano, 416 | 65 ms | 93 ms |
 
-The setup measures your own computer. Nothing was measured on a phone, and nobody has checked yet how early the warnings come on a real street.
+The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone, and nobody has checked yet how early the warnings come on a real street.
 
 ## Build and test
 
@@ -143,5 +143,7 @@ cargo test --features import,location
 pip install ./edge
 python edge/tests/test_package.py
 ```
+
+A library that was built for another system can be packed as well: set `SENSATION_LIBRARY` to its path and `SENSATION_PLATFORM` to the name of the system, for example `manylinux_2_28_aarch64`.
 
 `tools/train.py` trains the two command models again. It needs NumPy and PyTorch and takes half a minute. The sources of all sentences, of the test picture and of everything that the setup loads are in [NOTICE.md](NOTICE.md).
