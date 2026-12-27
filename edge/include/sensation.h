@@ -26,6 +26,89 @@ int32_t sensation_route(Sensation *, const uint8_t *text, size_t len, SensationP
    -1 invalid, -2 stale, -3 future, -4 duplicate or out of order, -5 internal failure. */
 int32_t sensation_track(Sensation *, uint64_t now_ms, uint64_t captured_ms,
                         const SensationDetection *input, size_t len, SensationTrack *out);
+/* For devices that need more than 150 ms for a picture. Raises the age limit of frames to twice and the memory of
+   tracks to three times this duration, up to 1500 ms. Warnings come later then, so tell the user. */
+void sensation_pace(Sensation *, uint32_t ms_per_frame);
+uint64_t sensation_free_mib(void); /* memory that is free now, 0 if unknown */
+
+/* ---- Walking guide on an offline map ----
+   Says what the map expects ahead. It never says that a way is free or that somebody can cross.
+   Every handle in this file belongs to one owner, and calls with it must be serialized. */
+typedef struct SensationGuide SensationGuide;
+/* accuracy_m is how far the position may be off, seconds counts from any moment and never backwards. */
+typedef struct { double lat; double lon; float accuracy_m; double seconds; } SensationFix;
+/* On failure returns NULL and writes a NUL-terminated reason to error. */
+SensationGuide *sensation_guide_open(const uint8_t *path, size_t len, char *error, size_t room);
+void sensation_guide_close(SensationGuide *);
+/* One position per second is right. Returns the number of news, -1 for an invalid position. The text then has one
+   line per news with the fields kind, metres, look, places and sentence, separated by tabs.
+   kind: crossing steps rails stop bollard gate barrier lift junction works street position
+   look: crossing or steps if a camera could confirm it. places: "lat,lon lat,lon". Fields can be empty. */
+int32_t sensation_guide_update(SensationGuide *, const SensationFix *);
+/* Direction of the compass in degrees from north. Counts while somebody stands. */
+void sensation_guide_facing(SensationGuide *, float degrees);
+/* 1 where am I, 2 what comes next, 3 what is around me, 4 region and date of the map,
+   5 "1<tab>0" if a crossing is close ahead and no steps. Returns 0 and leaves the answer in the text. */
+int32_t sensation_guide_ask(SensationGuide *, uint32_t question);
+/* UTF-8 without a final NUL, valid until the next call with this handle. */
+const uint8_t *sensation_guide_text(const SensationGuide *, size_t *len);
+/* Turns a file of OpenStreetMap (.osm.pbf) into a map. progress may be NULL and is called on this thread.
+   result gets what is in the map or the reason. 0 done, -1 invalid, -6 not part of this build, -7 failed. */
+int32_t sensation_map_import(const uint8_t *from, size_t from_len, const uint8_t *to, size_t to_len,
+                             const uint8_t *region, size_t region_len,
+                             void (*progress)(const uint8_t *text, size_t len, void *user), void *user,
+                             char *result, size_t room);
+
+/* ---- Positions ----
+   source: com3, /dev/ttyACM0, gpsd, gpsd:host, tcp:host:port, udp:port, windows or auto. */
+typedef struct SensationPlace SensationPlace;
+SensationPlace *sensation_place_open(const uint8_t *source, size_t len);
+void sensation_place_close(SensationPlace *);
+/* Waits for the newest position. 1 position, 0 none yet, -1 invalid, -7 problem with its reason in the text.
+   After a problem the receiver tries again every three seconds. */
+int32_t sensation_place_next(SensationPlace *, uint32_t wait_ms, SensationFix *out);
+const uint8_t *sensation_place_text(const SensationPlace *, size_t *len);
+/* Reads a recorded track (GPX). Returns the number of its positions and fills at most room of them. */
+int64_t sensation_gpx(const uint8_t *data, size_t len, SensationFix *out, size_t room);
+
+/* ---- What the camera sees ----
+   view_degrees is what the camera sees from left to right, aspect the height of a picture divided by its width. */
+typedef struct SensationScene SensationScene;
+typedef struct { float shift[2]; float light; float contrast; uint32_t known; } SensationView;
+/* level: 0 nothing special, 1 worth knowing, 2 comes closer, 3 contact is near. degrees: 0 ahead, negative left.
+   metres is estimated from the usual size. seconds counts until contact. aside is how far to the right it passes.
+   The last three are not a number if they are unknown. */
+typedef struct {
+  uint64_t id; uint32_t class_id; uint32_t level; float degrees; float metres; float seconds; float aside;
+} SensationSeen;
+SensationScene *sensation_scene_open(float view_degrees, float aspect);
+void sensation_scene_close(SensationScene *);
+void sensation_scene_reset(SensationScene *); /* after a change of the camera or the clock */
+/* group: 0 quiet, 1 obstacle, 2 person or animal, 3 vehicle, 4 landmark,
+ * 5 worn by people and only said when somebody looks for it. Usual size in metres, 0 if it differs. */
+int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t *name, size_t len,
+                              uint32_t group, float width_m, float height_m);
+/* Pixels with 1, 3 or 4 bytes. Tells how the camera turned and whether it sees anything. shift is in picture widths
+   and heights per second. Below 0.03 light or 0.012 contrast the lens is dark or covered: tell the user. */
+int32_t sensation_scene_picture(SensationScene *, uint64_t captured_ms, const uint8_t *pixels, size_t len,
+                                uint32_t width, uint32_t height, uint32_t stride, uint32_t channels, SensationView *out);
+/* Takes the output of sensation_track. shift is SensationView.shift[0], or minus the focal length in picture widths
+   times the yaw rate in radians per second (to the right is positive), or 0. Returns the number of entries in out. */
+int32_t sensation_scene_update(SensationScene *, uint64_t now_ms, uint64_t captured_ms, const SensationTrack *tracks,
+                               size_t len, float shift, SensationSeen *out);
+/* The one sentence worth saying now. Returns its level 1 to 3 and leaves it in the text, or 0 for silence.
+   A higher level may interrupt a lower one. Pass 1 for speaking while something is being said. */
+int32_t sensation_scene_say(SensationScene *, uint64_t now_ms, int32_t speaking);
+int32_t sensation_scene_describe(SensationScene *);                /* everything in the newest picture */
+void sensation_scene_look_for(SensationScene *, int64_t class_id); /* lead to this class, negative to give up */
+const uint8_t *sensation_scene_text(const SensationScene *, size_t *len);
+
+/* ---- Pictures for a detector ----
+   Changes the size without losing thin things and writes red, green and blue one after the other as
+   (value / 255 - mean) / spread. bgr is 1 if blue comes first. out has room for 3 * out_width * out_height numbers. */
+int32_t sensation_prepare(const uint8_t *pixels, size_t len, uint32_t width, uint32_t height, uint32_t stride,
+                          uint32_t channels, int32_t bgr, const float mean[3], const float spread[3],
+                          float *out, uint32_t out_width, uint32_t out_height);
 #ifdef __cplusplus
 }
 #endif

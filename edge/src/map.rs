@@ -4,10 +4,14 @@
 //! A region is loaded once and turned into one file of small tiles. While walking only the nine tiles around
 //! the position are in memory. Nobody outside learns where the user is.
 
+#[cfg(feature = "import")]
 use osmpbf::{Element, ElementReader};
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom, Write};
+#[cfg(any(feature = "import", test))]
+use std::io::Write;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Arc;
 
 const MAGIC: &[u8; 8] = b"SENSMAP1";
 /// Tiles per degree. A tile is about 550 metres high.
@@ -102,6 +106,7 @@ fn tile_of(p: (i32, i32)) -> (i32, i32) {
 
 // ---- the file ----
 
+#[cfg(any(feature = "import", test))]
 fn put(out: &mut Vec<u8>, mut n: u64) {
     while n >= 128 {
         out.push(n as u8 | 128);
@@ -110,10 +115,12 @@ fn put(out: &mut Vec<u8>, mut n: u64) {
     out.push(n as u8);
 }
 
+#[cfg(any(feature = "import", test))]
 fn put_signed(out: &mut Vec<u8>, n: i64) {
     put(out, ((n << 1) ^ (n >> 63)) as u64);
 }
 
+#[cfg(any(feature = "import", test))]
 fn put_text(out: &mut Vec<u8>, s: &str) {
     put(out, s.len() as u64);
     out.extend(s.as_bytes());
@@ -122,6 +129,10 @@ fn put_text(out: &mut Vec<u8>, s: &str) {
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
+    /// How many entries follow. A damaged file cannot announce more than it has bytes left.
+    fn count(&mut self) -> usize {
+        self.number().min(self.0.len() as u64) as usize
+    }
     fn number(&mut self) -> u64 {
         let (mut n, mut shift) = (0u64, 0);
         while let Some((b, rest)) = self.0.split_first() {
@@ -147,6 +158,7 @@ impl Reader<'_> {
 }
 
 impl Tile {
+    #[cfg(any(feature = "import", test))]
     fn write(&self) -> Vec<u8> {
         let mut o = vec![];
         put(&mut o, self.lines.len() as u64);
@@ -177,17 +189,17 @@ impl Tile {
     fn read(b: &[u8]) -> Tile {
         let mut r = Reader(b);
         let mut t = Tile::default();
-        for _ in 0..r.number() {
+        for _ in 0..r.count() {
             let (way, steps) = (r.number_byte(), r.number_byte());
-            let (flags, name, n) = (r.number() as u16, r.text(), r.number());
+            let (flags, name, n) = (r.number() as u16, r.text(), r.count());
             let mut last = (0i64, 0i64);
             let points = (0..n).map(|_| {
-                last = (last.0 + r.signed(), last.1 + r.signed());
+                last = (last.0.wrapping_add(r.signed()), last.1.wrapping_add(r.signed()));
                 (last.0 as i32, last.1 as i32)
             }).collect();
             t.lines.push(Line { way: [Way::Road, Way::Path, Way::Steps][(way as usize).min(2)], steps, flags, name, points });
         }
-        for _ in 0..r.number() {
+        for _ in 0..r.count() {
             let (kind, road) = (r.number_byte(), r.number_byte());
             let flags = r.number() as u16;
             let at = (r.signed() as i32, r.signed() as i32);
@@ -211,7 +223,7 @@ pub struct Map {
     index: Vec<((i32, i32), u64, u32)>,
     pub region: String,
     pub date: String,
-    loaded: HashMap<(i32, i32), std::rc::Rc<Tile>>,
+    loaded: HashMap<(i32, i32), Arc<Tile>>,
 }
 
 impl Map {
@@ -224,21 +236,28 @@ impl Map {
             return Err(format!("{} is not a map of this program.", path.display()));
         }
         let n = u32::from_le_bytes(head[8..].try_into().unwrap()) as usize;
+        let size = file.metadata().map_err(e)?.len();
+        if n as u64 + 12 > size {
+            return Err(format!("The map {} is incomplete. Please make it again.", path.display()));
+        }
         let mut b = vec![0; n];
         file.read_exact(&mut b).map_err(e)?;
         let mut r = Reader(&b);
         let (region, date) = (r.text(), r.text());
         let mut at = 12 + n as u64;
-        let index = (0..r.number()).map(|_| {
+        let index: Vec<_> = (0..r.count()).map(|_| {
             let (tile, length) = ((r.signed() as i32, r.signed() as i32), r.number() as u32);
             at += length as u64;
             (tile, at - length as u64, length)
         }).collect();
+        if at > size {
+            return Err(format!("The map {} is incomplete. Please make it again.", path.display()));
+        }
         Ok(Map { file, index, region, date, loaded: HashMap::new() })
     }
 
     /// The tile with this position and its eight neighbours.
-    pub fn around(&mut self, at: (i32, i32)) -> Vec<std::rc::Rc<Tile>> {
+    pub fn around(&mut self, at: (i32, i32)) -> Vec<Arc<Tile>> {
         let c = tile_of(at);
         let near = |t: &(i32, i32)| (t.0 - c.0).abs() <= 1 && (t.1 - c.1).abs() <= 1;
         self.loaded.retain(|t, _| near(t));
@@ -252,7 +271,7 @@ impl Map {
             let (_, from, length) = self.index[i];
             let mut b = vec![0; length as usize];
             if self.file.seek(SeekFrom::Start(from)).and_then(|_| self.file.read_exact(&mut b)).is_ok() {
-                let t = std::rc::Rc::new(Tile::read(&b));
+                let t = Arc::new(Tile::read(&b));
                 self.loaded.insert((y, x), t.clone());
                 out.push(t);
             }
@@ -261,6 +280,7 @@ impl Map {
     }
 }
 
+#[cfg(any(feature = "import", test))]
 fn save(path: &Path, region: &str, date: &str, tiles: &HashMap<(i32, i32), Tile>) -> std::io::Result<()> {
     let mut keys: Vec<_> = tiles.keys().copied().collect();
     keys.sort();
@@ -289,8 +309,10 @@ fn save(path: &Path, region: &str, date: &str, tiles: &HashMap<(i32, i32), Tile>
 
 // ---- from OpenStreetMap ----
 
+#[cfg(any(feature = "import", test))]
 type Tags<'a> = HashMap<&'a str, &'a str>;
 
+#[cfg(any(feature = "import", test))]
 fn yes_no(t: &Tags, key: &str, yes: u16, no: u16) -> u16 {
     match t.get(key).copied() {
         None => 0,
@@ -299,6 +321,7 @@ fn yes_no(t: &Tags, key: &str, yes: u16, no: u16) -> u16 {
     }
 }
 
+#[cfg(any(feature = "import", test))]
 fn place(t: &Tags) -> Option<String> {
     let what = ["shop", "amenity", "tourism", "healthcare", "office", "leisure"].iter().find_map(|k| t.get(k).copied())?;
     // Benches and bins have no name and nobody asks for them.
@@ -306,6 +329,7 @@ fn place(t: &Tags) -> Option<String> {
 }
 
 /// What a tagged point means. The name of the road comes later.
+#[cfg(any(feature = "import", test))]
 fn spot(t: &Tags, at: (i32, i32)) -> Vec<Spot> {
     let mut out = vec![];
     let mut add = |kind, flags, name: &str, more: String| out.push(Spot { kind, at, road: None, flags, name: name.into(), more });
@@ -358,6 +382,7 @@ pub fn bearing(a: (i32, i32), b: (i32, i32)) -> f32 {
     (x.atan2(y).to_degrees() as f32).rem_euclid(360.0)
 }
 
+#[cfg(feature = "import")]
 struct Found {
     way: Way,
     flags: u16,
@@ -370,6 +395,7 @@ struct Found {
 }
 
 /// Turns a file in the usual format of OpenStreetMap (.osm.pbf) into a map of this program. Returns what is in it.
+#[cfg(feature = "import")]
 pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -> Result<String, String> {
     let e = |e: osmpbf::Error| format!("{} cannot be read: {e}", from.display());
     let mut date = String::new();
@@ -378,7 +404,7 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
         && let Ok(osmpbf::BlobDecode::OsmHeader(h)) = b.decode()
         && let Some(t) = h.osmosis_replication_timestamp()
     {
-        date = chrono::DateTime::from_timestamp(t, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+        date = crate::clock::date(t);
     }
 
     // First the ways, to know which points matter. Houses are often drawn as outlines; one corner is good enough for them.
@@ -592,6 +618,7 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
     Ok(format!("{} crossings, {steps} flights of steps, {} stops, {} places and {} house numbers.", n(Kind::Crossing), n(Kind::Stop), n(Kind::Place), n(Kind::House)))
 }
 
+#[cfg(feature = "import")]
 #[derive(PartialEq, Eq, Hash)]
 struct Kind2(u8);
 

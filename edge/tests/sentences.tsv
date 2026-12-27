@@ -1,0 +1,119 @@
+en	where	Where am I?
+en	where	Where am I
+en	where	where am i right now
+en	where	Where are we?
+en	where	Which street is this?
+en	where	What street am I on?
+en	where	Tell me my location
+en	where	What's my position?
+de	where	Wo bin ich?
+de	where	wo bin ich gerade
+de	where	Wo sind wir?
+de	where	Welche Straße ist das?
+de	where	In welcher Straße bin ich?
+de	where	Wie heißt die Straße hier?
+de	where	Sag mir meine Position
+en	ahead	What comes next?
+en	ahead	What is next?
+en	ahead	What's coming up?
+en	ahead	What is ahead?
+en	ahead	What's ahead of me on the map?
+en	ahead	Is there a crossing ahead?
+en	ahead	Are there steps coming?
+en	ahead	Is there a traffic light ahead?
+de	ahead	Was kommt als nächstes?
+de	ahead	Was kommt jetzt?
+de	ahead	Was kommt vor mir?
+de	ahead	Kommt eine Treppe?
+de	ahead	Kommt bald eine Kreuzung?
+de	ahead	Ist da vorne eine Ampel?
+en	around	What is around me?
+en	around	What's around me?
+en	around	What's nearby?
+en	around	Which shops are near me?
+en	around	What is near here?
+de	around	Was ist um mich herum?
+de	around	Was ist in der Nähe?
+de	around	Welche Geschäfte sind hier?
+de	around	Was gibt es hier in der Nähe?
+de	around	Was ist hier alles?
+en	look	What is in front of me?
+en	look	What's in front of me?
+en	look	What do you see?
+en	look	What can you see?
+en	look	Describe what you see
+en	look	Look
+en	look	Look ahead
+en	look	Is anybody there?
+en	look	Is there a person in front of me?
+de	look	Was ist vor mir?
+de	look	Was siehst du?
+de	look	Was siehst du gerade?
+de	look	Beschreibe was du siehst
+de	look	Schau mal
+de	look	Ist da jemand?
+de	look	Steht jemand vor mir?
+en	readphoto	Read the text
+en	readphoto	Read this
+en	readphoto	Read what it says
+en	readphoto	What does the sign say?
+en	readphoto	Read the sign
+en	readphoto	Can you read this to me?
+de	readphoto	Lies den Text
+de	readphoto	Lies das vor
+de	readphoto	Was steht da?
+de	readphoto	Was steht auf dem Schild?
+de	readphoto	Lies das Schild vor
+en	repeat	Repeat
+en	repeat	Repeat that
+en	repeat	Say that again
+en	repeat	What did you say?
+en	repeat	Once more please
+de	repeat	Wiederholen
+de	repeat	Wiederhole das
+de	repeat	Sag das noch mal
+de	repeat	Was hast du gesagt?
+de	repeat	Noch einmal bitte
+en	stop	Stop
+en	stop	Be quiet
+en	stop	Quiet
+en	stop	Stop talking
+en	stop	Shut up
+en	stop	Silence please
+de	stop	Stopp
+de	stop	Sei still
+de	stop	Ruhe
+de	stop	Halt den Mund
+de	stop	Hör auf
+en	help	Help
+en	help	What can I say?
+en	help	What can you do?
+de	help	Hilfe
+de	help	Was kann ich sagen?
+de	help	Was kannst du?
+en	time	What time is it?
+en	time	What's the time?
+en	time	Tell me the time
+de	time	Wie spät ist es?
+de	time	Wie viel Uhr ist es?
+de	time	Sag mir die Uhrzeit
+en	date	What day is it?
+en	date	What's the date?
+en	date	What is today's date?
+de	date	Welcher Tag ist heute?
+en	date	Welches Datum haben wir?
+de	date	Der Wievielte ist heute?
+en	battery	How much battery is left?
+en	battery	What's the battery level?
+de	battery	Wie voll ist der Akku?
+de	battery	Wie ist der Akkustand?
+en	guideoff	Turn off the guide
+en	guideoff	Stop the navigation
+en	guideoff	Stop announcing
+de	guideoff	Schalte die Navigation aus
+de	guideoff	Navigation aus
+en	guideon	Turn on the guide
+en	guideon	Start the navigation
+en	guideon	Start guiding me
+de	guideon	Schalte die Navigation ein
+de	guideon	Navigation an

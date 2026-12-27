@@ -9,7 +9,7 @@
 use crate::map::{self, Kind, Line, Map, Spot, Tile, Way};
 use crate::place::Fix;
 use std::collections::VecDeque;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Something new to say.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +19,10 @@ pub struct News {
     pub look: Option<Look>,
     /// The points on the map that this is about.
     pub at: Vec<(i32, i32)>,
+    /// The nearest of these things in one word, `street` for a new street and `position` for remarks about it.
+    pub kind: &'static str,
+    /// Metres to the nearest of these things.
+    pub metres: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,6 +71,15 @@ struct Ahead {
 }
 
 const STEPS: u8 = 100;
+
+/// The kind of a thing ahead in one word.
+fn word(kind: u8) -> &'static str {
+    const WORDS: [(Kind, &str); 9] = [
+        (Kind::Crossing, "crossing"), (Kind::Rails, "rails"), (Kind::Stop, "stop"), (Kind::Bollard, "bollard"), (Kind::Gate, "gate"),
+        (Kind::Obstacle, "barrier"), (Kind::Lift, "lift"), (Kind::Junction, "junction"), (Kind::Works, "works"),
+    ];
+    if kind == STEPS { "steps" } else { WORDS.iter().find(|w| w.0 as u8 == kind).map_or("place", |w| w.1) }
+}
 
 fn turn(a: f32, b: f32) -> f32 {
     (a - b + 540.0).rem_euclid(360.0) - 180.0
@@ -137,11 +150,35 @@ impl Guide {
         (((lon - self.zero.1) * 111_320.0 * self.zero.0.to_radians().cos()) as f32, ((lat - self.zero.0) * 110_574.0) as f32)
     }
 
-    fn tiles(&mut self) -> Vec<Rc<Tile>> {
+    fn tiles(&mut self) -> Vec<Arc<Tile>> {
         match self.fix {
             Some(f) => self.map.around(map::fixed(f.lat, f.lon)),
             None => vec![],
         }
+    }
+
+    /// Metres between the oldest and the newest of the last positions.
+    fn moved(&self) -> f32 {
+        match (self.trail.front(), self.trail.back()) {
+            (Some(a), Some(b)) => (b.1 - a.1).hypot(b.2 - a.2),
+            _ => 0.0,
+        }
+    }
+
+    /// The direction from the compass of a phone, in degrees from north. It counts while somebody stands or turns.
+    /// While walking the way of the last seconds is better, because a phone can lie in any direction in a pocket.
+    pub fn facing(&mut self, degrees: f32) {
+        if let Some(f) = self.fix
+            && degrees.is_finite()
+            && self.moved() < 4.0
+        {
+            self.heading = Some((degrees.rem_euclid(360.0), f.time));
+        }
+    }
+
+    /// Region and date of the map.
+    pub fn about(&self) -> (&str, &str) {
+        (&self.map.region, &self.map.date)
     }
 
     /// Takes a new position and returns what is worth saying now.
@@ -154,16 +191,16 @@ impl Guide {
         }
         self.fix = Some(f);
         let mut news = vec![];
-        let say = |text: String| News { text, look: None, at: vec![] };
+        let say = |kind, text: String| News { text, look: None, at: vec![], kind, metres: None };
         if f.accuracy > 35.0 {
             if !std::mem::replace(&mut self.weak, true) {
-                news.push(say(format!("The position is inaccurate now, about {} meters. I announce nothing until it is better.", (f.accuracy / 10.0).round() * 10.0)));
+                news.push(say("position", format!("The position is inaccurate now, about {} meters. I announce nothing until it is better.", (f.accuracy / 10.0).round() * 10.0)));
             }
             return news;
         }
         if self.weak && f.accuracy < 25.0 {
             self.weak = false;
-            news.push(say("The position is good again.".into()));
+            news.push(say("position", "The position is good again.".into()));
         }
         let me = self.metric(map::fixed(f.lat, f.lon));
         self.trail.push_back((f.time, me.0, me.1));
@@ -184,7 +221,7 @@ impl Guide {
 
         let tiles = self.tiles();
         if let Some(text) = self.which_street(&tiles, me, moved > 5.0) {
-            news.push(say(text));
+            news.push(say("street", text));
         }
         self.told.retain(|t| f.time - t.time < 240.0);
         let Some((heading, _)) = self.heading.filter(|_| moved > 3.0) else { return news };
@@ -201,7 +238,7 @@ impl Guide {
         ahead.truncate(3);
         let Some(first) = ahead.first() else { return news };
         let text = format!("{}: {}.", metres(first.along), together(&ahead));
-        news.push(News { text, look: ahead.iter().find_map(|a| a.look), at: ahead.iter().map(|a| a.at).collect() });
+        news.push(News { text, look: ahead.iter().find_map(|a| a.look), at: ahead.iter().map(|a| a.at).collect(), kind: word(first.kind), metres: Some(first.along) });
         for a in ahead {
             self.told.push(Told { kind: a.kind, at: self.metric(a.at), key: a.key, heading, time: f.time });
         }
@@ -209,7 +246,7 @@ impl Guide {
     }
 
     /// The most likely street. Changes only after several positions in a row speak for it.
-    fn which_street(&mut self, tiles: &[Rc<Tile>], me: (f32, f32), moving: bool) -> Option<String> {
+    fn which_street(&mut self, tiles: &[Arc<Tile>], me: (f32, f32), moving: bool) -> Option<String> {
         let f = self.fix?;
         let sigma = f.accuracy.clamp(5.0, 20.0);
         let mut best: Option<(f32, &str)> = None;
@@ -261,7 +298,7 @@ impl Guide {
     }
 
     /// Everything that matters in walking direction, the nearest first. `all` includes driveways.
-    fn ahead(&self, tiles: &[Rc<Tile>], me: (f32, f32), heading: f32, reach: f32, all: bool) -> Vec<Ahead> {
+    fn ahead(&self, tiles: &[Arc<Tile>], me: (f32, f32), heading: f32, reach: f32, all: bool) -> Vec<Ahead> {
         let (hx, hy) = heading.to_radians().sin_cos();
         let relative = |p: (i32, i32)| {
             let q = self.metric(p);
@@ -292,7 +329,7 @@ impl Guide {
                     key = crossing(s, true);
                     crossing(s, s.name != self.street)
                 }
-                Kind::Crossing if !across(40.0) && right.abs() < 16.0 && along < 15.0 && s.flags & (map::LIGHTS | map::ZEBRA) != 0 => format!("{} {}", crossing(s, false), side(right)),
+                Kind::Crossing if !across(40.0) && right.abs() < 16.0 && along < 15.0 && s.flags & (map::LIGHTS | map::ZEBRA) != 0 => format!("{} a {}", side(right), crossing(s, false)),
                 Kind::Rails if across(30.0) && near(6.0) => s.more.clone(),
                 Kind::Stop if right.abs() < 15.0 && along < 25.0 => format!("{} {} {}", s.more, s.name, side(right)).replace("  ", " "),
                 Kind::Bollard if near(3.0) && along < 15.0 => "bollard".into(),
@@ -342,10 +379,14 @@ impl Guide {
             let (first, last) = (l.points[0], *l.points.last().unwrap());
             let (a, b) = (relative(first), relative(last));
             let forward = a.0.hypot(a.1) < b.0.hypot(b.1);
-            let ((along, right), at) = if forward { (a, first) } else { (b, last) };
-            if along > 1.0 && along < reach && right.abs() < 10.0 {
+            let ((along, right), at, end) = if forward { (a, first, b) } else { (b, last, a) };
+            // Somebody who is on the steps has one end behind. The other end is not a new flight that leads back up.
+            let room = 4.0 + self.fix.map_or(0.0, |f| f.accuracy * 0.5);
+            let on_them = end.0 < 0.0 && l.points.windows(2).any(|w| distance(me, self.metric(w[0]), self.metric(w[1])).0 < room);
+            if !on_them && along > 1.0 && along < reach && right.abs() < 10.0 {
                 let inside = right.abs() < 4.0 + 0.1 * along;
-                let text = if inside { steps(l, forward) } else { format!("{} {}", steps(l, forward), side(right)) };
+                // The side comes first, because "with handrail on the left" would mean something else.
+                let text = if inside { steps(l, forward) } else { format!("{} {}", side(right), steps(l, forward)) };
                 out.push(Ahead { kind: STEPS, key: steps(l, forward), text, along, at, look: inside.then_some(Look::Steps) });
             }
         }

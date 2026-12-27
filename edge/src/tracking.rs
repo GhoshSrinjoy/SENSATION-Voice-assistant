@@ -4,6 +4,8 @@
 pub const MAX_BOXES: usize = 64;
 pub const MAX_AGE_MS: u64 = 150;
 const KEEP_MS: u64 = 250;
+/// Older pictures say nothing about now, no matter how slow the computer is.
+const LONGEST_MS: u64 = 1500;
 
 /// The detector must use the same class IDs and normalized coordinate system across frames.
 #[derive(Clone, Copy, Debug, Default)]
@@ -74,6 +76,8 @@ pub struct Tracker {
     candidates: Vec<Pair>,
     last: Option<u64>,
     next_id: u64,
+    max_age: u64,
+    keep: u64,
 }
 impl Default for Tracker {
     fn default() -> Self {
@@ -84,10 +88,18 @@ impl Default for Tracker {
             candidates: Vec::with_capacity(MAX_BOXES * MAX_BOXES),
             last: None,
             next_id: 1,
+            max_age: MAX_AGE_MS,
+            keep: KEEP_MS,
         }
     }
 }
 impl Tracker {
+    /// For computers that need longer than 150 ms for a picture. A thing keeps its number if it is seen again
+    /// within three pictures. Whoever raises this must tell the user that warnings come later.
+    pub fn pace(&mut self, ms_per_frame: u64) {
+        self.max_age = (ms_per_frame * 2).clamp(MAX_AGE_MS, LONGEST_MS);
+        self.keep = (ms_per_frame * 3).clamp(KEEP_MS, LONGEST_MS);
+    }
     /// Discard associations after a camera switch or clock reset. IDs stay unique.
     pub fn reset(&mut self) {
         self.last = None;
@@ -101,7 +113,7 @@ impl Tracker {
         input: &[Detection],
     ) -> Result<&[Track], FrameError> {
         let age = now_ms.checked_sub(captured_ms).ok_or(FrameError::Future)?;
-        if age > MAX_AGE_MS {
+        if age > self.max_age {
             return Err(FrameError::Stale);
         }
         if self.last.is_some_and(|last| last >= captured_ms) {
@@ -111,7 +123,7 @@ impl Tracker {
             return Err(FrameError::Invalid);
         }
         self.last = Some(captured_ms);
-        self.history.retain(|p| captured_ms - p.t <= KEEP_MS);
+        self.history.retain(|p| captured_ms - p.t <= self.keep);
         self.candidates.clear();
         for (i, p) in self.history.iter().enumerate() {
             let dt = (captured_ms - p.t) as f32 * 0.001;

@@ -6,11 +6,8 @@ mod attempt;
 mod camera;
 mod ear;
 mod eye;
-mod guide;
 mod hearing;
 mod intent;
-mod map;
-mod place;
 mod run;
 mod settings;
 mod setup;
@@ -18,6 +15,8 @@ mod sound;
 mod talk;
 mod voice;
 mod words;
+
+use sensation_edge::{guide, map, place};
 
 const USAGE: &str = "Sensation, an offline voice assistant for blind people.
 

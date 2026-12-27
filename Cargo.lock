@@ -1533,7 +1533,6 @@ dependencies = [
  "image",
  "libc",
  "nokhwa",
- "osmpbf",
  "sensation-edge",
  "serde_json",
  "sha2 0.10.9",
@@ -1543,7 +1542,11 @@ dependencies = [
 
 [[package]]
 name = "sensation-edge"
-version = "0.1.0"
+version = "0.2.0"
+dependencies = [
+ "osmpbf",
+ "windows 0.101.0",
+]
 
 [[package]]
 name = "serde"
