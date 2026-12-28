@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 /// Half of the strip that a body needs, in metres.
 const HALF: f32 = 0.35;
 /// What is lower than this is left to the cane. Far away the street itself is not measured better.
-const LOW: f32 = 0.25;
+pub const LOW: f32 = 0.25;
 const LOW_FAR: f32 = 0.03;
 const HIGH: f32 = 1.9;
 /// Things count from this distance to the next, in steps of six percent.

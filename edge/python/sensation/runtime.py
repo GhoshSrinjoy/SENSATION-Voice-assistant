@@ -7,8 +7,10 @@ import ctypes
 import importlib
 import importlib.util
 import json
+import os
 import subprocess
 import sys
+import threading
 import time
 import zlib
 from dataclasses import asdict, dataclass
@@ -120,11 +122,19 @@ def session(model, backend="cpu", *, sizes=None, threads=0, cache=None):
             return ort.InferenceSession(str(ready), options)
         except Exception:
             pass  # made by another driver, so it is made again
-    ready.unlink(missing_ok=True)
+    # Under a name of its own first, because another program may prepare the same model right now.
+    part = ready.with_name(f"{os.getpid()}-{threading.get_ident()}-{ready.name}")
     options.add_session_config_entry("ep.context_enable", "1")
     options.add_session_config_entry("ep.context_embed_mode", "1")
-    options.add_session_config_entry("ep.context_file_path", str(ready))
-    return ort.InferenceSession(str(model), options)
+    options.add_session_config_entry("ep.context_file_path", str(part))
+    try:
+        s = ort.InferenceSession(str(model), options)
+        part.replace(ready)
+    except PermissionError:
+        pass  # the other one was faster and uses its file, which is just as good
+    finally:
+        part.unlink(missing_ok=True)
+    return s
 
 
 @dataclass(frozen=True)

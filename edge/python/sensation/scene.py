@@ -10,7 +10,8 @@ from .core import Handle, Track
 GROUPS = ("quiet", "obstacle", "person", "vehicle", "landmark", "worn")
 
 # What a thing means for somebody who walks: spoken name, group, usual width and height in metres, other names.
-# 0 means that the size differs too much to say anything about the distance. Everything else is quiet:
+# 0 means that the size differs too much to say anything about the distance. What is lower than 25 cm lies on the ground
+# and is never the name of something in the way. Everything else is quiet:
 # it is named when somebody asks, and it warns if it comes close. Worn things are only said when somebody looks for them.
 # A door is no landmark, because a street has one every few metres: it is said when it is in the way or looked for.
 _THINGS = """
@@ -59,14 +60,14 @@ door handle          | landmark 0 0
 stairs               | landmark 0 0
 escalator            | landmark 0 0
 elevator             | landmark 1.1 2.1
-crosswalk            | landmark 0 0
+crosswalk            | landmark 0 0.01
 bus stop             | landmark 0 0
 traffic light        | landmark 0 0
 stop sign            | landmark 0.75 0.75
 crosswalk sign       | landmark 0.6 0.6
 toilet               | landmark 0.4 0.75
 sink                 | landmark 0 0
-curb                 | quiet 0 0          | kerb
+curb                 | quiet 0 0.12       | kerb
 handrail             | quiet 0 0          | railing, banister
 airplane             | quiet 0 0          | aeroplane
 screen               | quiet 0 0          | tvmonitor, monitor/tv, tv

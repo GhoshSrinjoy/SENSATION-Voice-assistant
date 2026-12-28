@@ -6,7 +6,7 @@
 //! is free or that somebody can cross.
 
 use crate::Track;
-use crate::way::Way;
+use crate::way::{LOW, Way};
 use std::collections::HashMap;
 
 /// What a class of the detector means for somebody who walks.
@@ -36,7 +36,8 @@ impl Group {
 pub struct Class {
     pub name: String,
     pub group: Group,
-    /// Usual size in metres. 0 if it differs too much to say anything about the distance.
+    /// Usual size in metres. 0 if it differs too much to say anything about the distance. What is lower than 25 cm, such
+    /// as a crosswalk, is never the name of something in the way.
     pub width: f32,
     pub height: f32,
 }
@@ -245,7 +246,7 @@ impl Scene {
             // The usual size says how far away something is, but only if the picture shows all of it.
             let whole = b[1] >= 0.01 && b[3] <= 0.99;
             let size = class.map_or(0.0, |c| c.height);
-            let guess = if whole && size > 0.0 { self.focal * size / ((b[3] - b[1]) * self.aspect) } else { f32::NAN };
+            let guess = if whole && size >= LOW { self.focal * size / ((b[3] - b[1]) * self.aspect) } else { f32::NAN };
             let metres = if measured { self.way.distance(b) } else { guess };
             let beside = (metres * degrees.to_radians().tan()).abs() - class.map_or(0.0, |c| c.width * 0.5);
             let level = match class.map_or(Group::Quiet, |c| c.group) {
@@ -271,14 +272,19 @@ impl Scene {
     /// Gives names to the things in the way and decides which of them are urgent.
     fn look_ahead(&mut self, age: f32) {
         self.ahead.known = 1;
+        let far: Vec<f32> = self.seen.iter().map(|s| s.metres).collect();
         for thing in self.way.things() {
             // The box that covers most of it and is as far away. Somebody with a bag is a person and not a bag.
             let owner = (0..self.seen.len())
                 .filter_map(|i| {
                     let (s, group) = (&self.seen[i], self.group(self.seen[i].class_id));
+                    // People stand on a crosswalk, and then its box covers them as well.
+                    if self.classes.get(&s.class_id).is_some_and(|c| c.height > 0.0 && c.height < LOW) {
+                        return None;
+                    }
                     let deep = if group == Group::Vehicle { 2.5 } else { 1.6 };
                     let share = self.way.share(thing, self.boxes[i]) * if group == Group::Worn { 0.5 } else { 1.0 };
-                    (share >= 0.4 && (0.6..deep).contains(&(s.metres / thing.metres))).then_some((share, i))
+                    (share >= 0.4 && (0.6..deep).contains(&(far[i] / thing.metres))).then_some((share, i))
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|o| o.1);
@@ -302,9 +308,14 @@ impl Scene {
             };
             let degrees = ((thing.x - 0.5) / self.focal).atan().to_degrees();
             if let Some(i) = owner {
-                let s = &mut self.seen[i];
-                (s.seconds, s.level, s.metres) = (seconds, level.max(s.level), thing.metres);
-                self.things.push((thing.id, i));
+                let (s, first) = (&mut self.seen[i], !self.things.iter().any(|t| t.1 == i));
+                // The box of a tree also covers what stands behind it. The most urgent of them counts, and among equal ones
+                // the nearest, which comes first.
+                if first || level > s.level {
+                    (s.seconds, s.level, s.metres) = (seconds, level.max(s.level), thing.metres);
+                    self.things.retain(|t| t.1 != i);
+                    self.things.push((thing.id, i));
+                }
             } else {
                 self.nameless.push((thing.id, Seen { id: 0, class_id: NAMELESS, level, degrees, metres: thing.metres, seconds }));
             }
@@ -536,6 +547,34 @@ mod tests {
         s.update(2200, &[]);
         assert_eq!(s.ahead().known, 0);
         assert_eq!(s.describe(), "I recognize nothing. That does not mean that the way is free.");
+    }
+
+    #[test]
+    fn a_box_is_as_far_away_as_the_nearest_thing_in_it() {
+        let mut s = scene();
+        // A pole, and somebody who stands behind it and looks out at the side.
+        let (pole, behind) = ([(-0.2, 0.0), (0.0, 1.8), (3.0, 3.2)], [(-0.1, 0.35), (0.0, 1.75), (4.3, 4.6)]);
+        let (a, b) = (seen(pole), seen(behind));
+        let both = [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        for t in (1000..1500).step_by(100) {
+            s.depth(t, &world(&[pole, behind], 2.0), SIZE.0, SIZE.1);
+            s.update(t, &[track(1, 5, both)]);
+        }
+        assert!(s.way.things().len() > 1, "both are in the way");
+        assert!((s.seen()[0].metres - 3.0).abs() < 0.2, "{:?}", s.seen());
+    }
+
+    #[test]
+    fn a_crosswalk_is_never_in_the_way() {
+        let mut s = scene();
+        s.class(11, Class { name: "crosswalk".into(), group: Group::Landmark, width: 0.0, height: 0.01 });
+        let somebody = seen(body(1.4));
+        for t in [1000, 1100, 1200] {
+            s.depth(t, &world(&[body(1.4)], 2.0), SIZE.0, SIZE.1);
+            // Its box is around the feet of the person, and the person has no box in this picture.
+            s.update(t, &[track(1, 11, [0.1, somebody[1], 0.9, 1.0])]);
+        }
+        assert_eq!(s.say(1200, 0).unwrap().text, "Careful, something ahead!");
     }
 
     #[test]
