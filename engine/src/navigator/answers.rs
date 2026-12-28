@@ -5,6 +5,7 @@ use crate::language::safety::cannot;
 use crate::navigation::clock;
 use crate::navigation::places::Goal;
 use crate::navigation::route::round;
+use crate::vision::scene::capital;
 use crate::vision::things::{called, is_known, thing};
 
 const HELP: &str = "You can ask: What is in front of me? What comes next? Where am I? What is around me? \
@@ -95,6 +96,10 @@ impl Navigator {
             "help" => return answer(HELP.replace(" Read the text.", "")),
             "time" => return answer(format!("It is {}.", clock::spoken_time(local))),
             "date" => return answer(format!("It is {}.", clock::spoken_date(local))),
+            "battery" if self.battery.is_some() => {
+                let (percent, charging) = self.battery.unwrap_or_default();
+                return answer(format!("The battery has {percent} percent {}.", if charging { "and is charging" } else { "left" }));
+            }
             "none" => {
                 let asks = text.ends_with('?') || begins(&low, &["what", "which", "who", "how", "is", "are", "does", "was", "welche", "wer", "wie", "ist", "sind"]);
                 if self.set.eye && self.current(now) && asks {
@@ -103,7 +108,13 @@ impl Navigator {
                 return answer("I did not understand that. Say help to hear what I know.");
             }
             "ahead" | "next" | "around" | "where" => {}
+            _ if self.set.alone => return answer("I cannot do that on a walk. Say help to hear what I know."),
             _ => return Event { detail: d.tool.clone(), proposal: Some(d), ..nothing() },
+        }
+        if (!see || tool == "where")
+            && let Some(why) = self.off_the_map()
+        {
+            return answer(why);
         }
         match (&mut self.guide, tool) {
             (Some(g), "ahead" | "next") => answer(g.coming()),
@@ -165,6 +176,9 @@ impl Navigator {
             return self.picture_model(Some(format!("Where in the picture is the {words}? Say left, right or middle.")), false, now);
         }
         let map = self.guide.is_some() && on_the_map;
+        if map && let Some(why) = self.off_the_map() {
+            return answer(why);
+        }
         if map && self.fix.is_some() {
             return answer(format!("I find nothing with the name {words} on the map."));
         }
@@ -181,6 +195,9 @@ impl Navigator {
         let saved = self.places.iter().find(|p| p.0 == plain).map(|p| place(&p.0, p.1));
         if !plain.is_empty() && saved.is_none() && !on_the_map(plain) || self.guide.is_none() && self.camera_name(plain).is_some() {
             return self.find(plain, now);
+        }
+        if let Some(why) = self.off_the_map() {
+            return route(why);
         }
         let Some(guide) = &mut self.guide else { return route(self.set.words.no_map.into()) };
         if self.fix.is_none() {
@@ -248,11 +265,6 @@ fn as_said(g: &Goal) -> Goal {
 
 fn singular(word: &str) -> &str {
     word.strip_suffix('s').unwrap_or(word)
-}
-
-fn capital(text: &str) -> String {
-    let mut rest = text.chars();
-    rest.next().map_or(String::new(), |c| c.to_uppercase().chain(rest).collect())
 }
 
 /// Doors and chairs are looked for with the camera only, whether there is one or not.

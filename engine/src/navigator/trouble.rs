@@ -3,7 +3,7 @@
 
 use super::{Event, Kind, Navigator};
 
-pub const TROUBLES: usize = 8;
+pub const TROUBLES: usize = 9;
 
 #[derive(Clone, Copy)]
 pub enum Which {
@@ -16,6 +16,7 @@ pub enum Which {
     NoGround,
     Slow,
     Late,
+    OffTheMap,
 }
 
 pub struct Trouble {
@@ -54,6 +55,7 @@ pub fn all() -> [Trouble; TROUBLES] {
         t(3000, "I do not see the ground, so I cannot warn you. The camera has to look straight ahead.", "I see the ground again.", 2),
         t(0, "", "I am fast enough again.", 2),
         t(0, "", "The camera is fast again.", 2),
+        t(3000, "", "I am on the map again.", 2),
     ]
 }
 

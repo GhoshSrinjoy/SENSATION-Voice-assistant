@@ -20,6 +20,7 @@ use std::time::Instant;
 
 const APP: Words = Words {
     no_map: "I have no map. You can load one in the settings of this app.",
+    other_map: "You can load the one for here in the settings of this app.",
     no_warnings: "The camera names things, but it does not warn you, because this phone cannot measure distances fast enough.",
     no_text: "I cannot read text yet.",
     too_slow: "This phone is too slow now, so I cannot warn you.",
@@ -28,7 +29,8 @@ const APP: Words = Words {
 /// One walk: from the start of the camera to the end.
 struct Walk {
     navigator: Mutex<Navigator>,
-    eyes: Mutex<Option<Eyes>>,
+    /// They have a lock of their own. If the driver of a chip never answers, others can take their place.
+    eyes: Mutex<Option<Arc<Mutex<Eyes>>>>,
 }
 
 static WALKS: Mutex<BTreeMap<jlong, Arc<Walk>>> = Mutex::new(BTreeMap::new());
@@ -102,7 +104,7 @@ macro_rules! native {
 native! {
     /// Begins a walk and returns its number.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_open(_env, camera: jboolean, calm: jboolean, no_steps: jboolean) -> jlong {
-        let set = Settings { words: &APP, camera, calm, no_steps, eye: false };
+        let set = Settings { words: &APP, camera, calm, no_steps, eye: false, alone: true };
         let new = Walk { navigator: Mutex::new(Navigator::new(set).map_err(|e| e.to_string())?), eyes: Mutex::new(None) };
         let mut walks = lock(&WALKS);
         let number = walks.last_key_value().map_or(1, |w| w.0 + 1);
@@ -156,7 +158,7 @@ native! {
         if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.4, STREET, usual as f64) {
             return Err("The camera of this phone sees an angle that cannot be right.".into());
         }
-        *lock(&walk.eyes) = Some(eyes);
+        *lock(&walk.eyes) = Some(Arc::new(Mutex::new(eyes)));
         Ok(())
     }
 }
@@ -173,9 +175,8 @@ native! {
         let picture = Picture { pixels, width: width as usize, height: height as usize, stride: stride as usize, channels: 4, bgr: false };
         let begin = Instant::now();
         let clock = || now as u64 + begin.elapsed().as_millis() as u64;
-        let mut eyes = lock(&walk.eyes);
-        let eyes = eyes.as_mut().ok_or("The models are not open.")?;
-        Ok(eyes.look(&walk.navigator, picture, captured as u64, clock)? as jint)
+        let eyes = lock(&walk.eyes).clone().ok_or("The models are not open.")?;
+        Ok(lock(&eyes).look(&walk.navigator, picture, captured as u64, clock)? as jint)
     }
 }
 
@@ -310,6 +311,14 @@ native! {
     fn Java_io_github_ghoshsrinjoy_sensation_Native_stopped(env, number: jlong, camera: jboolean, why: JString<'l>, now: jlong) {
         let why = why.try_to_string(env)?;
         lock(&walk(number)?.navigator).stopped(if camera { Part::Camera } else { Part::Position }, &why, now as u64);
+        Ok(())
+    }
+}
+
+native! {
+    /// How full the battery is, about twice in a minute.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_battery(_env, number: jlong, percent: jint, charging: jboolean, now: jlong) {
+        lock(&walk(number)?.navigator).battery(percent.clamp(0, 100) as u32, charging, now as u64);
         Ok(())
     }
 }

@@ -10,6 +10,7 @@ use crate::navigation::map::{self, Kind, Line, Map, Spot, Tile, Way};
 use crate::navigation::place::Fix;
 use crate::navigation::places::{self, Goal};
 use crate::navigation::route::{self, Trip};
+use crate::vision::scene::capital;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -496,13 +497,19 @@ impl Guide {
         out
     }
 
+    /// Is there nothing on the map around this place? Then somebody has to know it, because a map that says nothing sounds
+    /// like a street without crossings and steps.
+    pub fn outside(&mut self) -> Option<String> {
+        (self.fix.is_some() && self.tiles().is_empty()).then(|| format!("This place is outside of my map, which is {}.", self.map.region))
+    }
+
     /// "Where am I?"
     pub fn here(&mut self) -> String {
         let Some(f) = self.fix else { return "I have no position yet.".into() };
-        let tiles = self.tiles();
-        if tiles.is_empty() {
-            return format!("This place is outside of my map, which is {}.", self.map.region);
+        if let Some(why) = self.outside() {
+            return why;
         }
+        let tiles = self.tiles();
         let me = self.metric(map::fixed(f.lat, f.lon));
         let far = |s: &&Spot| {
             let p = self.metric(s.at);
@@ -575,7 +582,7 @@ fn together(all: &[Ahead]) -> String {
         for s in all.iter().filter(|s| s.kind == Kind::Junction as u8 && a.kind == Kind::Crossing as u8) {
             t = t.replace(&format!(" over {}", s.key), "");
         }
-        out.push(t);
+        out.push(if out.is_empty() { t } else { capital(&t) });
     }
     out.join(". ")
 }

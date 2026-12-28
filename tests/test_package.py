@@ -45,6 +45,7 @@ def setUpModule():
     village(raw)
     MAP.parent.mkdir()
     import_map(raw, MAP, "Test Village")
+    sensation.system.charge = lambda: None  # the battery of this computer has nothing to do with the tests
 
 
 def tearDownModule():
@@ -1032,6 +1033,15 @@ class Going(unittest.TestCase):
         again = Navigator(map=MAP, config=install.Config(), places=Path(FOLDER.name) / "nothing.json")
         self.assertEqual(list(again.places), [])
         again.close()
+
+    def test_what_no_other_program_does(self):
+        """A battery that gets empty is told in time, and nobody waits in silence for something that does not work here."""
+        with mock.patch.object(sensation.system, "charge", return_value=(9, False)), Navigator(config=install.Config(), alone=True) as nav:
+            told = next(nav.events(wait=5))
+            self.assertEqual((told.kind, told.level), ("problem", 2))
+            self.assertIn("9 percent left. When it is empty", told.text)
+            self.assertEqual(nav.ask("Wie voll ist der Akku?").text, "The battery has 9 percent left.")
+            self.assertIn("I cannot do that on a walk", nav.ask("Shut down the computer").text)
 
 
 @unittest.skipIf(numpy is None, "needs numpy")

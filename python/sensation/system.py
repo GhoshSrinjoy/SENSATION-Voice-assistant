@@ -3,6 +3,7 @@
 import ctypes as c
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -125,17 +126,30 @@ def _linux_graphics() -> list[Graphics]:
     return out
 
 
-def _windows_memory() -> tuple[int, bool]:
+def _windows_memory() -> int:
     class Memory(c.Structure):
         _fields_ = [("length", c.c_uint32), ("load", c.c_uint32), ("numbers", c.c_uint64 * 7)]
 
-    class Power(c.Structure):
-        _fields_ = [("line", c.c_ubyte), ("battery", c.c_ubyte), ("percent", c.c_ubyte), ("saver", c.c_ubyte), ("time", c.c_uint32 * 2)]
-
-    memory, power = Memory(length=64), Power()
+    memory = Memory(length=64)
     c.windll.kernel32.GlobalMemoryStatusEx(c.byref(memory))
-    c.windll.kernel32.GetSystemPowerStatus(c.byref(power))
-    return memory.numbers[0] >> 20, power.battery not in (128, 255)
+    return memory.numbers[0] >> 20
+
+
+def charge() -> tuple[int, bool] | None:
+    """How full the battery is in percent, and whether the computer is plugged in. None without a battery."""
+    if sys.platform == "win32":
+        raw = (c.c_ubyte * 12)()  # plugged in, flags, percent and more
+        c.windll.kernel32.GetSystemPowerStatus(c.byref(raw))
+        return None if raw[1] in (128, 255) or raw[2] > 100 else (raw[2], raw[0] == 1)
+    if sys.platform == "darwin":
+        text = _run("/usr/bin/pmset", "-g", "batt")
+        full = re.search(r"(\d+)%", text)
+        return (int(full[1]), "AC Power" in text) if full else None
+    for p in Path("/sys/class/power_supply").glob("*"):
+        # A battery with the scope "Device" belongs to a mouse or to headphones.
+        if _read(p / "type") == "Battery" and _read(p / "scope") != "Device" and _read(p / "capacity").isdigit():
+            return int(_read(p / "capacity")), _read(p / "status") != "Discharging"
+    return None
 
 
 def _runtime(name: str, machine: str) -> str:
@@ -176,13 +190,13 @@ def probe(folder=None) -> System:
     threads = os.cpu_count() or 1
     if hasattr(os, "sched_getaffinity"):
         threads = len(os.sched_getaffinity(0))
-    processor, cores, ram, battery, board, graphics = platform.processor(), 0, 0, False, "", []
+    processor, cores, ram, board, graphics = platform.processor(), 0, 0, "", []
     if name == "Windows":
         import winreg as reg
 
         with reg.OpenKey(reg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
             processor = reg.QueryValueEx(key, "ProcessorNameString")[0]
-        ram, battery = _windows_memory()
+        ram = _windows_memory()
         size = c.c_uint32()
         c.windll.kernel32.GetLogicalProcessorInformationEx(0, None, c.byref(size))
         buffer = (c.c_ubyte * max(size.value, 1))()
@@ -195,7 +209,6 @@ def probe(folder=None) -> System:
     elif name == "macOS":
         read = lambda key: _run("/usr/sbin/sysctl", "-n", key)
         processor, ram, cores = read("machdep.cpu.brand_string"), _number(read("hw.memsize")) >> 20, _number(read("hw.physicalcpu"))
-        battery = "InternalBattery" in _run("/usr/bin/pmset", "-g", "batt")
         if machine == "arm64":
             graphics = [Graphics(processor or "Apple", "apple")]
     else:
@@ -207,7 +220,6 @@ def probe(folder=None) -> System:
         places = {(_read(p / "physical_package_id"), _read(p / "core_id")) for p in Path("/sys/devices/system/cpu").glob("cpu[0-9]*/topology")}
         cores = len(places)
         ram = _number(next((line for line in _read("/proc/meminfo").splitlines() if line.startswith("MemTotal")), "")) >> 10
-        battery = any(_read(p / "type") == "Battery" for p in Path("/sys/class/power_supply").glob("*"))
         graphics = _linux_graphics()
     if name in ("Windows", "Linux"):
         nvidia = _nvidia()
@@ -232,7 +244,7 @@ def probe(folder=None) -> System:
         free_mib=free,
         graphics=tuple(graphics),
         board=board,
-        battery=battery,
+        battery=charge() is not None,
         runtime=_runtime(name, machine),
         disk_mib=shutil.disk_usage(where).free >> 20,
     )

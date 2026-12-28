@@ -824,6 +824,11 @@ pub(crate) mod town {
             save(&path, "Test", "2026-12-27", &tiles).unwrap();
             Town(Map::open(&path).unwrap(), path)
         }
+
+        /// The same map once more, for something that keeps it.
+        pub fn map(&self) -> Map {
+            Map::open(&self.1).unwrap()
+        }
     }
 
     impl Drop for Town {
