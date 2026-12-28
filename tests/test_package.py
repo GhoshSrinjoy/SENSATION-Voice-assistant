@@ -24,7 +24,7 @@ import sensation
 from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, _native, cli, desktop, doctor, import_map, install, maps, options, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
-from sensation.runtime import Result
+from sensation.runtime import Result, Steady
 from sensation.scene import FRESH
 from sensation.system import Graphics, System, probe
 from sensation.voice import Voice, system_voice
@@ -695,6 +695,110 @@ class Setup(unittest.TestCase):
         self.assertEqual(maps._plain("München-Süd"), "munchen sud")
 
 
+class Ways(unittest.TestCase):
+    """Models that can run in more than one way on this computer."""
+
+    def make(self, does, ways=dict(nvidia=5, cpu=20, webgpu=90)):
+        """does says what a picture does to each way: milliseconds, or an error."""
+        self.told, self.opened = [], []
+
+        def open_(way):
+            self.opened.append(way)
+
+            def model(picture):
+                if isinstance(does[way], Exception):
+                    raise does[way]
+                time.sleep(does[way] / 1000)
+                return way
+
+            model.names = ["person"]
+            return model
+
+        return Steady("The names", ways, open_, 30, tell=self.told.append)
+
+    def test_busy_graphics(self):
+        does = dict(nvidia=1, cpu=1, webgpu=1)
+        model = self.make(does)
+        self.assertEqual(({model(None) for _ in range(30)}, model.names, self.opened), ({"nvidia"}, ["person"], ["nvidia"]), "fast enough")
+        does["nvidia"] = 80
+        found = []
+        while len(found) < 60 and "cpu" not in found:
+            found.append(model(None))
+        self.assertEqual((found[-1], self.opened), ("cpu", ["nvidia", "cpu"]), "it was opened while the other one went on")
+        self.assertGreaterEqual(len(found), 6, "a few slow pictures are nothing")
+        self.assertEqual(self.told, ["The names now come from the processor, because NVIDIA graphics became slow."])
+        does["cpu"] = OSError("no memory")
+        self.assertEqual((model(None), self.told[1:]), ("nvidia", ["The names now come from NVIDIA graphics, because the processor failed."]), "slow is better than the third one")
+
+    def test_a_broken_driver(self):
+        does = dict(nvidia=1, cpu=1, webgpu=1)
+        model = self.make(does)
+        model(None)
+        does |= dict(nvidia=RuntimeError("The device was removed."), cpu=RuntimeError("no memory"))
+        self.assertEqual(model(None), "webgpu", "the same picture gets its answer from the first way that works")
+        self.assertEqual([t.split("because ")[1] for t in self.told], ["NVIDIA graphics failed.", "the processor failed."])
+        does["webgpu"] = ValueError("The picture is too small.")
+        with self.assertRaisesRegex(ValueError, "too small"):
+            model(None)
+        self.assertEqual(len(self.told), 2, "a wrong picture is no reason to change anything")
+        does["webgpu"] = RuntimeError("The last one failed.")
+        with self.assertRaisesRegex(RuntimeError, "The last one failed."):
+            model(None)
+
+    def test_the_other_way_is_a_correct_one(self):
+        ok = lambda ms, **more: Result("", 512, **dict(ok=True, ms=ms) | more)
+        spare = lambda best, most=250, **ways: install.spare(ways, best, most)
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130)), ("cpu", 130), "all others are compared with it, so it is correct")
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130), webgpu=ok(40)), ("webgpu", 40))
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130), webgpu=ok(40, ok=False)), ("cpu", 130), "wrong results are never used")
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=700)), ("", 0.0), "too slow to help anybody")
+        self.assertEqual((spare("cpu", cpu=ok(60)), spare("cpu", cpu=ok(60), openvino=ok(90))), (("", 0.0), ("openvino", 90)))
+        self.assertIsInstance(install._steady("It", {"nvidia": 5, "cpu": 90}, lambda way: way, 60), Steady)
+        self.assertEqual(install._steady("It", {"cpu": 5, "": 0}, lambda way: way, 60), "cpu")
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_both_models_together(self):
+        """The speed at the setup is the one of a device that has worked for some time."""
+        begin = time.monotonic()
+
+        class Model:
+            def __init__(self, *args, **more):
+                pass
+
+            def __call__(self, picture, *, bgr=True):
+                warm = time.monotonic() - begin > 0.6
+                time.sleep((0.03 if warm else 0.004) * (1 if picture.shape[1] == 280 else 2))
+
+        job = dict(model="", labels=["person"], backend="cpu", sizes=[512], threads=0, seconds=2.4, distances="far.onnx", distances_on="cpu")
+        with mock.patch.object(vision, "Detector", Model), mock.patch.object(vision, "Distances", Model), redirect_stdout(io.StringIO()) as out:
+            sensation.runtime._measure(job)
+        r = json.loads(out.getvalue())["together"]
+        self.assertTrue(28 < r["distance_ms"] < 60 and 56 < r["ms"] < 110 and r["p95"] > 80, r)
+
+    def test_what_the_setup_keeps(self):
+        """The best way, another one that is correct too, and the time that both models need together."""
+
+        def setup(together):
+            said = []
+
+            def measure(model, labels, way, sizes, **more):
+                times = dict(webgpu=(9, 7), cpu=(120, 150))[way]
+                return [Result(way, size, ok=True, ms=times[labels is None], same=20, total=20, plain_ms=130 if way == "webgpu" else 0) for size in sizes]
+
+            model = Path(FOLDER.name) / "a.onnx"
+            fakes = dict(_distance_model=lambda *_: model, fetch=lambda *_: model, model_of=lambda *_: (model, ["person"]), open_detector=mock.DEFAULT, open_distances=lambda *_: None)
+            with mock.patch.multiple(install, **fakes), mock.patch.object(install.runtime, "installed", return_value=["cpu", "webgpu"]), mock.patch.object(install.runtime, "measure", measure), mock.patch.object(install.runtime, "together", return_value=together):
+                return install._camera(install.Config(option="standard"), options.OPTIONS["standard"], Setup.PC, Path(FOLDER.name), said.append), " ".join(said)
+
+        config, said = setup(dict(ms=12.0, distance_ms=10.0, p95=30.0))
+        self.assertEqual((config.backend, config.ms, config.distances, config.distance_ms, config.p95), ("webgpu", 12.0, "webgpu", 10.0, 30.0))
+        self.assertEqual((config.spare, config.spare_ms, config.distance_spare, config.distance_spare_ms), ("cpu", 130, "cpu", 130))
+        for together, why in ((dict(ms=100.0, distance_ms=200.0, p95=900.0), "often take 900 ms"), (dict(ms=300.0, distance_ms=250.0, p95=600.0), "take 550 ms"), (None, "do not run together")):
+            config, said = setup(together)
+            self.assertEqual((config.backend, config.distances), ("webgpu", ""))
+            self.assertRegex(said, f"{why}.*So the camera names things, but it does not warn you.")
+
+
 class Desktop(unittest.TestCase):
     """The voice assistant can shut a computer down. So nothing here ever starts the real one."""
 
@@ -1063,6 +1167,15 @@ class Together(unittest.TestCase):
                 time.sleep(0.05)
             self.assertIn("recognize nothing", nav.ask("What is in front of me?").text)
             self.assertTrue(nav.state()["warns"], [e.text for e in self.events])
+
+    def test_a_model_that_hangs_is_heard(self):
+        picture, hangs = numpy.random.default_rng(6).integers(0, 255, (48, 64, 3), numpy.uint8), threading.Event()
+        with self.make(distances=lambda picture: street() if not self.events and hangs.wait(8) else street()) as nav:
+            self.pictures.put(picture, now_ms())
+            e = self.wait(lambda e: "does not answer" in e.text)
+            self.assertEqual((e.kind, e.level, nav.state()["warns"]), ("problem", 3, False))
+            hangs.set()
+            self.wait(lambda e: "camera works again" in e.text)
 
     def test_a_voice_that_ends_does_not_stop_the_camera(self):
         class Engine(Speaking.Engine):

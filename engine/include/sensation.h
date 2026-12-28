@@ -167,6 +167,18 @@ void sensation_finder_close(SensationFinder *);
    recognized. It never means that the way is free. */
 int32_t sensation_finder_find(SensationFinder *, const float *scores, const float *boxes, uint32_t guesses, SensationDetection *out);
 
+/* Which way of running a model is the right one now? Graphics get busy or hot, and a driver can fail. ms: what a picture
+   took with each way that gave correct results on this device, and the first one is used now. As long as it needs less
+   than enough_ms, nothing changes. Pass the time of every picture to sensation_ways_took: it returns the number of a way
+   that is better now, or -1. Open that one while the present one goes on, and then call sensation_ways_went. If the
+   present one fails, sensation_ways_failed returns the best other one, or -1. */
+typedef struct SensationWays SensationWays;
+SensationWays *sensation_ways_open(const float *ms, uint32_t count, float enough_ms);
+void sensation_ways_close(SensationWays *);
+int32_t sensation_ways_took(SensationWays *, float ms, uint64_t now_ms);
+int32_t sensation_ways_failed(SensationWays *, uint64_t now_ms);
+int32_t sensation_ways_went(SensationWays *, uint32_t to, uint64_t now_ms);
+
 /* ---- One picture after the other ----
    Does everything between your models and the sentences: tracks, old pictures, upright pictures, slow devices. For every
    picture: begin, distances if you measure them, names if begin asks for them, update, then say. */
@@ -211,7 +223,8 @@ int32_t sensation_navigator_places(SensationNavigator *);
 /* 1 the voice speaks, 0 it is silent, -1 there is none. Belongs before every call that takes now_ms. */
 int32_t sensation_navigator_speaks(SensationNavigator *, int32_t busy);
 int32_t sensation_navigator_voice_fails(SensationNavigator *, const uint8_t *why, size_t len); /* empty: it works again */
-/* 1 if a sentence waits. Then sensation_navigator_tick belongs about twenty times in a second. */
+/* 1 if a sentence waits. Then sensation_navigator_tick belongs about twenty times in a second, otherwise at least twice.
+   Not on the thread of the camera: if a model hangs, only this can say so. */
 int32_t sensation_navigator_waits(const SensationNavigator *);
 int32_t sensation_navigator_tick(SensationNavigator *, uint64_t now_ms);
 /* 0 nothing, 1 be quiet now, 2 speak what is in the text. */

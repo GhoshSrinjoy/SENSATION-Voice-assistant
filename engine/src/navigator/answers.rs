@@ -1,12 +1,12 @@
 //! Answers a sentence in English or German, typed or recognized from speech. Never crosses a street for anybody.
 
 use super::{Event, Kind, Navigator, Question, place};
+use crate::language::safety::cannot;
 use crate::navigation::clock;
 use crate::navigation::places::Goal;
 use crate::navigation::route::round;
 use crate::vision::things::{called, is_known, thing};
 
-const CANNOT: &str = "I cannot tell whether the way is free or whether you can cross. Please use your cane, your dog, your ears or ask somebody.";
 const HELP: &str = "You can ask: What is in front of me? What comes next? Where am I? What is around me? \
     Where is the nearest pharmacy? Take me there. Take me to Main Street 7. How far is it? Stop the route. \
     Remember this place as home. Take me home. Take me back. \
@@ -47,8 +47,8 @@ impl Navigator {
         if text.is_empty() {
             return nothing();
         }
-        if asks_for_safety(&low) {
-            return answer(CANNOT);
+        if let Some(why) = cannot(text) {
+            return answer(why);
         }
         if begins(&low, &["stop looking", "stop searching", "cancel", "nevermind", "never mind", "hör auf zu suchen", "abbrechen"]) {
             self.look_for(None);
@@ -72,6 +72,7 @@ impl Navigator {
                 return answer(if self.guiding { "I announce what the map expects." } else { "The map is quiet now. The camera still warns." });
             }
             "look" if self.set.eye && describes(&low) => return self.picture_model(None, false, now),
+            "look" if self.set.eye && asks_about_a_detail(&low) => return self.picture_model(Some(text.into()), false, now),
             "readphoto" | "readwindow" | "photo" | "screen" if self.set.eye => return self.picture_model(None, tool.starts_with("read"), now),
             "readphoto" | "readwindow" => return answer(self.set.words.no_text),
             "look" | "photo" | "screen" => return answer(self.what_is_there(now)),
@@ -288,13 +289,13 @@ fn describes(text: &str) -> bool {
     says(text, &["describe"]) || text.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with("beschreib"))
 }
 
-/// Does somebody want to know whether a way is free or a street can be crossed?
-fn asks_for_safety(text: &str) -> bool {
-    let both = |first: &[&str], then: &[&str]| after(text, 0, first).is_some_and(|i| after(text, i, then).is_some());
-    both(&["can", "may", "should", "could", "is it", "am i", "are we"], &["cross", "safe", "safely", "clear", "go now", "walk now"])
-        || both(&["kann", "darf", "soll", "ist es", "bin ich"], &["überqueren", "rüber", "hinüber", "sicher", "frei", "losgehen"])
-        || ["way", "road", "street", "path"].iter().any(|w| ["clear", "free", "is clear", "is free"].iter().any(|f| says(text, &[&format!("{w} {f}")])))
-        || ["weg", "straße"].iter().any(|w| ["frei", "ist frei"].iter().any(|f| says(text, &[&format!("{w} {f}")])))
+/// Only a model that answers questions about a picture knows this. The list of what is in the way does not say it.
+fn asks_about_a_detail(text: &str) -> bool {
+    const DETAILS: [&str; 34] = [
+        "color", "colour", "farbe", "what is this", "what is that", "what's this", "what's that", "what are these", "what are those", "was ist das", "was ist dies", "was sind das", "how many", "wie viele", "kind of", "sort of",
+        "type of", "was für", "look like", "looks like", "sieht das aus", "doing", "macht", "wearing", "trägt", "holding", "hält", "halte ich", "open", "closed", "offen", "geschlossen", "written", "steht auf",
+    ];
+    begins(text, &["who", "whose", "wer", "wessen"]) || says(text, &DETAILS)
 }
 
 #[cfg(test)]
@@ -302,12 +303,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn questions_about_safety() {
-        for t in ["can i cross here?", "is it safe to go", "is the way free?", "the road is clear, right?", "kann ich jetzt gehen, ist die straße frei?", "darf ich rüber", "ist der weg ist frei"] {
-            assert!(asks_for_safety(t), "{t}");
+    fn details() {
+        for t in ["what color is the car?", "who is standing there?", "was ist das?", "wie viele leute sind da?", "is the door open?", "was macht die person?", "what kind of shop is this?"] {
+            assert!(asks_about_a_detail(t), "{t}");
         }
-        for t in ["where is the crossing?", "i can see the crosswalk", "take me to the free clinic", "ist hier noch frei?", "find a clearing", "the way to freedom street"] {
-            assert!(!asks_for_safety(t), "{t}");
+        for t in ["what is in front of me?", "what do you see?", "was ist vor mir?", "is there a bench?", "what does the camera see?", "was siehst du?", "what is on my right?"] {
+            assert!(!asks_about_a_detail(t), "{t}");
         }
     }
 

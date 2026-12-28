@@ -44,6 +44,8 @@ Ask in English or German. Everything happens on the map in your computer, so nob
 | "Stop the route" | it only announces what comes, as before |
 | "Remember this place as home", "Take me home", "Take me back" | your own places are in one file on your computer. "Back" is where you started |
 
+It never tells you what a traffic light shows, whether a street is free or whether a car is coming, and it does not let a model guess that either.
+
 An answer sounds like this:
 
 > The way to station Bremen Hauptbahnhof: 1100 meters, about 18 minutes. First 90 meters along Am Markt, then turn right into Sögestraße.
@@ -54,7 +56,7 @@ This is what the map suggests. It does not know building sites, parked cars or l
 
 ## When something is missing
 
-It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow. While that lasts, it says it again after half a minute and then less and less often. A part that has crashed is started again. If the program cannot start at all, it says why. And if its packages are gone, for example after an update of Python, it installs them again.
+It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow. While that lasts, it says it again after half a minute and then less and less often. If the graphics processor gets busy, gets hot or fails, the main processor goes on, as long as it was fast enough at the setup. A part that has crashed is started again, and if a model does not answer for three seconds, you hear that too. If the program cannot start at all, it says why. And if its packages are gone, for example after an update of Python, it installs them again.
 
 `sensation doctor` looks at every part, such as the models, the map, the camera, the receiver and the voice, and says what to do about a problem.
 

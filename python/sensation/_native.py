@@ -167,6 +167,12 @@ finder_open = _function("finder_open", _H, _TEXT, _SIZE, _F32, _TEXT, _SIZE)
 finder_close = _function("finder_close", None, _H)
 finder_find = _function("finder_find", _I32, _H, _H, _H, _U32, _P(Box))
 
+ways_open = _function("ways_open", _H, _P(_F32), _U32, _F32)
+ways_close = _function("ways_close", None, _H)
+ways_took = _function("ways_took", _I32, _H, _F32, _U64)
+ways_failed = _function("ways_failed", _I32, _H, _U64)
+ways_went = _function("ways_went", _I32, _H, _U32, _U64)
+
 look_open = _function("look_open", _H, _TEXT, _SIZE, _I32, _F32, _F32, _F32)
 look_close = _function("look_close", None, _H)
 look_begin = _function("look_begin", _I32, _H, _P(_U64), _U32, _U32)

@@ -7,6 +7,7 @@ use crate::vision::detect::Finder;
 use crate::vision::look::Look;
 use crate::vision::scene::{Ahead, Seen};
 use crate::vision::things::{labels, thing};
+use crate::vision::ways::Ways;
 use crate::{Detection, MAX_BOXES};
 use std::panic::catch_unwind;
 use std::{ptr, slice};
@@ -102,6 +103,44 @@ pub unsafe extern "C" fn sensation_finder_find(h: *mut Finder, scores: *const f3
         let found = h.find(scores, boxes);
         unsafe { ptr::copy_nonoverlapping(found.as_ptr(), out, found.len()) };
         found.len() as i32
+    })
+}
+
+// ---- which way of running a model ----
+
+/// # Safety
+/// ms must point to count readable numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_ways_open(ms: *const f32, count: u32, enough_ms: f32) -> *mut Ways {
+    give(|| (!ms.is_null() && (1..=16).contains(&count)).then(|| Ways::new(unsafe { slice::from_raw_parts(ms, count as usize) }, enough_ms)))
+}
+/// # Safety
+/// Pass a live handle exactly once, or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_ways_close(h: *mut Ways) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) }
+    }
+}
+/// # Safety
+/// Pass an exclusive live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_ways_took(h: *mut Ways, ms: f32, now_ms: u64) -> i32 {
+    checked(|| live!(h).took(ms, now_ms).map_or(-1, |i| i as i32))
+}
+/// # Safety
+/// Pass an exclusive live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_ways_failed(h: *mut Ways, now_ms: u64) -> i32 {
+    checked(|| live!(h).failed(now_ms).map_or(-1, |i| i as i32))
+}
+/// # Safety
+/// Pass an exclusive live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_ways_went(h: *mut Ways, to: u32, now_ms: u64) -> i32 {
+    checked(|| {
+        live!(h).went(to as usize, now_ms);
+        0
     })
 }
 

@@ -22,11 +22,13 @@ pub mod vision {
     pub mod things;
     pub mod tracking;
     pub mod way;
+    pub mod ways;
 }
 pub mod navigator;
 /// What somebody wants, in English or German.
 pub mod language {
     pub(crate) mod router;
+    pub mod safety;
     mod slots;
     pub mod wish;
 }

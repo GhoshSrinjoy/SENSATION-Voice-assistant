@@ -19,6 +19,7 @@ from .camera import Camera, Pictures, now_ms
 from .core import Handle, Proposal
 from .look import Look
 from .questions import Eye
+from .runtime import Steady
 from .scene import view
 from .voice import Voice
 
@@ -127,14 +128,17 @@ class Navigator(Handle):
             if n.navigator_waits(nav):
                 self._waits.set()
         for e in events:
-            try:
-                self._events.put_nowait(e)
-            except queue.Full:  # nobody reads them, and the newest matter most
-                self._events.get_nowait()
-                self._events.put_nowait(e)
-            if self._on_event:
-                self._on_event(e)
+            self._publish(e)
         return result
+
+    def _publish(self, e: Event):
+        try:
+            self._events.put_nowait(e)
+        except queue.Full:  # nobody reads them, and the newest matter most
+            self._events.get_nowait()
+            self._events.put_nowait(e)
+        if self._on_event:
+            self._on_event(e)
 
     @staticmethod
     def _event(nav, e) -> Event:
@@ -152,8 +156,9 @@ class Navigator(Handle):
                     return
 
     def _speak(self):
-        """The sentence that waits gets its turn."""
-        while self._waits.wait() and not self._stop.wait(0.05):
+        """The sentence that waits gets its turn. This also notices a model that hangs."""
+        while not self._stop.wait(0.05):
+            self._waits.wait(0.4)
             self._waits.clear()
             self._do(lambda nav: n.navigator_tick(nav, now_ms()))
 
@@ -204,7 +209,12 @@ class Navigator(Handle):
     def _watch(self):
         detector = self._detector or install.open_detector(self.config)
         distances = install.open_distances(self.config) if self._distances is None else self._distances
+        for model in (detector, distances):
+            if isinstance(model, Steady):  # nobody has to hear that, but a screen or a log can show it
+                model.tell = lambda text: self._publish(Event("status", text, 0))
         look = Look(detector, distances or None, **self._form, _navigator=self)
+        # The first picture takes longer, because a model is prepared for it. That says nothing about this computer.
+        cold = [m for m, given in ((detector, self._detector), (distances, self._distances)) if m and given is None]
         while not self._stop.is_set():
             begin = time.monotonic()
             self._do(lambda nav: n.navigator_watch(nav, now_ms()))
@@ -214,6 +224,9 @@ class Navigator(Handle):
                     return
                 self._do(lambda nav: n.navigator_no_picture(nav, *_text(self.pictures.problem or ""), now_ms()))
                 continue
+            while cold:
+                cold.pop()(shot[1])
+                shot = self.pictures.newest(self._taken, 0) or shot
             self._do(lambda nav: n.navigator_picture(nav, now_ms()))
             self._taken, picture = shot
             blind = view(picture).blind

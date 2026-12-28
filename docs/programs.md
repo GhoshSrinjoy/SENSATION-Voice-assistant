@@ -45,6 +45,8 @@ with Look(install.open_detector(config), install.open_distances(config)) as look
 
 For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly.
 
+The whole navigator is in this library. It has no clock, threads or devices of its own: your program passes the time, distances and boxes of the pictures, positions and questions, and gets back what to say and show. `sensation_ways` decides when it is time to run a model in another way, because the graphics processor has become slow or has failed.
+
 ## Connect it to another program
 
 With `--json` every event is one JSON object in one line, and positions, directions and questions can come in the same way. So a phone, a vibrating belt or another program can use it without knowing Python.

@@ -18,11 +18,12 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from . import options, runtime, vision
 from .catalog import DETECTORS, DISTANCES, EYE, SERVER, Detector, File
+from .scene import FRESH
 from .system import System, probe
 
 # Milliseconds for the names in one picture. Up to FAST the camera keeps up with somebody who walks. Up to SLOW it is
@@ -31,6 +32,8 @@ FAST, SLOW = 60, 250
 # The same for distances and names together. On recorded walks nine of ten close encounters were announced in time with up
 # to GOOD, four of five with FAIR, two of three with LATE. Beyond that the camera only names things.
 GOOD, FAIR, LATE = 200, 330, 500
+# As long as the distances need less than this, no other way of running their model is tried on the way.
+STEADY = 150
 
 
 class SetupError(RuntimeError):
@@ -57,8 +60,13 @@ class Config:
     threads: int = 0
     ms: float = 0.0  # one picture, median
     cpu_ms: float = 0.0  # processor time for it
+    spare: str = ""  # another correct way, if the first one gets slow or fails
+    spare_ms: float = 0.0
     distances: str = ""  # the way of running the model for distances, empty if there is none
     distance_ms: float = 0.0
+    distance_spare: str = ""
+    distance_spare_ms: float = 0.0
+    p95: float = 0.0  # 95 of 100 pictures need less for distances and names together
     questions: bool = False
     machine: str = ""  # empty as long as only a map was chosen
     map: str = ""
@@ -384,9 +392,18 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say) -> 
     model = _distance_model(folder, say)
     say("Measuring how fast this computer is. This takes about a minute.")
 
+    found = {}
+
     def measure(d, way, sizes):
         path = fetch(d.file, folder / d.file.to, say) if d.file.url else folder / d.file.to
-        return runtime.measure(path, vision.labels(d.labels or path), way, sizes, threads=threads)
+        results = runtime.measure(path, vision.labels(d.labels or path), way, sizes, threads=threads)
+        for r in results:
+            found.setdefault((d.name, r.size), {})[way] = r
+        return results
+
+    def distances(way):
+        found.setdefault("distances", {})[way] = r = runtime.measure(model, None, way, [vision.Distances.SHORT], threads=threads)[0]
+        return r
 
     best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
     if best is None or best.ms > SLOW:
@@ -397,13 +414,26 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say) -> 
     say(f"I use the model {best.detector} with {best.size} pixels on {way}: {best.ms:.0f} ms for a picture.")
     config.detector, config.size, config.backend = best.detector, best.size, best.backend
     config.threads, config.ms, config.cpu_ms = threads, best.ms, best.cpu_ms
-    far = fastest(lambda way: runtime.measure(model, None, way, [vision.Distances.SHORT], threads=threads)[0], ways, say)
-    whole = far.ms + best.ms if far else 0
-    if far is None or whole > LATE:
-        why = "No way of measuring distances gives correct results here." if far is None else f"Distances and names take {whole:.0f} ms for a picture."
+    config.spare, config.spare_ms = spare(found[best.detector, best.size], best.backend, SLOW)
+    far = fastest(distances, ways, say)
+    whole, why = far.ms + best.ms if far else 0, "" if far else "No way of measuring distances gives correct results here."
+    if far and whole <= LATE:
+        say("Now both together for some seconds, because many computers get slower when they get warm.")
+        warm = runtime.together(*model_of(best.detector, folder), best.backend, best.size, model, far.backend, threads=threads)
+        if warm:
+            far, whole = replace(far, ms=warm["distance_ms"]), warm["ms"] + warm["distance_ms"]
+            config.ms, config.p95 = warm["ms"], warm["p95"]
+            if config.p95 > FRESH:
+                why = f"Distances and names often take {config.p95:.0f} ms for a picture."
+        else:
+            why = "The two models do not run together here."
+    if whole > LATE:
+        why = f"Distances and names take {whole:.0f} ms for a picture."
+    if why:
         say(f"{why} So the camera names things, but it does not warn you.")
     else:
         config.distances, config.distance_ms = far.backend, far.ms
+        config.distance_spare, config.distance_spare_ms = spare(found["distances"], far.backend, LATE)
         say(f"Distances for the warnings come from {runtime.BACKENDS[far.backend].title}: {far.ms:.0f} ms for a picture.")
         if whole > GOOD:
             part = "one of five" if whole <= FAIR else "one of three"
@@ -436,6 +466,15 @@ def fastest(measure, ways, say=print):
     return best
 
 
+def spare(results: dict[str, runtime.Result], best: str, most: float) -> tuple[str, float]:
+    """The best other way that gives correct results and needs at most so many milliseconds. The plain processor always
+    gives correct results, because all others are compared with it."""
+    others = {way: r.ms for way, r in results.items() if way != best and r.ok}
+    if best != "cpu" and results[best].plain_ms:
+        others.setdefault("cpu", results[best].plain_ms)
+    return min(((way, ms) for way, ms in others.items() if ms <= most), key=lambda w: w[1], default=("", 0.0))
+
+
 def _distance_model(folder: Path, say) -> Path:
     """The model for distances: how to calculate comes with this package, and the numbers for it are loaded."""
     weights = fetch(DISTANCES, folder / DISTANCES.to, say)
@@ -454,7 +493,9 @@ def open_distances(config: Config, folder=None):
         return None
     if not weights.is_file() or weights.stat().st_size != DISTANCES.size:
         raise SetupError("The model for distances is missing. Please run: sensation setup")
-    return vision.Distances(weights.with_name("distance.onnx"), backend=config.distances, threads=config.threads, cache=folder / "models/ready")
+    model, more = weights.with_name("distance.onnx"), dict(threads=config.threads, cache=folder / "models/ready")
+    ways = {config.distances: config.distance_ms, config.distance_spare: config.distance_spare_ms}
+    return _steady("The distances", ways, lambda way: vision.Distances(model, backend=way, **more), STEADY)
 
 
 def open_detector(config: Config, folder=None):
@@ -463,7 +504,14 @@ def open_detector(config: Config, folder=None):
     there = model_of(config.detector, folder)
     if there is None:
         raise SetupError("The model for the camera is missing. Please run: sensation setup")
-    return vision.Detector(*there, backend=config.backend, size=config.size, threads=config.threads, cache=folder / "models/ready")
+    more = dict(size=config.size, threads=config.threads, cache=folder / "models/ready")
+    ways = {config.backend: config.ms, config.spare: config.spare_ms}
+    return _steady("The names", ways, lambda way: vision.Detector(*there, backend=way, **more), FAST)
+
+
+def _steady(what, ways, open_, enough):
+    ways = {way: ms for way, ms in ways.items() if way}
+    return runtime.Steady(what, ways, open_, enough) if len(ways) > 1 else open_(*ways)
 
 
 def _questions(s: System, folder: Path, say) -> bool:

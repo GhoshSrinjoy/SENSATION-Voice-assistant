@@ -21,6 +21,18 @@ A slow computer misses more. These are all 47 encounters in 56 minutes:
 |---|---:|---:|---:|---:|
 | Said in time | 91% | 91% | 79% | 70% |
 
+**When a computer gets slower on the way.** The setup keeps a second correct way to run each model if there is one that is fast enough, for example the main processor. The program goes on with it as soon as the first one gets much slower or fails. These are the same 47 encounters with simulated times. The change begins 15 seconds after the start of each recording:
+
+| What happens | Time for a picture | Said in time without a second way | With it |
+|---|---|---:|---:|
+| another program needs the graphics processor | 18, then 550 ms | 57% | 81% |
+| nearly nothing is left of the graphics processor | 18, then 1,000 ms | 17% | 83% |
+| the whole device gets three times slower | 160, then 480 ms | 70% | 77% |
+| the graphics processor gets four times slower, the main processor by a third | 90, then 360 ms | 81% | 79% |
+| nothing | 18 ms | 89% | 89% |
+
+So it helps when only one part is slow, and it does no harm otherwise. Naming things less often or with the smaller model did not help slow computers: over four speeds from 170 to 520 ms, 137 and 136 of 188 encounters were announced in time instead of 133. So the program does neither.
+
 It does not work well indoors, where it warned 25 times in a minute, nor at night with a shaking camera. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
 **Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.

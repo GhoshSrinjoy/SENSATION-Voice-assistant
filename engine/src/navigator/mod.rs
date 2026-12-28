@@ -17,6 +17,7 @@ use crate::navigation::map::fixed;
 use crate::navigation::place::Fix;
 use crate::navigation::places::Goal;
 use crate::vision::look::Look;
+use crate::vision::ways::usual;
 use std::collections::VecDeque;
 use std::io;
 use trouble::{TROUBLES, Trouble, Which};
@@ -158,6 +159,8 @@ pub struct Navigator {
     latency: VecDeque<f64>,
     looked: u64,
     looked_at: Option<u64>,
+    /// Since when the models work on a picture.
+    busy: Option<u64>,
     wanted: Option<String>,
     pub(crate) text: String,
 }
@@ -190,6 +193,7 @@ impl Navigator {
             latency: VecDeque::new(),
             looked: 0,
             looked_at: None,
+            busy: None,
             wanted: None,
             text: String::new(),
         })
@@ -262,8 +266,12 @@ impl Navigator {
         }
     }
 
-    /// Gives the sentence that waits its turn, if nobody speaks any more.
+    /// Gives the sentence that waits its turn, if nobody speaks any more. Belongs at least twice in every second, and not on
+    /// the thread of the camera: if a model or a driver hangs, only this can say so.
     pub fn tick(&mut self, now: u64) {
+        if self.busy.is_some_and(|t| now.saturating_sub(t) > CURRENT) {
+            self.trouble(Which::CameraStopped, true, "The camera has stopped, because its model does not answer. I cannot warn you.", now);
+        }
         self.voice.tick(now);
     }
 
@@ -369,6 +377,7 @@ impl Navigator {
         let Some(mut look) = Look::new(labels, measures, view_degrees, camera_metres, street) else { return false };
         look.look_for(self.wanted.as_deref());
         self.look = Some(look);
+        self.busy = None;
         self.measures = measures;
         self.told = measures;
         self.limit = (4.0 * usual_ms).clamp(400.0, 0.85 * FRESH);
@@ -393,6 +402,7 @@ impl Navigator {
 
     /// A picture has come. The models run now, see `Look`, and then follows `looked`.
     pub fn picture(&mut self, now: u64) {
+        self.busy = Some(now);
         self.trouble(Which::Gone, false, "", now);
     }
 
@@ -400,6 +410,7 @@ impl Navigator {
     /// that was worth saying.
     pub fn looked(&mut self, captured: u64, blind: bool, now: u64) -> u32 {
         let Some(look) = &mut self.look else { return 0 };
+        self.busy = None;
         self.looked_at = Some(now);
         let say = look.say(now, self.voice.speaking(now));
         if self.latency.len() == 200 {
@@ -414,8 +425,9 @@ impl Navigator {
         }
         self.trouble(Which::CameraStopped, false, "", now);
         self.trouble(Which::Dark, blind, "", now);
-        // If the camera becomes much slower than it was, for example because the device is hot, that is said too.
-        let typical = if self.looked >= 3 { usual(self.latency.iter().rev().take(9).copied().collect()) } else { 0.0 };
+        // If the camera becomes much slower than it was, for example because the device is hot, that is said too. The first
+        // picture takes longer everywhere and says nothing, so it takes five of them to know.
+        let typical = if self.looked >= 5 { usual(self.latency.iter().rev().take(9).copied().collect()) } else { 0.0 };
         let much = |most: f64, told: u32| typical > most * if told > 0 { 0.8 } else { 1.0 };
         let hopeless = self.measures && much(FRESH, self.troubles[Which::Slow as usize].told);
         self.trouble(Which::Slow, hopeless, self.set.words.too_slow, now);
@@ -445,7 +457,7 @@ impl Navigator {
             Part::Position => (Which::PositionStopped, "position"),
         };
         match part {
-            Part::Camera => self.looked_at = None, // nobody looks now
+            Part::Camera => (self.looked_at, self.busy) = (None, None), // nobody looks now
             Part::Position => {
                 self.receiving = None;
                 self.troubles[Which::NoPosition as usize].forget();
@@ -489,14 +501,6 @@ impl Navigator {
 
 fn place(name: &str, at: (i32, i32)) -> Goal {
     Goal { name: name.into(), what: String::new(), at, metres: 0.0, street: String::new(), door: false, exact: true }
-}
-
-/// The average without the best and the worst quarter. A median would jump if every second picture takes longer.
-fn usual(mut times: Vec<f64>) -> f64 {
-    times.sort_by(f64::total_cmp);
-    let cut = times.len() / 4;
-    let middle = &times[cut..times.len() - cut];
-    middle.iter().sum::<f64>() / middle.len() as f64
 }
 
 #[cfg(test)]
@@ -603,15 +607,35 @@ mod tests {
     fn a_device_that_is_too_slow_says_so() {
         let mut nav = navigator(true, false);
         assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
-        // If only every second picture takes long, that is one message and not a new one every few seconds.
         for i in 0..40 {
             look(&mut nav, 1000 + 900 * i, if i % 2 == 1 { 850 } else { 640 }, None, false);
         }
         assert_eq!(news(&mut nav), [(Kind::Problem, 2, TERMINAL.too_slow.into()), (Kind::Problem, 2, TERMINAL.too_slow.into())], "and it is said again while it lasts, but not that there is no ground");
         assert_eq!(nav.state(37_000).warns, 0);
-        let times: Vec<f64> = [700.0, 480.0].repeat(9);
-        assert!(times.windows(9).all(|w| (550.0..630.0).contains(&usual(w.to_vec()))));
-        assert_eq!(usual([vec![100.0; 8], vec![5000.0]].concat()), 100.0);
+    }
+
+    #[test]
+    fn a_slow_start_is_nothing_and_a_model_that_hangs_is_heard() {
+        let mut nav = navigator(true, false);
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        look(&mut nav, 1000, 2500, None, false);
+        for i in 0..30 {
+            look(&mut nav, 3600 + 100 * i, 30, None, false);
+        }
+        assert_eq!(news(&mut nav), [], "only the first picture took long");
+        nav.picture(10_000);
+        for t in [10_500, 12_900] {
+            nav.tick(t);
+        }
+        assert_eq!(news(&mut nav), []);
+        nav.tick(13_100);
+        nav.tick(13_600);
+        let hangs = "The camera has stopped, because its model does not answer. I cannot warn you.";
+        assert_eq!((news(&mut nav), nav.state(13_600).warns), (vec![(Kind::Problem, 3, hangs.into())], 0));
+        nav.looked(10_000, false, 30_000);
+        assert_eq!(news(&mut nav).first(), Some(&(Kind::Status, 2, "The part for the camera works again.".into())));
+        nav.tick(60_000);
+        assert_eq!(news(&mut nav), []);
     }
 
     #[test]
@@ -637,6 +661,7 @@ mod tests {
         for (text, question) in [
             ("Read the text", Question { text: None, read: true }),
             ("Describe what you see", Question { text: None, read: false }),
+            ("What color is the car?", Question { text: Some("What color is the car?".into()), read: false }),
             ("Find the unicorn", Question { text: Some("Where in the picture is the unicorn? Say left, right or middle.".into()), read: false }),
         ] {
             let e = nav.ask(text, 0, 1100);
@@ -644,7 +669,9 @@ mod tests {
         }
         assert_eq!((nav.answered(Ok("A red door."), 1200).level, nav.answered(Err("It has stopped."), 1300).kind), (2, Kind::Problem));
         assert_eq!(nav.ask("repeat", 0, 1400).text, "It has stopped.");
-        assert!(nav.ask("Is it safe to cross?", 0, 1500).text.starts_with("I cannot tell") && nav.question().is_none());
+        for text in ["Is it safe to cross?", "Is the light green?", "Kommt ein Auto?"] {
+            assert!(nav.ask(text, 0, 1500).text.starts_with("I cannot tell") && nav.question().is_none(), "{text}");
+        }
         assert!(nav.ask("Read the text", 0, 9000).text.starts_with("I have no picture now"));
     }
 
