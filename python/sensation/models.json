@@ -1,0 +1,49 @@
+{
+ "detectors": [
+  {
+   "name": "medium",
+   "labels": "objects365",
+   "quality": {
+    "640": 87.8
+   },
+   "source": "https://huggingface.co/ustc-community/dfine_m_obj365",
+   "url": "https://huggingface.co/onnx-community/dfine_m_obj365-ONNX/resolve/f78e69849ffb6dfacbc648b61a11b3af83a06204/onnx/model.onnx",
+   "size": 79212285,
+   "sha256": "2fb7d73e2df5be2b1032381d191d6d26d1bca44b23d3eb79af1cbd9e3b19356c",
+   "to": "models/detect/medium.onnx"
+  },
+  {
+   "name": "small",
+   "labels": "objects365",
+   "quality": {
+    "512": 85.8,
+    "416": 84.4
+   },
+   "source": "https://huggingface.co/ustc-community/dfine_s_obj365",
+   "url": "https://huggingface.co/onnx-community/dfine_s_obj365-ONNX/resolve/a61e4cdfe4f9d3188a305d91e37dbf38688ffbb8/onnx/model.onnx",
+   "size": 42123225,
+   "sha256": "372feaa33ac6ba67d7df8589628f6abc395b3c6981c4edc70dfcfe2949751120",
+   "to": "models/detect/small.onnx"
+  },
+  {
+   "name": "nano",
+   "labels": "coco",
+   "quality": {
+    "640": 80.3,
+    "512": 77.8,
+    "416": 72.3
+   },
+   "source": "https://huggingface.co/ustc-community/dfine-nano-coco",
+   "url": "https://huggingface.co/onnx-community/dfine-nano-coco-ONNX/resolve/89df95b0e8575ff9879f13351bafe69bbe8e6823/onnx/model.onnx",
+   "size": 15434994,
+   "sha256": "f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814",
+   "to": "models/detect/nano.onnx"
+  }
+ ],
+ "distances": {
+  "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small/resolve/c725b8589bdf6ab04072cab74c0467830db80d6d/depth_anything_v2_metric_vkitti_vits.pth",
+  "size": 99221808,
+  "sha256": "9203e538d35255c90dda4b7fedb47ff33fe725497bcca3b1e53b3a65ee63f0cb",
+  "to": "models/distance/depth_anything_v2_metric_vkitti_vits.pth"
+ }
+}

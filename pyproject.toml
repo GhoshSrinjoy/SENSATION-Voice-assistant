@@ -42,4 +42,4 @@ include-package-data = false
 version = { attr = "sensation.__version__" }
 
 [tool.setuptools.package-data]
-sensation = ["crossing.bin", "distance.onnx", "py.typed"]
+sensation = ["crossing.bin", "distance.onnx", "models.json", "py.typed"]

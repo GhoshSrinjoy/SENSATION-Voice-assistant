@@ -3,17 +3,24 @@
 //!
 //! The Python package does the same with the runtime that Python brings along, and both give the same numbers.
 
+mod steady;
+pub mod trial;
+
 use crate::navigator::Navigator;
 use crate::vision::detect::{Finder, MEAN, SPREAD, distance_size};
 use crate::vision::prepare::{Picture, Prepare};
 use crate::vision::sight::View;
+use crate::vision::things::labels;
 use crate::vision::tracking::Detection;
-use ort::ep::{self, ExecutionProviderDispatch};
+use ort::ep::{self, ExecutionProvider, ExecutionProviderDispatch};
 use ort::logging::LogLevel;
 use ort::session::Session;
 use ort::value::TensorRef;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
+pub use steady::{Change, Model, Steady};
+use trial::{FAST, Plan, STEADY};
 
 /// What went wrong, in words for a log. Somebody who walks hears a sentence of the navigator instead.
 pub type Answer<T> = Result<T, String>;
@@ -52,10 +59,10 @@ impl Way {
         Way::ALL.into_iter().find(|w| w.name() == name)
     }
 
-    fn provider(self) -> Option<ExecutionProviderDispatch> {
+    fn provider(self, threads: usize) -> Option<ExecutionProviderDispatch> {
         let provider = match self {
             Way::Processor => return None,
-            Way::Xnnpack => ep::XNNPACK::default().build(),
+            Way::Xnnpack => ep::XNNPACK::default().with_intra_op_num_threads(NonZeroUsize::new(threads).unwrap_or(NonZeroUsize::MIN)).build(),
             Way::Nnapi => ep::NNAPI::default().build(),
             Way::CoreMl => ep::CoreML::default().with_model_format(ep::coreml::ModelFormat::MLProgram).build(),
         };
@@ -74,19 +81,32 @@ impl Runtime {
         Ok(Runtime(ort::init_from(library).map_err(words)?.with_telemetry(false).build().map_err(words)?))
     }
 
+    /// The ways that this library knows. Whether they work on this device is another question, see `trial`.
+    pub fn ways(&self) -> Vec<Way> {
+        let there = |w: &Way| match w {
+            Way::Processor => Ok(true),
+            Way::Xnnpack => ep::XNNPACK::is_available(),
+            Way::Nnapi => ep::NNAPI::is_available(),
+            Way::CoreMl => ep::CoreML::is_available(),
+        };
+        Way::ALL.into_iter().filter(|w| there(w).unwrap_or(false)).collect()
+    }
+
     /// Opens a model. `sizes` fixes the named sizes in it, because most chips want to know them before. With 0 threads the
     /// runtime decides.
     fn model(&self, file: &Path, way: Way, threads: usize, sizes: &[(&str, usize)]) -> Answer<Session> {
         let open = || -> ort::Result<Session> {
             // Waiting in a loop for the next picture would cost battery and heat.
             let mut b = Session::builder(&self.0)?.with_log_level(LogLevel::Fatal)?.with_intra_op_spinning(false)?;
-            if threads > 0 {
+            if way == Way::Xnnpack {
+                b = b.with_intra_threads(1)?; // it has threads of its own
+            } else if threads > 0 {
                 b = b.with_intra_threads(threads)?;
             }
             for (name, size) in sizes {
                 b = b.with_dimension_override(name, *size as i64)?;
             }
-            if let Some(p) = way.provider() {
+            if let Some(p) = way.provider(threads) {
                 b = b.with_execution_providers([p])?;
             }
             b.commit_from_file(file)
@@ -122,8 +142,13 @@ impl Detector {
         &self.finder.names
     }
 
+}
+
+impl Model for Detector {
+    type Out = Vec<Detection>;
+
     /// No boxes mean that nothing was recognized. It never means that the way is free.
-    pub fn find(&mut self, picture: Picture) -> Answer<Vec<Detection>> {
+    fn see(&mut self, picture: Picture) -> Answer<Vec<Detection>> {
         if !self.prepare.picture(picture, self.size, self.size, [0.0; 3], [1.0; 3], &mut self.input) {
             return Err(FORM.into());
         }
@@ -151,7 +176,13 @@ pub struct Distances {
     /// Height and width of what the model works with now.
     form: (usize, usize),
     input: Vec<f32>,
-    metres: Vec<f32>,
+}
+
+/// Distances line after line, about in metres.
+pub struct Depth {
+    pub metres: Vec<f32>,
+    pub width: usize,
+    pub height: usize,
 }
 
 impl Distances {
@@ -166,13 +197,15 @@ impl Distances {
             prepare: Prepare::default(),
             form: (0, 0),
             input: vec![],
-            metres: vec![],
         }
     }
+}
 
-    /// The distances line after line, with the width and the height of them.
-    pub fn measure(&mut self, picture: Picture) -> Answer<(&[f32], usize, usize)> {
-        if picture.width == 0 || picture.height == 0 {
+impl Model for Distances {
+    type Out = Depth;
+
+    fn see(&mut self, picture: Picture) -> Answer<Depth> {
+        if !picture.valid() {
             return Err(FORM.into());
         }
         let form @ (high, wide) = distance_size(picture.width, picture.height);
@@ -192,20 +225,32 @@ impl Distances {
         if metres.len() != high * wide {
             return Err(format!("The model for distances gives {} numbers for {high} times {wide} points.", metres.len()));
         }
-        self.metres.clear();
-        self.metres.extend_from_slice(metres);
-        Ok((&self.metres, wide, high))
+        Ok(Depth { metres: metres.into(), width: wide, height: high })
     }
 }
 
 /// Both models together: takes one picture after the other for a navigator.
 pub struct Eyes {
-    pub detector: Detector,
+    /// Without names there is a warning about "something".
+    pub names: Option<Steady<Detector>>,
     /// Without distances things only get names, and nobody is warned.
-    pub distances: Option<Distances>,
+    pub distances: Option<Steady<Distances>>,
 }
 
 impl Eyes {
+    /// Opens what the trial has chosen. `names` is the file of the model for names and the list that it knows.
+    pub fn open(runtime: &Runtime, plan: &Plan, names: (&Path, &str), distances: &Path) -> Answer<Eyes> {
+        let list = labels(names.1).ok_or_else(|| format!("I know no list of names that is called {}.", names.1))?;
+        let (r, file, size, threads) = (runtime.clone(), names.0.to_path_buf(), plan.size, plan.threads);
+        let detector = move |way| Detector::open(&r, &file, &list, way, size, threads, 0.5);
+        let (r, file) = (runtime.clone(), distances.to_path_buf());
+        let far = move |way| Ok(Distances::new(&r, &file, way, threads));
+        Ok(Eyes {
+            names: if plan.names.is_empty() { None } else { Some(Steady::new(&plan.ways, FAST, detector)?) },
+            distances: if plan.distances.is_empty() { None } else { Some(Steady::new(&plan.distances, STEADY, far)?) },
+        })
+    }
+
     /// Looks at the picture from the time `captured`, and the navigator says what is worth it. Returns the level of that
     /// sentence. `clock` gives milliseconds like `captured`. The navigator is locked for moments only, so questions and
     /// positions do not have to wait for the models.
@@ -217,16 +262,16 @@ impl Eyes {
         let time = nav().look().ok_or(NONE)?.begin(captured, picture.width, picture.height);
         if let Some(time) = time {
             if let Some(d) = &mut self.distances {
-                let (metres, wide, high) = d.measure(picture)?;
-                if !nav().look().ok_or(NONE)?.distances(time, metres, wide, high) {
+                let d = d.see(picture)?;
+                if !nav().look().ok_or(NONE)?.distances(time, &d.metres, d.width, d.height) {
                     return Err("The distances are too few, or not newer than the last ones".into());
                 }
             }
             // Not every picture gets names, because distances matter more.
             let wanted = nav().look().ok_or(NONE)?.wants_names(time);
-            if wanted {
+            if let Some(n) = self.names.as_mut().filter(|_| wanted) {
                 let begin = clock();
-                let found = self.detector.find(picture)?;
+                let found = n.see(picture)?;
                 nav().look().ok_or(NONE)?.names(time, begin as f64, clock() as f64, &found);
             }
             nav().look().ok_or(NONE)?.update(clock());

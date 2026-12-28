@@ -493,9 +493,29 @@ struct Found {
     cycle: bool,
 }
 
-/// Turns a file in the usual format of OpenStreetMap (.osm.pbf) into a map of this program. Returns what is in it.
+/// The part of a region that becomes a map: so many kilometres around a point in all four directions.
 #[cfg(feature = "import")]
-pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -> Result<String, String> {
+#[derive(Clone, Copy, Debug)]
+pub struct Around {
+    pub lat: f64,
+    pub lon: f64,
+    pub km: f64,
+}
+
+#[cfg(feature = "import")]
+impl Around {
+    fn has(&self, p: (i32, i32)) -> bool {
+        let degrees = self.km / 111.32;
+        // On both sides of the line where the date changes, 179.9 and -179.9 degrees are neighbours.
+        let east = (p.1 as f64 / 1e7 - self.lon + 540.0).rem_euclid(360.0) - 180.0;
+        (p.0 as f64 / 1e7 - self.lat).abs() <= degrees && east.abs() <= degrees / self.lat.to_radians().cos()
+    }
+}
+
+/// Turns a file in the usual format of OpenStreetMap (.osm.pbf) into a map of this program. Returns what is in it. The whole
+/// file needs about ten times its size in memory. With `around` it is much less, so a phone can do it too.
+#[cfg(feature = "import")]
+pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say: &mut dyn FnMut(&str)) -> Result<String, String> {
     let e = |e: osmpbf::Error| format!("{} cannot be read: {e}", from.display());
     let mut date = String::new();
     if let Ok(mut r) = osmpbf::BlobReader::from_path(from)
@@ -504,6 +524,25 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
         && let Some(t) = h.osmosis_replication_timestamp()
     {
         date = crate::navigation::clock::date(t);
+    }
+
+    // The points in this part, because a way does not say itself where it is.
+    let inside = |at: (i32, i32)| around.is_none_or(|a| a.has(at));
+    let mut near: Vec<i64> = vec![];
+    if around.is_some() {
+        let one = |id, at| if inside(at) { vec![id] } else { vec![] };
+        near = ElementReader::from_path(from).map_err(e)?.par_map_reduce(|x| match x {
+            Element::Node(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
+            Element::DenseNode(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
+            _ => vec![],
+        }, Vec::new, |mut a, mut b| {
+            a.append(&mut b);
+            a
+        }).map_err(e)?;
+        if near.is_empty() {
+            return Err(format!("{region} does not contain this place."));
+        }
+        near.sort_unstable();
     }
 
     // First the ways, to know which points matter. Houses are often drawn as outlines; one corner is good enough for them.
@@ -523,6 +562,9 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
             }
         }
         let Element::Way(w) = x else { return };
+        if around.is_some() && !w.refs().any(|n| near.binary_search(&n).is_ok()) {
+            return;
+        }
         let mut nodes = w.refs();
         let n = nodes.len();
         if n > 2
@@ -559,7 +601,7 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
             }
         }
     }).map_err(e)?;
-    drop(rings);
+    drop((rings, near));
     say("I have the streets. Now the crossings and places.");
 
     let mut wanted: Vec<i64> = ways.iter().flat_map(|w| w.nodes.iter()).chain(outlines.iter().flat_map(|o| o.0.iter())).chain(tracks.iter().flat_map(|t| t.1.iter())).copied().collect();
@@ -573,7 +615,7 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
         if let Ok(i) = wanted.binary_search(&id) {
             places[i] = at;
         }
-        if !t.is_empty() {
+        if !t.is_empty() && inside(at) {
             if let Some(rank) = t.get("entrance").and_then(|e| match *e { "main" => Some(3), "yes" | "shop" => Some(2), "entrance" | "staircase" | "home" => Some(1), _ => None }) {
                 doors.insert(id, rank);
             }
