@@ -296,7 +296,7 @@ pub unsafe extern "C" fn sensation_guide_ask(h: *mut Guide, question: u32) -> i3
         };
         h.text = match question {
             1 => h.here(),
-            2 => h.next(),
+            2 => h.coming(),
             3 => h.around(),
             4 => {
                 let (region, date) = h.about();
@@ -452,7 +452,7 @@ pub unsafe extern "C" fn sensation_map_import(
 }
 #[cfg(feature = "import")]
 fn import(from: &str, to: &str, region: &str, say: &mut dyn FnMut(&str)) -> (i32, String) {
-    match crate::navigation::map::import(Path::new(from), Path::new(to), region, say) {
+    match crate::navigation::map::import(Path::new(from), Path::new(to), region, None, say) {
         Ok(t) => (0, t),
         Err(e) => (-7, e),
     }

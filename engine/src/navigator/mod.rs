@@ -82,6 +82,8 @@ pub struct Question {
 /// Sentences that depend on where this runs.
 pub struct Words {
     pub no_map: &'static str,
+    /// What somebody can do who is outside of the map.
+    pub other_map: &'static str,
     pub no_warnings: &'static str,
     pub no_text: &'static str,
     pub too_slow: &'static str,
@@ -89,6 +91,7 @@ pub struct Words {
 
 pub const TERMINAL: Words = Words {
     no_map: "I have no map. Load one with: sensation map, and the name of your region.",
+    other_map: "Load another one with: sensation map, and the name of this region.",
     no_warnings: "The camera names things, but it does not warn you. For that it needs distances, see sensation setup.",
     no_text: "I cannot read text with this setup. That needs: sensation setup full.",
     too_slow: "This computer is too slow now, so I cannot warn you.",
@@ -104,6 +107,8 @@ pub struct Settings {
     pub no_steps: bool,
     /// Is there a model that answers questions about a picture?
     pub eye: bool,
+    /// Is there no program around it that carries out other commands, such as an alarm? Then somebody hears that.
+    pub alone: bool,
 }
 
 /// The parts that can stop and be started again.
@@ -136,6 +141,8 @@ pub struct Navigator {
     router: Router,
     guide: Option<Guide>,
     look: Option<Look>,
+    /// Does the position say that somebody is outside and not in a building?
+    outside: bool,
     voice: Voice,
     events: VecDeque<Event>,
     troubles: [Trouble; TROUBLES],
@@ -144,6 +151,9 @@ pub struct Navigator {
     /// Counts up whenever these places change, so that somebody can save them.
     pub changes: u32,
     question: Option<Question>,
+    /// Percent, and whether it is charging. After `low` percent somebody has heard about it.
+    battery: Option<(u32, bool)>,
+    low: u32,
     said: String,
     guiding: bool,
     mute: bool,
@@ -165,12 +175,18 @@ pub struct Navigator {
     pub(crate) text: String,
 }
 
+/// What matters most and is always the same, so that a voice can prepare it: the usual warnings, and why there are none.
+pub fn warnings() -> Vec<String> {
+    crate::vision::scene::warnings().chain(trouble::warnings()).collect()
+}
+
 impl Navigator {
     pub fn new(set: Settings) -> io::Result<Navigator> {
         Ok(Navigator {
             router: Router::open(None, None)?,
             guide: None,
             look: None,
+            outside: false,
             voice: Voice::default(),
             set,
             events: VecDeque::new(),
@@ -178,6 +194,8 @@ impl Navigator {
             places: vec![],
             changes: 0,
             question: None,
+            battery: None,
+            low: u32::MAX,
             said: String::new(),
             guiding: true,
             mute: false,
@@ -252,6 +270,12 @@ impl Navigator {
         self.voice.busy = busy;
     }
 
+    /// Somebody talks to the device now, for example to ask something. Belongs before everything that can lead to a sentence,
+    /// instead of `speaks`: then only a warning interrupts.
+    pub fn listens(&mut self) {
+        self.voice.listens();
+    }
+
     /// Is there a sentence that waits for its turn? Then `tick` belongs some times in every second.
     pub fn waits(&self) -> bool {
         self.voice.waits()
@@ -271,6 +295,10 @@ impl Navigator {
     pub fn tick(&mut self, now: u64) {
         if self.busy.is_some_and(|t| now.saturating_sub(t) > CURRENT) {
             self.trouble(Which::CameraStopped, true, "The camera has stopped, because its model does not answer. I cannot warn you.", now);
+        }
+        let outside = self.outside && self.fixed_at.is_some_and(|t| now.saturating_sub(t) <= 10_000);
+        if let Some(l) = &mut self.look {
+            l.outside(outside);
         }
         self.voice.tick(now);
     }
@@ -302,6 +330,20 @@ impl Navigator {
         true
     }
 
+    /// How full the battery is, about twice in a minute. Somebody has to know before it is empty, because after that nothing
+    /// warns any more, and nothing can say so.
+    pub fn battery(&mut self, percent: u32, charging: bool, now: u64) {
+        self.battery = Some((percent, charging));
+        if charging || percent > 25 {
+            self.low = u32::MAX;
+        } else if let Some(mark) = [5, 10, 20].into_iter().find(|m| percent <= *m).filter(|m| *m < self.low) {
+            let end = if mark < 20 { " When it is empty, nothing warns you any more." } else { "" };
+            if self.tell(Event::new(Kind::Problem, format!("The battery has {percent} percent left.{end}"), 2), now) {
+                self.low = mark;
+            }
+        }
+    }
+
     // ---- positions ----
 
     /// A new position. False if it cannot be one.
@@ -328,7 +370,17 @@ impl Navigator {
             let level = if own || matches!(n.kind, "crossing" | "steps" | "rails") { 2 } else { 1 };
             self.emit(Event { degrees: n.degrees.map(f32::round), detail: n.kind.into(), ..Event::new(Kind::Map, n.text + &more, level) }, now);
         }
+        // Somebody who has walked in a street is still there while waiting at a traffic light.
+        self.outside = fix.accuracy <= 20.0 && (self.outside || self.guide.as_ref().is_some_and(Guide::walks));
+        let missing = self.off_the_map().filter(|_| self.guiding);
+        self.trouble(Which::OffTheMap, missing.is_some(), &missing.unwrap_or_default(), now);
         true
+    }
+
+    /// Why the map cannot say anything about this place, and what somebody can do.
+    fn off_the_map(&mut self) -> Option<String> {
+        let why = self.guide.as_mut()?.outside()?;
+        Some(format!("{why} {}", self.set.words.other_map))
     }
 
     /// The camera can add what it sees right now. If it sees nothing, nothing is said about it.
@@ -509,7 +561,7 @@ mod tests {
     use crate::Detection;
 
     fn navigator(camera: bool, eye: bool) -> Navigator {
-        Navigator::new(Settings { words: &TERMINAL, camera, calm: false, no_steps: false, eye }).unwrap()
+        Navigator::new(Settings { words: &TERMINAL, camera, calm: false, no_steps: false, eye, alone: false }).unwrap()
     }
 
     /// Everything that has come out since the last time.
@@ -676,6 +728,47 @@ mod tests {
     }
 
     #[test]
+    fn the_battery() {
+        let mut nav = navigator(false, false);
+        assert_eq!(nav.ask("How much battery is left?", 0, 0).proposal.unwrap().tool, "battery");
+        nav.battery(64, false, 1000);
+        assert_eq!(nav.ask("How much battery is left?", 0, 1000).text, "The battery has 64 percent left.");
+        news(&mut nav);
+        let steps = [(21, false), (20, false), (19, false), (10, false), (9, false), (5, false), (4, true), (4, false)];
+        let told: Vec<_> = steps.iter().zip(1..).flat_map(|(s, i)| {
+            nav.battery(s.0, s.1, 10_000 * i);
+            news(&mut nav)
+        }).map(|n| n.2.split(' ').nth(3).unwrap().to_string()).collect();
+        assert_eq!(told, ["20", "10", "5", "4"]);
+        nav.battery(80, true, 100_000);
+        assert_eq!(nav.ask("Wie voll ist der Akku?", 0, 100_000).text, "The battery has 80 percent and is charging.");
+    }
+
+    #[test]
+    fn outside_of_the_map() {
+        use crate::navigation::map::{Way, town::{Town, at, line}};
+        let town = Town::new("outside", &[line(Way::Road, 0, "Mill Lane", &[(0.0, 0.0), (0.0, 300.0)])], &[]);
+        let mut nav = navigator(false, false);
+        nav.map(Some(Guide::new(town.map())));
+        let mut walk = |east: f32, seconds: std::ops::Range<u64>| {
+            let end = 1000 * seconds.end;
+            for s in seconds {
+                let (lat, lon) = at(east, 100.0 + s as f32);
+                assert!(nav.fix(Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy: 5.0, time: s as f64 }, 1000 * s));
+                nav.speaks(None);
+            }
+            let told = news(&mut nav);
+            let answer = nav.ask("What comes next?", 0, end).text;
+            nav.speaks(None);
+            (told, answer, news(&mut nav).len())
+        };
+        let why = format!("This place is outside of my map, which is Test. {}", TERMINAL.other_map);
+        assert_eq!(walk(0.0, 0..5).0.iter().filter(|n| n.0 == Kind::Problem).count(), 0);
+        assert_eq!(walk(50_000.0, 6..13), (vec![(Kind::Problem, 2, why.clone())], why, 1));
+        assert!(walk(0.0, 14..22).0.contains(&(Kind::Status, 1, "I am on the map again.".into())));
+    }
+
+    #[test]
     fn places_and_commands_without_a_map() {
         let mut nav = navigator(false, false);
         let mut ask = |text: &str, now: u64| nav.ask(text, 1_798_448_700, now).text;
@@ -688,6 +781,8 @@ mod tests {
         assert_eq!((nav.changes, nav.places().count()), (2, 0));
         let alarm = nav.ask("Set an alarm for seven", 0, 4000);
         assert_eq!((alarm.text.as_str(), alarm.proposal.unwrap().tool.as_str()), ("", "alarm"));
+        nav.set.alone = true;
+        assert!(nav.ask("Set an alarm for seven", 0, 5000).text.starts_with("I cannot do that"), "nobody else would say so");
         nav.voice_fails(Some("The voice has stopped."));
         nav.voice_fails(Some("The voice has stopped."));
         nav.voice_fails(None);

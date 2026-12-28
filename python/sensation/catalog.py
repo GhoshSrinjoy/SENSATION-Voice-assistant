@@ -1,6 +1,8 @@
 """Everything that the setup can load, with fixed versions, sizes and checksums. Nothing here is loaded by itself."""
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -22,67 +24,19 @@ class Detector:
     source: str
 
 
-def _detector(repository, revision, size, sha256, name):
-    url = f"https://huggingface.co/onnx-community/{repository}/resolve/{revision}/onnx/model.onnx"
-    return File(url, size, sha256, f"models/detect/{name}.onnx")
+def _models():
+    """The models of the camera. The app for phones uses the same list."""
+    raw = json.loads(Path(__file__).with_name("models.json").read_text("utf8"))
+    file = lambda m: File(m["url"], m["size"], m["sha256"], m["to"])
+    detectors = [Detector(m["name"], m["labels"], file(m), {int(k): v for k, v in m["quality"].items()}, m["source"]) for m in raw["detectors"]]
+    return {d.name: d for d in detectors}, file(raw["distances"])
 
 
-# D-FINE by Peng and others, Apache License 2.0.
-DETECTORS = {
-    d.name: d
-    for d in (
-        Detector(
-            "medium",
-            "objects365",
-            _detector(
-                "dfine_m_obj365-ONNX",
-                "f78e69849ffb6dfacbc648b61a11b3af83a06204",
-                79212285,
-                "2fb7d73e2df5be2b1032381d191d6d26d1bca44b23d3eb79af1cbd9e3b19356c",
-                "medium",
-            ),
-            {640: 87.8},
-            "https://huggingface.co/ustc-community/dfine_m_obj365",
-        ),
-        Detector(
-            "small",
-            "objects365",
-            _detector(
-                "dfine_s_obj365-ONNX",
-                "a61e4cdfe4f9d3188a305d91e37dbf38688ffbb8",
-                42123225,
-                "372feaa33ac6ba67d7df8589628f6abc395b3c6981c4edc70dfcfe2949751120",
-                "small",
-            ),
-            {512: 85.8, 416: 84.4},  # 640 pixels need twice the time for 86.0
-            "https://huggingface.co/ustc-community/dfine_s_obj365",
-        ),
-        Detector(
-            "nano",
-            "coco",
-            _detector(
-                "dfine-nano-coco-ONNX",
-                "89df95b0e8575ff9879f13351bafe69bbe8e6823",
-                15434994,
-                "f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814",
-                "nano",
-            ),
-            {640: 80.3, 512: 77.8, 416: 72.3},
-            "https://huggingface.co/ustc-community/dfine-nano-coco",
-        ),
-    )
-}
-
-# Depth Anything V2 Small by Yang and others, trained for metres outdoors, Apache License 2.0. This is the original file
-# with its weights. It is never opened as a Python object: distance.onnx in this package says how to calculate and at
-# which byte of this file every number lies.
-DISTANCES = File(
-    "https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small/resolve/"
-    "c725b8589bdf6ab04072cab74c0467830db80d6d/depth_anything_v2_metric_vkitti_vits.pth",
-    99221808,
-    "9203e538d35255c90dda4b7fedb47ff33fe725497bcca3b1e53b3a65ee63f0cb",
-    "models/distance/depth_anything_v2_metric_vkitti_vits.pth",
-)
+# The names come from D-FINE by Peng and others, Apache License 2.0. "small" needs twice the time for 86.0 with 640 pixels.
+# The distances come from Depth Anything V2 Small by Yang and others, trained for metres outdoors, Apache License 2.0. This is
+# the original file with its weights. It is never opened as a Python object: distance.onnx in this package says how to
+# calculate and at which byte of this file every number lies.
+DETECTORS, DISTANCES = _models()
 
 _EYE = "https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/b5bc085688ccfa7000829ebfdc23dee970940b05/"
 _SERVER = "https://github.com/ggml-org/llama.cpp/releases/download/b13729/llama-b13729-bin-"

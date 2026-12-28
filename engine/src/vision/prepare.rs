@@ -48,7 +48,8 @@ pub struct Picture<'a> {
 }
 
 impl Picture<'_> {
-    fn valid(&self) -> bool {
+    /// Can it be a picture at all, and is the buffer as big as the sizes say?
+    pub fn valid(&self) -> bool {
         let side = 2..=16_384;
         matches!(self.channels, 1 | 3 | 4)
             && side.contains(&self.width)

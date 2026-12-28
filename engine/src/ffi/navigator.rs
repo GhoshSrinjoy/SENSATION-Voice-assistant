@@ -314,11 +314,12 @@ unsafe fn show(h: &mut Navigator, e: &Event, out: *mut EventHead) {
     h.text = format!("{}\t{}\t{}\t{status}\t{}", cell(&e.detail), cell(tool), cell(argument), e.text);
 }
 
-/// flags: 1 there is a camera, 2 calm, 4 ways without steps, 8 there is a model that answers questions about a picture.
+/// flags: 1 there is a camera, 2 calm, 4 ways without steps, 8 there is a model that answers questions about a picture, 16 no
+/// program around it carries out other commands.
 #[unsafe(no_mangle)]
 pub extern "C" fn sensation_navigator_open(flags: u32) -> *mut Navigator {
     let on = |bit: u32| flags & bit != 0;
-    give(|| Navigator::new(Settings { words: &TERMINAL, camera: on(1), calm: on(2), no_steps: on(4), eye: on(8) }).ok())
+    give(|| Navigator::new(Settings { words: &TERMINAL, camera: on(1), calm: on(2), no_steps: on(4), eye: on(8), alone: on(16) }).ok())
 }
 /// # Safety
 /// Pass a live handle exactly once, or null.
@@ -506,6 +507,19 @@ pub unsafe extern "C" fn sensation_navigator_stopped(h: *mut Navigator, part: u3
         let (h, why) = (live!(h), words!(why, len));
         let Some(part) = [Part::Camera, Part::Position].get(part as usize).copied() else { return -1 };
         h.stopped(part, why, now_ms);
+        0
+    })
+}
+/// # Safety
+/// Pass an exclusive live handle.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_navigator_battery(h: *mut Navigator, percent: u32, charging: i32, now_ms: u64) -> i32 {
+    checked(|| {
+        let h = live!(h);
+        if percent > 100 {
+            return -1;
+        }
+        h.battery(percent, charging != 0, now_ms);
         0
     })
 }

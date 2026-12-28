@@ -208,6 +208,7 @@ navigator_no_picture = _function("navigator_no_picture", _I32, _H, _TEXT, _SIZE,
 navigator_picture = _function("navigator_picture", _I32, _H, _U64)
 navigator_looked = _function("navigator_looked", _I32, _H, _U64, _I32, _U64)
 navigator_stopped = _function("navigator_stopped", _I32, _H, _U32, _TEXT, _SIZE, _U64)
+navigator_battery = _function("navigator_battery", _I32, _H, _U32, _I32, _U64)
 navigator_ask = _function("navigator_ask", _I32, _H, _TEXT, _SIZE, c.c_int64, _U64, _P(Event))
 navigator_answered = _function("navigator_answered", _I32, _H, _TEXT, _SIZE, _I32, _U64, _P(Event))
 navigator_state = _function("navigator_state", _I32, _H, _U64, _P(State))

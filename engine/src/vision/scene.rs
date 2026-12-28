@@ -163,6 +163,15 @@ fn side_words(s: i32) -> &'static str {
     ["on the left", "slightly left", "ahead", "slightly right", "on the right"][(s.clamp(-2, 2) + 2) as usize]
 }
 
+fn warning(name: &str, side: i32) -> String {
+    format!("Careful, {name} {}!", side_words(side))
+}
+
+/// The warnings for everything that is often in the way.
+pub fn warnings() -> impl Iterator<Item = String> {
+    std::iter::once("something").chain(crate::vision::things::often_in_the_way()).flat_map(|name| (-2..=2).map(move |side| warning(name, side)))
+}
+
 fn plural(name: &str) -> String {
     let ends = |all: &[&str]| all.iter().any(|e| name.ends_with(e));
     if let Some(start) = name.strip_suffix("person") {
@@ -437,7 +446,7 @@ impl Scene {
             let words = capital(self.name(s.class_id));
             let text = match s.level {
                 // Two warnings at once are none.
-                3 if !again(3, 3000) && !alike(3, 1800) && !self.said.iter().any(|x| x.level == 3 && ago(x.t) < 1200) => format!("Careful, {} {}!", self.name(s.class_id), side_words(k)),
+                3 if !again(3, 3000) && !alike(3, 1800) && !self.said.iter().any(|x| x.level == 3 && ago(x.t) < 1200) => warning(self.name(s.class_id), k),
                 2 if speaking < 2 && !again(2, 6000) && !alike(2, 3000) => format!("{words} {}{}.", side_words(k), about(s.metres)),
                 1 if quiet && !again(1, 30_000) => {
                     // The same kind of thing in the same direction is one message.
@@ -809,6 +818,16 @@ mod tests {
         s.look_for(None);
         s.update(9000, &[]);
         assert_eq!(s.say(9000, 0), None);
+    }
+
+    #[test]
+    fn a_voice_can_prepare_the_warnings() {
+        let all: Vec<String> = warnings().collect();
+        assert_eq!((all.len() % 5, all[0].as_str(), all[7].as_str()), (0, "Careful, something on the left!", "Careful, person ahead!"));
+        for name in ["car", "trash can", "bollard", "door"] {
+            assert!(all.contains(&format!("Careful, {name} slightly left!")), "{name}");
+        }
+        assert!(!all.iter().any(|w| w.contains("hat ") || w.contains('|')), "{all:?}");
     }
 
     #[test]

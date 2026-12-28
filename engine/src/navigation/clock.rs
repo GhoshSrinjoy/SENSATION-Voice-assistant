@@ -68,7 +68,7 @@ pub fn seconds(text: &str) -> Option<f64> {
     if !ok || !(0.0..61.0).contains(&second) {
         return None;
     }
-    let zone = match rest[end..].as_bytes() {
+    let zone = match &rest.as_bytes()[end..] {
         [b'Z' | b'z'] => 0,
         [s, h1, h2, b':', m1, m2] => {
             let d = |b: &u8| (*b as char).to_digit(10).map(i64::from);

@@ -287,7 +287,13 @@ impl Way {
         let below = if self.usual > 0.0 { self.usual / ALIKE..self.usual * ALIKE } else { (self.height() / SAME).max(0.0)..f32::MAX };
         if let Some((s, shown)) = find(&points, last, below).filter(|f| self.through(&f.0, across, down) <= THROUGH) {
             // A small piece says that the street is still there, but not exactly enough where.
-            let s = if shown >= SHOWN || last.is_none() { self.heights.push_back((t, s.height())); s } else { last.unwrap() };
+            let s = match last {
+                Some(last) if shown < SHOWN => last,
+                _ => {
+                    self.heights.push_back((t, s.height()));
+                    s
+                }
+            };
             self.street = Some((t, s));
         }
         // Either the view goes through where the street was, or something is in front of it.
@@ -337,10 +343,9 @@ impl Way {
         self.bins.clear();
         self.bins.resize(w * h, u8::MAX);
         let (mut view, mut blind) = (0u32, 0u32);
-        for y in 0..h {
-            let v = down[y];
-            for x in 0..w {
-                let (u, z) = (across[x], self.depth[y * w + x]);
+        for (y, &v) in down.iter().enumerate().take(h) {
+            for (x, &u) in across.iter().enumerate().take(w) {
+                let z = self.depth[y * w + x];
                 let part = |d: &[f32; 3]| d[0] * u + d[1] * v + d[2];
                 let (side, front) = (part(&right), part(&ahead));
                 let measured = z > 0.0; // false for what is not a number as well
@@ -542,7 +547,7 @@ pub(crate) mod tests {
                 assert!(w.picture(1000, &world(&blocks, unit), SIZE.0, SIZE.1), "{what}");
                 assert!(w.state().1, "{what}: the street is visible");
                 let found = w.things().first().map_or(f32::NAN, |t| t.metres);
-                assert!(found.is_nan() == metres.is_nan() && !((found - metres).abs() > 0.07 * metres), "{what}: {found} and not {metres}");
+                assert!(found.is_nan() && metres.is_nan() || (found - metres).abs() <= 0.07 * metres, "{what}: {found} and not {metres}");
             }
         }
     }
@@ -684,7 +689,7 @@ pub(crate) mod tests {
             assert!(w.picture(1000, &world(&[], 1.0), SIZE.0, SIZE.1) && w.picture(1100, &d, SIZE.0, SIZE.1));
             w.known = true; // this is about the box, whatever the way says
             let found = w.distance(b);
-            assert!(found.is_nan() == metres.is_nan() && !((found - metres).abs() > 0.2), "{value} at every {every}: {found}");
+            assert!(found.is_nan() && metres.is_nan() || (found - metres).abs() <= 0.2, "{value} at every {every}: {found}");
         }
         // Something very close is close, and not nothing.
         let wall = |metres: f32| [(-9.0, 9.0), (0.0, 9.0), (metres, metres + 0.1)];

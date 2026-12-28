@@ -10,6 +10,7 @@ use crate::navigation::map::{self, Kind, Line, Map, Spot, Tile, Way};
 use crate::navigation::place::Fix;
 use crate::navigation::places::{self, Goal};
 use crate::navigation::route::{self, Trip};
+use crate::vision::scene::capital;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -249,6 +250,11 @@ impl Guide {
         }
     }
 
+    /// Does somebody certainly walk outside? In a building there is no position that is so good and moves so far.
+    pub fn walks(&self) -> bool {
+        self.fix.is_some_and(|f| f.accuracy <= 10.0) && self.moved() >= 4.0
+    }
+
     /// The direction from the compass of a phone, in degrees from north. It counts while somebody stands or turns.
     /// While walking the way of the last seconds is better, because a phone can lie in any direction in a pocket.
     pub fn facing(&mut self, degrees: f32) {
@@ -403,8 +409,9 @@ impl Guide {
         };
         let side = |right: f32| if right > 0.0 { "on the right" } else { "on the left" };
         let mut out: Vec<Ahead> = vec![];
-        // The streets that leave ahead: name, left, right, straight on, metres, place.
-        let mut streets: Vec<(&str, [bool; 3], f32, (i32, i32))> = vec![];
+        /// A street that leaves ahead: name; left, right, straight on; metres; place.
+        type Leaving<'a> = (&'a str, [bool; 3], f32, (i32, i32));
+        let mut streets: Vec<Leaving> = vec![];
         for s in tiles.iter().flat_map(|t| &t.spots) {
             if matches!(s.kind, Kind::House | Kind::Place) {
                 continue;
@@ -495,13 +502,19 @@ impl Guide {
         out
     }
 
+    /// Is there nothing on the map around this place? Then somebody has to know it, because a map that says nothing sounds
+    /// like a street without crossings and steps.
+    pub fn outside(&mut self) -> Option<String> {
+        (self.fix.is_some() && self.tiles().is_empty()).then(|| format!("This place is outside of my map, which is {}.", self.map.region))
+    }
+
     /// "Where am I?"
     pub fn here(&mut self) -> String {
         let Some(f) = self.fix else { return "I have no position yet.".into() };
-        let tiles = self.tiles();
-        if tiles.is_empty() {
-            return format!("This place is outside of my map, which is {}.", self.map.region);
+        if let Some(why) = self.outside() {
+            return why;
         }
+        let tiles = self.tiles();
         let me = self.metric(map::fixed(f.lat, f.lon));
         let far = |s: &&Spot| {
             let p = self.metric(s.at);
@@ -534,8 +547,12 @@ impl Guide {
                 return None;
             }
             let place = self.toward(x.atan2(y).to_degrees());
-            let what = if s.name.is_empty() { places::spoken(&s.more).into() } else { places::with_kind(&s.name, &s.more) };
-            Some((d, format!("{what}, {} meters {place}", ((d / 5.0).round() as u32 * 5).max(5))))
+            let what = match (s.name.as_str(), s.kind) {
+                ("", Kind::Lift) => "lift".into(),
+                ("", _) => places::spoken(&s.more).into(),
+                (name, _) => places::with_kind(name, &s.more),
+            };
+            (!what.is_empty()).then(|| (d, format!("{}, {} meters {place}", capital(&what), ((d / 5.0).round() as u32 * 5).max(5))))
         }).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.dedup_by(|a, b| a.1.split(',').next() == b.1.split(',').next());
@@ -543,7 +560,7 @@ impl Guide {
     }
 
     /// "What comes next?" Also says again what was announced before.
-    pub fn next(&mut self) -> String {
+    pub fn coming(&mut self) -> String {
         let (Some(f), Some((heading, _))) = (self.fix, self.heading) else { return "I need a few steps to know your direction.".into() };
         let tiles = self.tiles();
         let me = self.metric(map::fixed(f.lat, f.lon));
@@ -574,7 +591,7 @@ fn together(all: &[Ahead]) -> String {
         for s in all.iter().filter(|s| s.kind == Kind::Junction as u8 && a.kind == Kind::Crossing as u8) {
             t = t.replace(&format!(" over {}", s.key), "");
         }
-        out.push(t);
+        out.push(if out.is_empty() { t } else { capital(&t) });
     }
     out.join(". ")
 }
@@ -602,7 +619,7 @@ pub fn walk(map: Map, track: &[Fix]) {
             println!("{:.0}\t{:.6}\t{:.6}\t{}\t{}", f.time - start, f.lat, f.lon, at.join(" "), n.text);
         }
     }
-    println!("here\t{}\nnext\t{}\naround\t{}", g.here(), g.next(), g.around());
+    println!("here\t{}\nnext\t{}\naround\t{}", g.here(), g.coming(), g.around());
     println!("time\t{:.3} ms per position, slowest {:.2} ms", clock.elapsed().as_secs_f64() * 1000.0 / track.len().max(1) as f64, slowest * 1000.0);
 }
 
@@ -630,6 +647,21 @@ mod tests {
         let l = Line { way: Way::Steps, flags: map::UP | map::RAIL_LEFT_OR_RIGHT, steps: 12, name: String::new(), points: vec![] };
         assert_eq!(steps(&l, true), "12 steps up, with handrail");
         assert_eq!(steps(&l, false), "12 steps down, with handrail");
+    }
+
+    #[test]
+    fn what_is_around() {
+        use crate::navigation::map::town::{Town, at, spot};
+        let town = Town::new("around", &[], &[
+            spot(Kind::Lift, 0, "", "", 10.0, 0.0),
+            spot(Kind::Stop, 0, "", "subway entrance", 0.0, 20.0),
+            spot(Kind::Place, 0, "", "attraction", 0.0, -20.0),
+            spot(Kind::Place, 0, "Mill", "bakery", -40.0, 0.0),
+        ]);
+        let mut g = Guide::new(town.map());
+        let (lat, lon) = at(0.0, 0.0);
+        g.update(Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy: 5.0, time: 0.0 });
+        assert_eq!(g.around(), "Lift, 10 meters east. Subway entrance, 20 meters north. Mill, bakery, 40 meters west.", "nothing without a word for it");
     }
 
     #[test]

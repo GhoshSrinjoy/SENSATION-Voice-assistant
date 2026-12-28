@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from . import _native as n
-from . import install, walk
+from . import install, system, walk
 from .camera import Camera, Pictures, now_ms
 from .core import Handle, Proposal
 from .look import Look
@@ -51,7 +51,7 @@ class Event:
 class Navigator(Handle):
     """Runs camera, positions and voice on threads of their own. Everything that it says arrives as an Event."""
 
-    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, distances=None, voice=None, on_event=None, fps=12, view_degrees=65.0, camera_metres=1.4, calm=False, eye=None, places=None, no_steps=False):  # fmt: skip
+    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, distances=None, voice=None, on_event=None, fps=12, view_degrees=65.0, camera_metres=1.4, calm=False, eye=None, places=None, no_steps=False, alone=False):  # fmt: skip
         """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
         detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
         distances: anything that takes a picture and returns its distances in the form (height, width), about in metres,
@@ -59,11 +59,12 @@ class Navigator(Handle):
         view_degrees: what the camera sees along the longer side of its pictures. camera_metres: how high it is above the ground.
         voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera.
         places: the file for named places, usually places.json in the data folder.
-        no_steps: plan ways without steps if there are any."""
+        no_steps: plan ways without steps if there are any.
+        alone: no program around it carries out proposals, so somebody hears that this does not work."""
         self.config = config or install.Config.load() or install.Config()
         self.guide = walk.Guide(map) if map else None
         self.eye = eye or (Eye(install.home() / "models/eye", max(2, self.config.threads)) if self.config.questions else None)
-        self._own(n.navigator_open((camera is not None) | 2 * bool(calm) | 4 * bool(no_steps) | 8 * (self.eye is not None)), n.navigator_close)
+        self._own(n.navigator_open((camera is not None) | 2 * bool(calm) | 4 * bool(no_steps) | 8 * (self.eye is not None) | 16 * bool(alone)), n.navigator_close)
         if self.guide is not None:
             self.guide._cleanup.detach()
             n.navigator_map(self._handle, self.guide._handle)
@@ -82,7 +83,7 @@ class Navigator(Handle):
     # ---- life ----
 
     def start(self):
-        for name, work, needed in (("look", self._look, self.pictures), ("walk", self._walk, self._receiver), ("voice", self._speak, True)):
+        for name, work, needed in (("look", self._look, self.pictures), ("walk", self._walk, self._receiver), ("voice", self._speak, True), ("battery", self._battery, system.charge())):
             if needed is not None:
                 t = threading.Thread(target=work, name=name, daemon=True)
                 t.start()
@@ -161,6 +162,13 @@ class Navigator(Handle):
             self._waits.wait(0.4)
             self._waits.clear()
             self._do(lambda nav: n.navigator_tick(nav, now_ms()))
+
+    def _battery(self):
+        """Somebody has to know that it gets empty, because after that nothing warns any more."""
+        while now := system.charge():
+            self._do(lambda nav: n.navigator_battery(nav, *now, now_ms()))
+            if self._stop.wait(30):
+                return
 
     def _guarded(self, part, work):
         """A part that stops must be heard, not only logged. It is started again, because a graphics driver can come back."""

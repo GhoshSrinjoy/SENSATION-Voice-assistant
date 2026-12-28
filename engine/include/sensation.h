@@ -211,7 +211,8 @@ const uint8_t *sensation_look_text(const SensationLook *, size_t *len);
    device carry out what sensation_navigator_order returns, and show what sensation_navigator_event returns.
    After every call that takes now_ms, ask for both until they return 0. */
 typedef struct SensationNavigator SensationNavigator;
-/* flags: 1 there is a camera, 2 calm, 4 ways without steps, 8 there is a model that answers questions about a picture. */
+/* flags: 1 there is a camera, 2 calm, 4 ways without steps, 8 there is a model that answers questions about a picture, 16 no
+   program around it carries out other commands, such as an alarm, so somebody hears that this does not work. */
 SensationNavigator *sensation_navigator_open(uint32_t flags);
 void sensation_navigator_close(SensationNavigator *);
 /* Takes over a guide with its map, or none. Do not use or close it any more. sensation_navigator_guide lends it. */
@@ -254,6 +255,8 @@ int32_t sensation_navigator_picture(SensationNavigator *, uint64_t now_ms);
 int32_t sensation_navigator_looked(SensationNavigator *, uint64_t captured_ms, int32_t blind, uint64_t now_ms);
 /* A part has failed and will be started again, 0 camera, 1 position. Some times in every second until then. */
 int32_t sensation_navigator_stopped(SensationNavigator *, uint32_t part, const uint8_t *why, size_t len, uint64_t now_ms);
+/* About twice in a minute, if there is a battery. It tells in time that it gets empty, and answers questions about it. */
+int32_t sensation_navigator_battery(SensationNavigator *, uint32_t percent, int32_t charging, uint64_t now_ms);
 
 /* A question or a wish in English or German. local_seconds: the clock on the wall as seconds since 1970. The answer is in
    out and in the text, and it also arrives as an event. 1 means that the model for pictures has to answer with the newest

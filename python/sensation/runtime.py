@@ -50,19 +50,25 @@ _BUILT_IN = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "co
 _registered = set()
 
 
+def _open():
+    """The runtime for the models. It would send its makers how it is used, and nothing may leave this computer."""
+    os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")  # counts only before it starts
+    import onnxruntime as ort
+
+    ort.disable_telemetry_events()  # Windows collects that in another way
+    return ort
+
+
 def installed() -> list[str]:
     """The backends whose packages are there. Whether they work is another question, see measure()."""
     if importlib.util.find_spec("onnxruntime") is None or importlib.util.find_spec("numpy") is None:
         return []
-    import onnxruntime as ort
-
-    have = ort.get_available_providers()
+    have = _open().get_available_providers()
     return [b.name for b in BACKENDS.values() if (importlib.util.find_spec(b.module) if b.module else _BUILT_IN[b.name] in have)]
 
 
 def _devices(b: Backend):
-    import onnxruntime as ort
-
+    ort = _open()
     if not hasattr(ort, "register_execution_provider_library"):
         raise RuntimeError("This version of onnxruntime is too old for plug-ins.")
     plugin = importlib.import_module(b.module)
@@ -81,8 +87,7 @@ def session(model, backend="cpu", *, sizes=None, threads=0, cache=None):
     """Opens a model. sizes fixes named dimensions, which most graphics processors need.
 
     cache is a folder where NVIDIA graphics keep the prepared model. The next start then takes half a second, not six."""
-    import onnxruntime as ort
-
+    ort = _open()
     b = BACKENDS[backend]
     options = ort.SessionOptions()
     options.log_severity_level = 4

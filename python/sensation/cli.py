@@ -215,7 +215,7 @@ def walk(args):
             elif e.level or e.kind == "problem":
                 _say(e.text)
 
-    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, camera_metres=args.height, calm=args.calm, no_steps=args.no_steps)
+    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, camera_metres=args.height, calm=args.calm, no_steps=args.no_steps, alone=not args.json)
     if path:
         _note(f"Map: {nav.guide.region}, {nav.guide.date}. {maps.CREDIT}")
     else:

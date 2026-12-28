@@ -1,0 +1,144 @@
+package io.github.ghoshsrinjoy.sensation
+
+import android.content.ContentResolver
+import android.content.Context
+import android.os.Build
+import java.io.File
+import java.io.InputStream
+import java.util.zip.InflaterInputStream
+import org.json.JSONObject
+
+/** A file that can be loaded, with its place in the folder of the app. */
+class Remote(val url: String, val size: Long, val sha256: String, val to: String)
+
+/** A model that knows names. [sizes] are how big the pictures for it can be, the best one first. */
+class Detector(val name: String, val labels: String, val sizes: List<Int>, val file: Remote)
+
+/** Everything that this app keeps, and where. It stays on this phone and is not part of a backup. */
+class Storage(private val context: Context) {
+    val folder: File = context.noBackupFilesDir
+    val resolver: ContentResolver get() = context.contentResolver
+    private val own = context.getSharedPreferences("sensation", Context.MODE_PRIVATE)
+    private val models by lazy { JSONObject(asset("models.json").reader().use { it.readText() }) }
+
+    /** The models for names, the best one for a phone first. The Python package has the same list and one more. */
+    val detectors: List<Detector> by lazy {
+        val all = models.getJSONArray("detectors")
+        List(all.length()) { all.getJSONObject(it) }.filter { it.getString("name") != "medium" }.map { m ->
+            val quality = m.getJSONObject("quality")
+            val sizes = quality.keys().asSequence().sortedByDescending(quality::getDouble).map(String::toInt).toList()
+            Detector(m.getString("name"), m.getString("labels"), sizes, remote(m))
+        }
+    }
+
+    /** The numbers of the model for distances. How to calculate with them is part of the app. */
+    val weights: Remote by lazy { remote(models.getJSONObject("distances")) }
+    val distances: File get() = File(folder, weights.to).resolveSibling("distance.onnx")
+
+    private fun remote(m: JSONObject) = Remote(m.getString("url"), m.getLong("size"), m.getString("sha256"), m.getString("to"))
+
+    fun asset(name: String): InputStream = context.assets.open(name)
+
+    fun there(file: Remote) = File(folder, file.to).length() == file.size
+
+    /** Puts the part of the model for distances that belongs to the app next to its numbers. */
+    fun prepareDistances() {
+        val new = asset("distance.onnx").use { it.readBytes() }
+        if (!distances.isFile || !distances.readBytes().contentEquals(new)) write(distances, new)
+    }
+
+    /** The picture with which the phone is measured. */
+    fun crossing(): ByteArray = InflaterInputStream(asset("crossing.bin")).use { it.readBytes() }
+
+    /** What the trial has written down. An update of the phone or of the app can change everything, so it has a new one. */
+    val log: File
+        get() {
+            val name = "trial-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}-${Build.FINGERPRINT.hashCode()}.log"
+            folder.listFiles { f -> f.name.startsWith("trial-") && f.name != name }?.forEach(File::delete)
+            return File(folder, name)
+        }
+
+    private val setup get() = File(folder, "setup.txt")
+
+    /** How this phone runs the models. Empty if nobody has measured it yet, or if the camera is not wanted. */
+    var plan: String
+        get() = if (setup.isFile) setup.readText() else ""
+        set(value) = write(setup, value.toByteArray())
+
+    /** Has the trial found a way to use the camera? */
+    val sees: Boolean get() = camera && (of("ways").isNotEmpty() || of("distances").isNotEmpty())
+
+    /** Is this phone too slow for distances? Without them the camera cannot warn anybody. */
+    val onlyNames: Boolean get() = of("distances").isEmpty()
+
+    /** Is there while the models are opened and look at their first pictures. If it is still there later, they have crashed the app. */
+    val opening: File get() = File(folder, "opening")
+
+    /**
+     * Leaves out the chips that need a driver, because one has crashed or does not answer. If there are none, only the plain
+     * processor stays. False if that is so already.
+     */
+    fun careful(): Boolean {
+        val before = plan
+        for (out in listOf(setOf("nnapi"), setOf("nnapi", "xnnpack"))) {
+            val new = before.lines().joinToString("\n") { line ->
+                val (key, value) = line.split('=', limit = 2).takeIf { it.size == 2 } ?: return@joinToString line
+                if (key != "ways" && key != "distances") line else "$key=" + value.split(' ').filter { it.substringBefore(':') !in out }.joinToString(" ")
+            }
+            if (new == before) continue
+            plan = new
+            return true
+        }
+        return false
+    }
+
+    fun of(key: String): String = plan.lineSequence().firstOrNull { it.startsWith("$key=") }?.substringAfter('=').orEmpty()
+
+    /** Places that somebody has named, such as home: latitude, longitude and name in every line. */
+    var places: String
+        get() = File(folder, "places.txt").let { if (it.isFile) it.readText() else "" }
+        set(value) = write(File(folder, "places.txt"), value.toByteArray())
+
+    val maps: File get() = File(folder, "maps").apply { mkdirs() }
+
+    private fun write(to: File, bytes: ByteArray) {
+        to.parentFile?.mkdirs()
+        val part = to.resolveSibling("${to.name}.part")
+        part.writeBytes(bytes)
+        check(part.renameTo(to)) { "I cannot write ${to.name}." }
+    }
+
+    /** The page of the first start on which somebody is, or the last one if it is over. */
+    var step: Int
+        get() = own.getInt("step", 0)
+        set(value) = own.edit().putInt("step", value).apply()
+    var camera: Boolean
+        get() = own.getBoolean("camera", true)
+        set(value) = own.edit().putBoolean("camera", value).apply()
+    var calm: Boolean
+        get() = own.getBoolean("calm", false)
+        set(value) = own.edit().putBoolean("calm", value).apply()
+    var noSteps: Boolean
+        get() = own.getBoolean("noSteps", false)
+        set(value) = own.edit().putBoolean("noSteps", value).apply()
+
+    /** For which voice the sounds of [Clips] were made. */
+    var voice: String
+        get() = own.getString("voice", "").orEmpty()
+        set(value) = own.edit().putString("voice", value).apply()
+
+    /** Is the first start over? */
+    var ready: Boolean
+        get() = own.getBoolean("ready", false)
+        set(value) = own.edit().putBoolean("ready", value).apply()
+
+    /** The map that somebody wants and that is not there yet. */
+    var wish: Wish?
+        get() = own.getString("wish", null)?.split('\t')?.takeIf { it.size == 5 }?.let { (name, url, bytes, lat, lon) -> Wish(Region(name, url, bytes.toLong()), lat.toDouble(), lon.toDouble()) }
+        set(value) = own.edit().putString("wish", value?.run { "${region.name}\t${region.url}\t${region.bytes}\t$lat\t$lon" }).apply()
+
+    /** The file name of the map that is used, empty without one. */
+    var map: String
+        get() = own.getString("map", "").orEmpty()
+        set(value) = own.edit().putString("map", value).apply()
+}

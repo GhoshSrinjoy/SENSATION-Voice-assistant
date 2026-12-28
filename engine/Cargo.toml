@@ -15,9 +15,12 @@ crate-type = ["rlib", "cdylib", "staticlib"]
 import = ["dep:osmpbf"]
 # Read the location service of Windows. Has no effect on other systems.
 location = ["dep:windows"]
+# Run the models of the camera with ONNX Runtime. Its library is opened when the program runs, so building needs none.
+models = ["dep:ort"]
 
 [dependencies]
 osmpbf = { version = "0.3", optional = true }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "coreml", "nnapi", "xnnpack"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = ["Devices_Geolocation"], optional = true }
