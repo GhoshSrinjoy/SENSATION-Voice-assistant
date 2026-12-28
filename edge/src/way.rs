@@ -7,6 +7,7 @@
 //! a name for it or not. Without a street there is no answer, and that is not the same as a free way.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 /// Half of the strip that a body needs, in metres.
 const HALF: f32 = 0.35;
@@ -37,6 +38,8 @@ const SHOWN_AGAIN: f32 = 0.1;
 const THROUGH: f32 = 0.3;
 /// The street seems as far below the camera as always, up to this factor. Otherwise it is a wall.
 const ALIKE: f32 = 1.5;
+/// And as far as in the last picture, up to this one.
+const SAME: f32 = 1.25;
 /// The scale is the middle of the values in this time.
 const SCALE_MS: u64 = 3000;
 /// The time for a speed. Slow computers look back longer.
@@ -121,7 +124,8 @@ pub struct Way {
 }
 
 /// Finds the street among points in the lower part of the picture. The last one is tried first, and it needs less to be believed.
-fn find(points: &[[f32; 3]], last: Option<Street>, usual: f32) -> Option<(Street, f32)> {
+/// `below` is how far below the camera it can be.
+fn find(points: &[[f32; 3]], last: Option<Street>, below: Range<f32>) -> Option<(Street, f32)> {
     if points.len() < 120 {
         return None;
     }
@@ -130,7 +134,7 @@ fn find(points: &[[f32; 3]], last: Option<Street>, usual: f32) -> Option<(Street
         random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         points[(random >> 8) as usize % points.len()]
     };
-    let likely = |s: &Street| s.height() > 0.4 && (usual <= 0.0 || (usual / ALIKE..usual * ALIKE).contains(&s.height()));
+    let likely = |s: &Street| s.height() > 0.4 && below.contains(&s.height());
     let off = |s: &Street, p: &[f32; 3]| (s.a * p[0] + s.b * p[2] + s.c - p[1]).abs() / p[2].max(2.0);
     let mut best = (0f32, None);
     for i in 0..=TRIES {
@@ -180,7 +184,7 @@ fn find(points: &[[f32; 3]], last: Option<Street>, usual: f32) -> Option<(Street
         (det(&c) / whole) as f32
     };
     let s = Street { a: part(0), b: part(1), c: part(2) };
-    let before = last.is_some_and(|l| (l.a - s.a).abs() < 0.07 && (l.b - s.b).abs() < 0.09 && (0.8..1.25).contains(&(s.height() / l.height())));
+    let before = last.is_some_and(|l| (l.a - s.a).abs() < 0.07 && (l.b - s.b).abs() < 0.09 && (1.0 / SAME..SAME).contains(&(s.height() / l.height())));
     (whole.abs() > 1e-9 && likely(&s) && s.a.abs() < 0.3 && s.b.abs() < 0.7 && (shown >= SHOWN || before)).then_some((s, shown))
 }
 
@@ -278,7 +282,10 @@ impl Way {
         let newest = self.heights.back().map_or(t, |v| v.0);
         self.heights.retain(|v| newest - v.0 <= SCALE_MS && (t - v.0 <= SCALE_MS + HOLD_MS || self.known));
         let last = self.street.filter(|s| t - s.0 <= HOLD_MS).map(|s| s.1);
-        if let Some((s, shown)) = find(&points, last, self.usual).filter(|f| self.through(&f.0, across, down) <= THROUGH) {
+        // Without the usual distance the last seconds have to do, if there was a street. What is level and nearer than that is
+        // the bonnet of a car or a table. Distances from one camera differ too much for this, but not those of a sensor.
+        let below = if self.usual > 0.0 { self.usual / ALIKE..self.usual * ALIKE } else { (self.height() / SAME).max(0.0)..f32::MAX };
+        if let Some((s, shown)) = find(&points, last, below).filter(|f| self.through(&f.0, across, down) <= THROUGH) {
             // A small piece says that the street is still there, but not exactly enough where.
             let s = if shown >= SHOWN || last.is_none() { self.heights.push_back((t, s.height())); s } else { last.unwrap() };
             self.street = Some((t, s));
@@ -289,8 +296,13 @@ impl Way {
         self.hidden = self.known && there && !known;
         self.known = known;
         if self.known {
-            self.scale = self.camera / median(self.heights.iter().map(|v| v.1));
+            self.scale = self.camera / self.height();
         }
+    }
+
+    /// How far below the camera the street was in the last seconds. Not a number if there was none.
+    fn height(&self) -> f32 {
+        median(self.heights.iter().map(|v| v.1))
     }
 
     /// Nobody can look through a street. Which part of the rays that should end on it nearby go on behind it?
@@ -614,6 +626,30 @@ pub(crate) mod tests {
         w.picture(6000, &wall, SIZE.0, SIZE.1);
         assert!(!w.state().1 && w.things().is_empty());
         assert!(w.distance([0.4, 0.4, 0.6, 0.6]).is_nan());
+    }
+
+    #[test]
+    fn a_bonnet_is_no_street() {
+        // Somebody walks to a parked car. In the end its bonnet is the only level thing in the picture.
+        let (mut w, mut hidden) = (way(), 0);
+        for i in 0..120u64 {
+            let metres = 6.0 - 0.05 * i as f32;
+            if metres < 1.0 {
+                break;
+            }
+            let car: [Block; 2] = [[(-0.9, 0.9), (0.0, 1.0), (metres, metres + 1.2)], [(-0.9, 0.9), (0.0, 1.5), (metres + 1.2, metres + 3.6)]];
+            let depth = turned(&car, 1.0 + 0.02 * ((i * 7919 % 13) as f32 / 6.0 - 1.0), -0.02);
+            assert!(w.picture(1000 + i * 83, &depth, SIZE.0, SIZE.1) && w.state().1);
+            hidden += u32::from(w.street.unwrap().0 < 1000 + i * 83);
+            assert!((w.things()[0].metres - metres).abs() < 0.15 * metres, "{} and not {metres}", w.things()[0].metres);
+        }
+        assert!(hidden > 5, "the street is not visible in the end");
+        // Whoever begins at a table finds the street as soon as it is there.
+        let table = vec![[(-3.0, 3.0), (0.0, 0.75), (0.5, 6.0)]];
+        let mut w = way();
+        (0..9u64).for_each(|i| assert!(w.picture(1000 + i * 100, &world(&table, 1.0), SIZE.0, SIZE.1)));
+        (0..40u64).for_each(|i| assert!(w.picture(2000 + i * 100, &world(&[body(3.0)], 1.0), SIZE.0, SIZE.1)));
+        assert!(w.state().1 && (w.things()[0].metres - 3.0).abs() < 0.2, "{:?}", w.things());
     }
 
     #[test]
