@@ -1,6 +1,0 @@
-include Cargo.toml Cargo.lock NOTICE.md
-recursive-include src *.rs *.txt
-recursive-include include *.h
-recursive-include models *.bin
-recursive-include tests *.py *.rs *.tsv
-global-exclude native.* *.pyc

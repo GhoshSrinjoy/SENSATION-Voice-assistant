@@ -1,0 +1,8 @@
+include NOTICE.md
+graft engine
+graft assistant
+graft tests
+graft training
+prune engine/target
+prune assistant/target
+global-exclude native.* *.pyc

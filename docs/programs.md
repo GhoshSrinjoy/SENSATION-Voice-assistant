@@ -1,0 +1,59 @@
+# In your own program
+
+```python
+from sensation import Navigator
+
+with Navigator(camera=0, gps="auto", map="bremen.map", on_event=print) as nav:
+    nav.ask("What is in front of me?")
+    input()
+```
+
+Every part also works alone, and `import sensation` needs no other package:
+
+```python
+from sensation import Fix, Guide, Scene, Sensation
+
+with Sensation() as s:
+    s.route("Wo bin ich?")            # tool='where', status='propose'
+    s.route("Turn off the computer")  # tool='shutdown', status='confirm'
+
+with Guide("bremen.map") as guide:
+    for news in guide.update(Fix(53.0759, 8.8072, accuracy=5.0, time=0.0)):
+        print(news.kind, news.metres, news.text)
+    place = guide.find("pharmacy")[0]  # its name, position, distance and direction
+    print(guide.go(place))             # from now on, update also returns the turns
+```
+
+* `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
+* `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
+* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances in meters as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
+* `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
+* `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
+* `Look` puts the last three together for one picture after the other:
+
+```python
+from sensation import Look, install
+from sensation.camera import now_ms
+
+config = install.Config.load()  # what the setup has found out
+with Look(install.open_detector(config), install.open_distances(config)) as look:
+    for picture in my_camera():
+        look(now_ms(), picture)
+        if say := look.say(now_ms()):
+            print(say.level, say.text, look.scene.ahead)
+```
+
+For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly.
+
+## Connect it to another program
+
+With `--json` every event is one JSON object in one line, and positions, directions and questions can come in the same way. So a phone, a vibrating belt or another program can use it without knowing Python.
+
+```sh
+sensation walk --json --camera none --gps none --map bremen
+{"fix": [53.0759, 8.8072, 5.0, 0]}
+{"facing": 90}
+{"ask": "What is around me?"}
+```
+
+An event has a `kind` (camera, map, answer, status or problem), a `level` from 0 to 3, a `text`, the direction in `degrees` and a `pattern` for vibration in milliseconds.

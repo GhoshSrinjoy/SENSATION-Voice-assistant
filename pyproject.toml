@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sensation-assistant"
+dynamic = ["version"]
+description = "Helps blind people to find their way on foot and to use a computer: maps, camera and voice, offline"
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["accessibility", "blind", "navigation", "voice-assistant", "offline", "openstreetmap", "object-detection"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Adaptive Technologies",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+license-files = ["NOTICE.md"]
+
+[project.urls]
+Repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+
+[project.scripts]
+sensation = "sensation.cli:main"
+
+# `sensation setup` installs what fits. This is for programs that want to use the camera without it.
+[project.optional-dependencies]
+camera = ["numpy>=1.24", "onnxruntime>=1.20,<2", "opencv-python-headless>=4.8"]
+
+[tool.setuptools]
+package-dir = { "" = "python" }
+packages = ["sensation"]
+include-package-data = false
+
+[tool.setuptools.dynamic]
+version = { attr = "sensation.__version__" }
+
+[tool.setuptools.package-data]
+sensation = ["labels/*.txt", "crossing.bin", "distance.onnx", "py.typed"]
