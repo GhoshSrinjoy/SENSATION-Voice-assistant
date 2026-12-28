@@ -154,6 +154,9 @@ int32_t sensation_prepare(const uint8_t *pixels, size_t len, uint32_t width, uin
    sensation_scene_class, and the spoken name with a final NUL. Returns the length of the name. */
 typedef struct { uint32_t group; float width_m; float height_m; } SensationThing;
 int32_t sensation_thing(const uint8_t *label, size_t len, SensationThing *out, char *name, size_t room);
+/* What to say to a question that no camera and no model may answer: is the way free, what does the light show, is a car
+   coming? Returns the length of the answer, or 0 if the question is about something else. Ask this before any model. */
+int32_t sensation_cannot(const uint8_t *text, size_t len, char *out, size_t room);
 /* The names of a public detector in the order of its numbers, one in each line: coco or objects365. Returns the length of
    the whole list and writes as much as fits with a final NUL, or -1 for an unknown one. */
 int32_t sensation_labels(const uint8_t *name, size_t len, char *out, size_t room);

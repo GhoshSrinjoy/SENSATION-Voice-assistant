@@ -193,7 +193,14 @@ impl Eye {
     }
 
     /// Asks about the picture in `last`. The answer comes piece by piece, so that it can be spoken while it grows.
+    /// Whether a way is free, what a traffic light shows or whether a car is coming is never asked.
     pub fn ask(&mut self, wish: &Wish, piece: &mut dyn FnMut(&str)) -> Result<String, String> {
+        if let Wish::Ask(q) = wish
+            && let Some(why) = sensation_engine::language::safety::cannot(q)
+        {
+            piece(why);
+            return Ok(why.into());
+        }
         self.wake()?;
         let picture = self.last.as_ref().ok_or("There is no picture yet.")?;
         let (prompt, side, tokens) = match wish {
@@ -292,6 +299,17 @@ fn base64(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_questions_are_never_asked() {
+        let mut eye = Eye::new(std::path::Path::new("nowhere"), 1);
+        for q in ["Is the light green?", "Can I cross now?", "Is a car coming?"] {
+            let mut heard = String::new();
+            let answer = eye.ask(&Wish::Ask(q.into()), &mut |t| heard.push_str(t)).unwrap();
+            assert!(answer.starts_with("I cannot tell") && answer == heard, "{q}");
+        }
+        assert!(eye.ask(&Wish::Ask("What color is the car?".into()), &mut |_| {}).unwrap_err().contains("not installed"));
+    }
 
     #[test]
     fn base64_is_right() {

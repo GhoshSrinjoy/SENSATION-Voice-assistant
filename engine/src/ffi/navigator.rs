@@ -1,5 +1,6 @@
 //! C ABI of the navigator, of what it does with pictures, and of the names of things.
 use super::{cell, checked, lend, text, write};
+use crate::language::safety::cannot;
 use crate::navigation::guide::Guide;
 use crate::navigation::place::Fix;
 use crate::navigator::{Event, Navigator, Order, Part, Settings, State, TERMINAL};
@@ -56,6 +57,16 @@ pub unsafe extern "C" fn sensation_thing(label: *const u8, len: usize, out: *mut
             write(name, room, &t.name);
         }
         t.name.len() as i32
+    })
+}
+/// # Safety
+/// text must point to len readable UTF-8 bytes. If room is positive, out must point to room writable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_cannot(text: *const u8, len: usize, out: *mut u8, room: usize) -> i32 {
+    checked(|| {
+        let why = cannot(words!(text, len)).unwrap_or("");
+        unsafe { write(out, room, why) };
+        why.len() as i32
     })
 }
 /// # Safety

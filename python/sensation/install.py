@@ -308,14 +308,18 @@ def choose(detectors: list[Detector], measure, ways, say=print) -> Choice | None
     return slowest
 
 
-def _ask(s: System, best: str, say, ask) -> str:
+def _ask(s: System, best: str, say, ask, aloud, wait) -> str:
     """Which option does somebody want? Enter takes the recommended one."""
     there = options.possible(s)
     others = [n for n in there if n != best]
     more = f", or type {', '.join(others[:-1])} or {others[-1]}" if others else ""
+    question = f"Press Enter for {best}{more}. Type no to stop"
+    if wait:
+        question += f". Without an answer I take {best} after {wait} seconds"
+    aloud(f"{question}.")
     for _ in range(3):
         try:
-            answer = ask(f"Press Enter for {best}{more}. Type no to stop: ").strip().lower()
+            answer = ask(f"{question}: ").strip().lower()
         except EOFError:  # nobody is there to answer. Windows calls even an empty input a terminal
             return best
         if answer in ("", "y", "yes", "j", "ja"):
@@ -325,16 +329,26 @@ def _ask(s: System, best: str, say, ask) -> str:
         if answer in ("n", "no", "nein", "stop", "quit", "exit"):
             break
         say(f"There is no option {answer} here.")
+        aloud(f"There is no option {answer} here. {question}.")
     raise SetupError("Stopped. Nothing was installed.")
 
 
-def setup(option=None, *, models=(), folder=None, yes=False, say=print, ask=input, system: System | None = None) -> Config:
+def setup(option=None, *, models=(), folder=None, yes=False, say=print, ask=input, aloud=None, wait=0, system: System | None = None) -> Config:
     """Checks the computer, shows the options and recommends one, installs what is chosen and measures it.
 
     With a name it installs that option. `yes` asks nothing and takes the recommended one if no name is given.
-    models are files with detectors of your own. They are tried before the public ones, now and in every later setup."""
-    folder = Path(folder or home())
+    models are files with detectors of your own. They are tried before the public ones, now and in every later setup.
+    say gets every line. aloud gets a short version of them, for somebody who only hears it. wait is after how many
+    seconds ask returns nothing, so that somebody without a keyboard knows it."""
+    folder, show, aloud = Path(folder or home()), say, aloud or (lambda text: None)
+
+    def tell(text):
+        show(text)
+        aloud(text)
+
     _take(models, folder)
+    if not option:
+        aloud("Welcome to SENSATION. I look at this computer first.")
     s = system or probe(folder)
     advice, name = options.recommend(s), option
     if option and option not in options.OPTIONS:
@@ -351,12 +365,19 @@ def setup(option=None, *, models=(), folder=None, yes=False, say=print, ask=inpu
         say(about(s, folder))
     say(f"Recommended for this computer: {advice.option}. {' '.join(advice.reasons)}")
     if not option:
-        name = advice.option if yes else _ask(s, advice.option, say, ask)
+        mb = options.megabytes(s, advice.option)
+        aloud(f"I recommend the option {advice.option}. {' '.join(advice.reasons)} {f'I have to load up to {mb} megabytes for it, only this time.' if mb else ''}")
+        name = advice.option if yes else _ask(s, advice.option, say, ask, aloud, wait)
     x, needs = options.OPTIONS[name], options.packages(s, name)
     say(f"I set up the option {name}. {x.gives}")
+    aloud(f"I set up the option {name}. {'This takes some minutes, and I tell you when it is ready.' if x.detectors else ''}")
     if option and needs and not yes:
+        question = f"I load up to {options.megabytes(s, name)} MB. Press Enter to go on, or type no"
+        if wait:
+            question += f". Without an answer I go on after {wait} seconds"
+        aloud(f"{question}.")
         try:
-            answer = ask(f"I load up to {options.megabytes(s, name)} MB. Press Enter to go on, or type no: ").strip().lower()
+            answer = ask(f"{question}: ").strip().lower()
         except EOFError:
             answer = ""
         if answer not in ("", "y", "yes", "j", "ja"):
@@ -375,22 +396,23 @@ def setup(option=None, *, models=(), folder=None, yes=False, say=print, ask=inpu
                     pip([n], say)
                 except SetupError as e:
                     say(f"{n.split('=')[0]} is not available here and is left out. {str(e)[:160]}")
-        config = _camera(config, x, s, folder, say)
+        config = _camera(config, x, s, folder, say, tell)
     if x.questions and config.option != "core":
         config.questions = _questions(s, folder, say)
     config.save(folder)
     say(f"Everything is ready in {folder}.")
+    aloud("Everything is ready.")
     return config
 
 
-def _camera(config: Config, x: options.Option, s: System, folder: Path, say) -> Config:
+def _camera(config: Config, x: options.Option, s: System, folder: Path, say, tell) -> Config:
     there, threads = runtime.installed(), options.threads(s)
     ways = [w for w in options.backends(s, x.name) if w in there]
     # Somebody who has CUDA installed already can use it.
     if "cuda" in there and "nvidia" not in ways:
         ways.insert(0, "cuda")
     model = _distance_model(folder, say)
-    say("Measuring how fast this computer is. This takes about a minute.")
+    tell("Measuring how fast this computer is. This takes about a minute.")
 
     found = {}
 
@@ -408,7 +430,7 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say) -> 
     best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
     if best is None or best.ms > SLOW:
         why = "No model gives correct results here." if best is None else f"The names in one picture take {best.ms:.0f} ms, and that is too slow for somebody who walks."
-        say(f"{why} I set up the option core without the camera.")
+        tell(f"{why} I set up the option core without the camera.")
         return Config(option="core", machine=config.machine, map=config.map)
     way = runtime.BACKENDS[best.backend].title
     say(f"I use the model {best.detector} with {best.size} pixels on {way}: {best.ms:.0f} ms for a picture.")
@@ -430,14 +452,14 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say) -> 
     if whole > LATE:
         why = f"Distances and names take {whole:.0f} ms for a picture."
     if why:
-        say(f"{why} So the camera names things, but it does not warn you.")
+        tell(f"{why} So the camera names things, but it does not warn you.")
     else:
         config.distances, config.distance_ms = far.backend, far.ms
         config.distance_spare, config.distance_spare_ms = spare(found["distances"], far.backend, LATE)
         say(f"Distances for the warnings come from {runtime.BACKENDS[far.backend].title}: {far.ms:.0f} ms for a picture.")
         if whole > GOOD:
             part = "one of five" if whole <= FAIR else "one of three"
-            say(f"With the names that is {whole:.0f} ms. This is slow: {part} warnings will come too late or not at all.")
+            tell(f"With the names that is {whole:.0f} ms. This is slow: {part} warnings will come too late or not at all.")
     # Prepares the first start for the usual forms of a picture.
     open_detector(config, folder)
     if measure := open_distances(config, folder):

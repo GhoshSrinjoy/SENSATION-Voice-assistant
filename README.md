@@ -31,9 +31,9 @@ sensation
 There is one package and one command. The first start does the rest:
 
 1. It checks the processor, the memory, the graphics processor and the system.
-2. It shows the options and recommends the best one for this computer. Enter takes it.
+2. It shows the options and recommends the best one for this computer. Enter takes it. It also speaks, unless a screen reader reads everything already, and says how much it has to load. Without a keyboard nothing is lost: after a minute it takes the recommended one.
 3. It installs what this option needs. Every file has a fixed version and is compared with its checksum.
-4. It measures how fast this computer really is. It tries every way to run the models, compares the results with those of the main processor, and keeps the best one that is fast enough. A way that is fast but wrong is not used.
+4. It measures how fast this computer really is, also when it has worked for some seconds and gets warm. It tries every way to run the models, compares the results with those of the main processor, and keeps the best one that is fast enough. A way that is fast but wrong is not used.
 5. It starts. From then on it needs no connection, and it never sends pictures, positions or questions anywhere.
 
 | Option | What it can do | Loads about |

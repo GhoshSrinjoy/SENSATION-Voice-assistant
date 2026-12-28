@@ -47,6 +47,8 @@ For phones and devices without Python, `cargo build --release --lib --manifest-p
 
 The whole navigator is in this library. It has no clock, threads or devices of its own: your program passes the time, distances and boxes of the pictures, positions and questions, and gets back what to say and show. `sensation_ways` decides when it is time to run a model in another way, because the graphics processor has become slow or has failed.
 
+If you ask a model of your own about a picture, ask `sensation_cannot` first. It knows the questions that no camera may answer, such as whether the light is green, and what to say instead.
+
 ## Connect it to another program
 
 With `--json` every event is one JSON object in one line, and positions, directions and questions can come in the same way. So a phone, a vibrating belt or another program can use it without knowing Python.

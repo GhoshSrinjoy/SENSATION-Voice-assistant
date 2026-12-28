@@ -163,6 +163,7 @@ scene_text = _function("scene_text", _H, _H, _P(_SIZE))
 
 thing = _function("thing", _I32, _TEXT, _SIZE, _P(Thing), _TEXT, _SIZE)
 labels = _function("labels", _I32, _TEXT, _SIZE, _TEXT, _SIZE)
+cannot = _function("cannot", _I32, _TEXT, _SIZE, _TEXT, _SIZE)
 finder_open = _function("finder_open", _H, _TEXT, _SIZE, _F32, _TEXT, _SIZE)
 finder_close = _function("finder_close", None, _H)
 finder_find = _function("finder_find", _I32, _H, _H, _H, _U32, _P(Box))

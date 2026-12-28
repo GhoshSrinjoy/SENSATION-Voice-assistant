@@ -1,7 +1,7 @@
 """Builds the engine and puts it into a wheel that works with every Python version of one system.
 
 The voice assistant for the desktop is not built here, because it takes minutes and some gigabytes. Its sources come
-along, and `sensation setup desktop` builds it for whoever wants it.
+along with those of the engine, and `sensation setup desktop` builds it for whoever wants it.
 
 What was built somewhere else can be packed too: SENSATION_LIBRARY is the path of the engine, SENSATION_DESKTOP the path
 of the voice assistant, and SENSATION_PLATFORM the name of the system, for example manylinux_2_28_aarch64."""
@@ -27,9 +27,10 @@ class Package(build_py):
         for old in folder.glob("native.*"):
             old.unlink()
         shutil.copyfile(engine, folder / f"native{Path(engine).suffix}")
+        for part in ("engine", "assistant"):  # the assistant needs the engine next to it
+            shutil.rmtree(folder / part, ignore_errors=True)
+            shutil.copytree(part, folder / part, ignore=shutil.ignore_patterns("target"))
         assistant = folder / "assistant"
-        shutil.rmtree(assistant, ignore_errors=True)
-        shutil.copytree("assistant", assistant, ignore=shutil.ignore_patterns("target"))
         if program := os.environ.get("SENSATION_DESKTOP"):
             to = assistant / f"sensation-desktop{Path(program).suffix}"
             shutil.copyfile(program, to)

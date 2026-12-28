@@ -157,6 +157,16 @@ def _runtime(name: str, machine: str) -> str:
     return ""
 
 
+def screen_reader() -> bool:
+    """Does a screen reader run? It reads every line of the output, so a second voice would only disturb."""
+    if sys.platform == "win32":
+        on = c.c_int()
+        return bool(c.windll.user32.SystemParametersInfoW(0x46, 0, c.byref(on), 0) and on.value)
+    if sys.platform == "darwin":
+        return _run("defaults", "read", "com.apple.universalaccess", "voiceOverOnOffKey") == "1"
+    return _run("gsettings", "get", "org.gnome.desktop.a11y.applications", "screen-reader-enabled") == "true"
+
+
 def probe(folder=None) -> System:
     """Looks at the computer. Takes less than a second."""
     from . import _native

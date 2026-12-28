@@ -587,6 +587,11 @@ class Setup(unittest.TestCase):
         self.assertIn("Nothing was installed", choose("a", "b", "c")[0])
         done, said, _ = choose(yes=True)
         self.assertEqual((done, [line for line in said if line.startswith("Option")]), ("full", []), "nobody is there who could choose")
+        heard = []
+        choose("", aloud=heard.append, wait=60)
+        self.assertEqual([h.split(".")[0] for h in heard], ["Welcome to SENSATION", "I recommend the option full", "Press Enter for full, or type core, edge or standard", "I set up the option full", "Everything is ready"])
+        self.assertRegex(heard[1], "I have to load up to [0-9]+ megabytes for it, only this time.")
+        self.assertIn("Without an answer I take full after 60 seconds.", heard[2])
         old = replace(self.PC, runtime="This system is too old.")
         done, said, _ = choose("", system=old)
         self.assertEqual((done, sum(line.startswith("Option") for line in said)), ("core", 1))
@@ -788,7 +793,7 @@ class Ways(unittest.TestCase):
             model = Path(FOLDER.name) / "a.onnx"
             fakes = dict(_distance_model=lambda *_: model, fetch=lambda *_: model, model_of=lambda *_: (model, ["person"]), open_detector=mock.DEFAULT, open_distances=lambda *_: None)
             with mock.patch.multiple(install, **fakes), mock.patch.object(install.runtime, "installed", return_value=["cpu", "webgpu"]), mock.patch.object(install.runtime, "measure", measure), mock.patch.object(install.runtime, "together", return_value=together):
-                return install._camera(install.Config(option="standard"), options.OPTIONS["standard"], Setup.PC, Path(FOLDER.name), said.append), " ".join(said)
+                return install._camera(install.Config(option="standard"), options.OPTIONS["standard"], Setup.PC, Path(FOLDER.name), said.append, said.append), " ".join(said)
 
         config, said = setup(dict(ms=12.0, distance_ms=10.0, p95=30.0))
         self.assertEqual((config.backend, config.ms, config.distances, config.distance_ms, config.p95), ("webgpu", 12.0, "webgpu", 10.0, 30.0))
@@ -1272,6 +1277,26 @@ class CommandLine(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "answer" and "Main Street" in e["text"] for e in events))
         self.assertEqual(events[-1]["kind"], "state")
 
+    def test_a_start_without_a_keyboard(self):
+        """Whoever does not answer gets the recommended option. A screen reader reads everything itself."""
+        reading, writing = os.pipe()
+        with os.fdopen(reading, encoding="utf8") as stream, os.fdopen(writing, "w", encoding="utf8") as hand, mock.patch.object(sys, "stdin", stream), redirect_stdout(io.StringIO()):
+            keyboard = cli.Keyboard()
+            self.assertEqual(keyboard.ask("Which one? ", 0.2), "")
+            hand.write("edge\nWhere am I?\n")
+            hand.flush()
+            self.assertEqual((keyboard.ask("Which one? ", 5), next(iter(keyboard))), ("edge\n", "Where am I?\n"))
+            hand.close()
+            for _ in range(2):
+                with self.assertRaises(EOFError):
+                    keyboard.ask("And now? ", 5)
+            self.assertEqual(list(keyboard), [])
+        for quiet, reader, speaks in ((False, False, True), (True, False, False), (False, True, False)):
+            with mock.patch.object(cli, "screen_reader", return_value=reader), mock.patch.object(cli, "Aloud") as voice, mock.patch.object(install, "setup") as setup:
+                cli._set_up("edge", quiet=quiet, wait=60)
+                self.assertEqual((setup.call_args.kwargs["aloud"], voice.called), (voice.return_value if speaks else None, speaks))
+        self.assertIn(sensation.system.screen_reader(), (True, False))
+
     def test_a_start_that_fails_is_heard(self):
         """Without a screen nobody reads an error. If the packages are gone, the setup of the same option runs again."""
 
@@ -1290,7 +1315,7 @@ class CommandLine(unittest.TestCase):
         install.Config(option="edge", detector="nano", machine="this one").save()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), mock.patch("sensation.voice.system_voice", return_value=Engine()):
-            with mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
+            with mock.patch.object(cli, "screen_reader", return_value=False), mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
                 self.assertEqual((cli.main(["walk", "--quiet"]), Engine.heard), (1, []))
                 self.assertIn("because this Python does not have onnxruntime.", out.getvalue())
                 before = out.getvalue()
@@ -1333,6 +1358,14 @@ class CommandLine(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code, str(MAP)], capture_output=True, encoding="utf8", timeout=60)
         starts = ["The voice assistant for the desktop starts."] if desktop.program(FOLDER.name) else []  # some packages bring it
         self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["The map of Test Village is from 2026-12-27.", *starts, "Everything works."]), done.stderr)
+
+    def test_no_model_is_asked_about_safety(self):
+        """Not with sensation look either, and not in another program that uses the model for questions alone."""
+        from sensation.questions import Eye
+
+        eye = Eye(FOLDER.name)
+        for question in ("Is the light green?", "Kann ich jetzt über die Straße gehen?", "Is a car coming?"):
+            self.assertTrue(eye.ask(None, question).startswith("I cannot tell"), question)
 
     def test_errors_are_sentences(self):
         for args in (("replay", "nowhere", "walk.gpx"), ("look", "none.jpg")):
