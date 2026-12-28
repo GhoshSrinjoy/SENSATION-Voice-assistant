@@ -23,7 +23,7 @@ class EngineTest {
             val (width, height) = file.nameWithoutExtension.substringAfter('-').split('x').map(String::toInt)
             val walk = Native.open(true, false, false)
             val plan = "names=small\nsize=512\nways=cpu:100\ndistances=cpu:100\nthreads=3"
-            Native.eyes(walk, plan, File(files, "small.onnx").path, "objects365", File(files, "distance.onnx").path, 65f)
+            Native.eyes(walk, plan, File(files, "small.onnx").path, "objects365", File(files, "distance.onnx").path, 65f, 1.3f)
             val picture = ByteBuffer.allocateDirect(width * height * 4)
             val out = StringBuilder()
             val times = mutableListOf<Long>()

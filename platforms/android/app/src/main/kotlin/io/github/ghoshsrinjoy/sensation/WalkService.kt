@@ -84,6 +84,7 @@ class WalkService : LifecycleService() {
     @Volatile private var looked = 0L
     private var failures = 0
     private var pictures = 0
+    @Volatile private var shape = ""
 
     val listens: Boolean get() = ear.listens
 
@@ -181,7 +182,7 @@ class WalkService : LifecycleService() {
         try {
             val file = detector?.let { File(storage.folder, it.file.to).path }.orEmpty()
             Native.runtime()
-            Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: Eye.USUAL)
+            Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: Eye.USUAL, storage.height)
             broken = ""
             looked = SystemClock.elapsedRealtime()
             open = true
@@ -193,6 +194,7 @@ class WalkService : LifecycleService() {
     private fun see(picture: ImageProxy, captured: Long) {
         if (!open || SystemClock.elapsedRealtime() - looked < 1000 / PICTURES) return
         val plane = picture.planes[0]
+        shape = "${picture.width} x ${picture.height}"
         val thread = models
         busy = true
         val problem = try {
@@ -278,6 +280,7 @@ class WalkService : LifecycleService() {
         }
         if (now >= full) {
             full = now + 30_000
+            remember()
             val battery = getSystemService(BatteryManager::class.java)
             val percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             if (percent in 0..100) Native.battery(walk, percent, battery.isCharging, now)
@@ -290,6 +293,20 @@ class WalkService : LifecycleService() {
             Native.watch(walk, now)
             if (now - looked > 500) Native.blind(walk, c.problem, now)
         }
+    }
+
+    /** Keeps what this walk has shown: how high somebody carries the phone, and what helps to find out why something is wrong. */
+    private fun remember() {
+        val c = camera ?: return
+        val s = numbers().split(' ').takeIf { it.size == 7 && it[0] != "0" } ?: return
+        s[6].toFloat().takeIf { it > 0 }?.let { storage.height = it }
+        storage.numbers = """
+            ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, SENSATION ${packageManager.getPackageInfo(packageName, 0).versionName}
+            ${c.about}, picture $shape
+            the camera is ${s[6]} m above the ground
+            ${s[0]} pictures, ${s[2]} ms from a picture to its sentence, ${s[3]} ms in 95 of 100
+            ${storage.plan.lines().filterNot { it.startsWith("words=") }.joinToString(" ")}
+        """.trimIndent().trim()
     }
 
     /** Lets the voice, the screen and the vibration carry out what the engine wants. */
@@ -462,6 +479,7 @@ class WalkService : LifecycleService() {
 
     private fun close() {
         main.removeCallbacksAndMessages(null)
+        remember()
         keys.reset()
         ear.stop()
         camera?.stop()

@@ -67,7 +67,7 @@ class MainActivity : Activity() {
         Setup.quiet = { step == Step.LOADING && speaker?.speaks != true }
         WalkService.watcher = ::walked
         if (step > Step.PHONE) goOn()
-        show(step)
+        show(if (step == Step.HOME && storage.outdated) Step.LOADING else step)
         main.post(refresh)
     }
 
@@ -372,7 +372,7 @@ class MainActivity : Activity() {
         val p = page
         // Somebody who listens gets a sentence now and then, and not for every percent.
         val mark = s.text.hashCode() + s.percent.coerceAtLeast(0) / 25
-        val whole = getString(R.string.loading_text) + "\n\n" + text
+        val whole = getString(if (storage.outdated) R.string.loading_new else R.string.loading_text) + "\n\n" + text
         if (p == null || p.heading.text != getString(R.string.loading) || p.choices.isNotEmpty()) {
             page(R.string.loading, whole)
             page?.body?.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE // a screen reader reads what is new
@@ -478,7 +478,15 @@ class MainActivity : Activity() {
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         page(R.string.about, getString(R.string.about_text, version),
             Choice(getString(R.string.licenses), getString(R.string.licenses_words)) { licenses() },
+            Choice(getString(R.string.numbers), getString(R.string.numbers_words)) { numbers() },
             Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { settings() },
+        )
+    }
+
+    private fun numbers() {
+        back = ::about
+        page(R.string.numbers, getString(R.string.numbers_text, storage.numbers.ifEmpty { getString(R.string.numbers_none) }),
+            Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { about() },
         )
     }
 

@@ -83,6 +83,7 @@
 
     <string name="loading">I prepare everything</string>
     <string name="loading_text">This takes a few minutes. Please leave the app open until it is done.</string>
+    <string name="loading_new">This app is new now and knows better how far away things are. For that I have to measure this phone once more. Please leave the app open until it is done.</string>
     <string name="loading_models">I load what the camera needs</string>
     <string name="loading_map">I load the map of %1$s</string>
     <string name="making_map">Now I make the map from it. That takes less than a minute.</string>
@@ -161,6 +162,10 @@
     <string name="about">About this app</string>
     <string name="about_words">about this app|about|über diese app</string>
     <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0. All other sources: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md\n\nTell what happened, or ask something: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues</string>
+    <string name="numbers">Numbers for helpers</string>
+    <string name="numbers_words">numbers for helpers|numbers|helpers|zahlen</string>
+    <string name="numbers_text">Your last walk in numbers. If distances are wrong or warnings come late, they help to find out why.\n\n%1$s</string>
+    <string name="numbers_none">Nothing yet. They come with the first walk that uses the camera.</string>
     <string name="licenses">Licenses</string>
     <string name="licenses_words">licenses|license|lizenzen</string>
     <string name="licenses_text">They belong to the parts of this app that other people have made. This is long, so only a screen reader reads it to you.</string>

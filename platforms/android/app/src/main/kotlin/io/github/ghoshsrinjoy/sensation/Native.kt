@@ -34,7 +34,7 @@ internal object Native {
 
     // The camera.
     @JvmStatic external fun plan(crossing: ByteArray, distances: String, models: String, log: String, seconds: Float): String
-    @JvmStatic external fun eyes(walk: Long, plan: String, names: String, labels: String, distances: String, view: Float)
+    @JvmStatic external fun eyes(walk: Long, plan: String, names: String, labels: String, distances: String, view: Float, height: Float)
     @JvmStatic external fun watch(walk: Long, now: Long)
 
     /** [right], [down] and [ahead] say which way is up in the picture, see [Level]. */

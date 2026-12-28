@@ -559,6 +559,11 @@ impl Navigator {
         self.wanted.as_deref()
     }
 
+    /// How high somebody carries the camera, see `Look::carried`. A good beginning for the next walk.
+    pub fn carried(&self) -> Option<f32> {
+        self.look.as_ref().and_then(Look::carried)
+    }
+
     pub fn state(&self, now: u64) -> State {
         let mut ages: Vec<f64> = self.latency.iter().copied().collect();
         ages.sort_by(f64::total_cmp);

@@ -109,9 +109,9 @@ impl Look {
         }
     }
 
-    /// How high the camera is above the ground, in metres, as far as the distances have shown it.
-    pub fn carried(&self) -> f32 {
-        self.scene.as_ref().map_or(self.camera, |s| s.carried().metres())
+    /// How high the camera is above the ground, in metres, if the distances have shown it several times.
+    pub fn carried(&self) -> Option<f32> {
+        self.scene.as_ref().map(|s| s.carried()).filter(|c| c.sure()).map(|c| c.metres())
     }
 
     /// The distances of this picture. False if they do not fit, see `Scene::depth`.

@@ -52,6 +52,10 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
     /** The lens that has made the last picture, in millimeters, or 0 if this phone does not tell it. */
     @Volatile var lens = 0f
         private set
+
+    /** The same in more words, for somebody who helps. */
+    @Volatile var about = ""
+        private set
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
 
@@ -103,7 +107,8 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
             // For something near, a phone may take its wide lens. It cuts that picture, so it shows as much as before.
             val shows = own.view(now).takeUnless { v -> part != null && wider && usual?.let { v == null || v / it !in 0.85f..1.18f } == true } ?: usual ?: return
             view = known ?: smaller(shows, (cut?.let(whole::share) ?: 1f) / zoom)
-            Log.i("sensation", "camera: lens $now mm of ${part ?: "one"}, zoom $zoom, $cut of $whole, view $view degrees")
+            about = "lens $now mm of camera ${part ?: "one"}, zoom $zoom, ${cut?.toShortString()} of $whole, sees $view degrees"
+            Log.i("sensation", about)
         }
     }
 

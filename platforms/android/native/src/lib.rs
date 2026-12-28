@@ -165,9 +165,10 @@ native! {
 
 native! {
     /// Opens the models that the plan has chosen. `names` is the file of the model for names, and `labels` the list that it
-    /// knows. `view` is what the camera sees along the longer side of its pictures, in degrees.
+    /// knows. `view` is what the camera sees along the longer side of its pictures, in degrees, and `height` about how many
+    /// metres it is above the ground.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_eyes(
-        env, number: jlong, plan: JString<'l>, names: JString<'l>, labels: JString<'l>, distances: JString<'l>, view: jfloat
+        env, number: jlong, plan: JString<'l>, names: JString<'l>, labels: JString<'l>, distances: JString<'l>, view: jfloat, height: jfloat
     ) {
         let walk = walk(number)?;
         let (plan, labels) = (Plan::read(&plan.try_to_string(env)?), labels.try_to_string(env)?);
@@ -176,7 +177,7 @@ native! {
         let eyes = Eyes::open(runtime()?, &plan, (Path::new(&names), &labels), Path::new(&distances))?;
         let list = if plan.names.is_empty() { vec![] } else { labels_of(&labels) };
         let usual = plan.ways.first().map_or(0.0, |w| w.1) + plan.distances.first().map_or(0.0, |d| d.1);
-        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.3, OFF, usual as f64) {
+        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, height, OFF, usual as f64) {
             return Err("The camera of this phone sees an angle that cannot be right.".into());
         }
         *lock(&walk.eyes) = Some(Arc::new(Mutex::new(eyes)));
@@ -375,10 +376,13 @@ native! {
 
 native! {
     /// How it is going: pictures, does it warn now, usual milliseconds from a picture to its sentence, the most in 95 of
-    /// 100, is there a position, does it lead somewhere.
+    /// 100, is there a position, does it lead somewhere, and how many metres above the ground the camera is, 0 if nobody
+    /// knows that yet.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_state(env, number: jlong, now: jlong) -> JString<'l> {
-        let s = lock(&walk(number)?.navigator).state(now as u64);
-        Ok(env.new_string(format!("{} {} {} {} {} {}", s.pictures, s.warns, s.latency, s.latency_95, s.position, s.going))?)
+        let walk = walk(number)?;
+        let navigator = lock(&walk.navigator);
+        let (s, height) = (navigator.state(now as u64), navigator.carried().unwrap_or(0.0));
+        Ok(env.new_string(format!("{} {} {} {} {} {} {height:.2}", s.pictures, s.warns, s.latency, s.latency_95, s.position, s.going))?)
     }
 }
 

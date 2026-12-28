@@ -57,11 +57,11 @@ object Setup {
     fun megabytes(s: Storage): Long = needed(s).filterNot(s::there).sumOf { it.size } / 1_000_000
 
     /** The first model for names is the best one. A smaller one follows only if this phone is too slow for it. */
-    private fun needed(s: Storage) = listOf(s.weights, s.detectors.first().file)
+    private fun needed(s: Storage) = listOf(s.detectors.first().file)
 
     private fun models(app: Context, s: Storage) {
         load(app, s, needed(s))
-        s.prepareDistances()
+        s.distances // so that the trial does not count the time for writing it
         while (true) {
             tell(State(app.getString(R.string.measuring), -1))
             Thread.sleep(500) // so that somebody hears that first

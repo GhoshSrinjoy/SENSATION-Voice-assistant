@@ -136,6 +136,11 @@ impl Carried {
         self.height.exp()
     }
 
+    /// Has the ground shown it several times? A guess is not worth remembering.
+    pub fn sure(&self) -> bool {
+        self.unsure < 0.065 * 0.065
+    }
+
     /// The ground seems to be so many metres below the camera, and that is usually wrong by `off`.
     fn learn(&mut self, t: u64, seems: f32, off: f32) {
         if self.learned.is_some_and(|l| t.saturating_sub(l) < LEARN_MS) {

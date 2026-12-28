@@ -1,5 +1,6 @@
 package io.github.ghoshsrinjoy.sensation
 
+import android.content.Context
 import android.content.Intent
 import android.system.Os
 import android.view.View
@@ -45,10 +46,27 @@ class StartTest {
         Native.runtime()
         val s = Storage(context)
         assertEquals(listOf("small", "nano"), s.detectors.map { it.name })
-        assertTrue(s.weights.url.startsWith("https://") && s.weights.sha256.length == 64)
+        assertTrue(s.detectors.all { it.file.url.startsWith("https://") && it.file.sha256.length == 64 })
         // The trial opens the runtime. Without its files it says which one it needs first.
         val log = File(context.cacheDir, "trial.log").apply { delete() }
         assertEquals("load small", Native.plan(s.crossing(), "/nowhere", "small\tobjects365\t/nowhere\t512", log.path, 0.1f))
+    }
+
+    /** Version 2.1 has loaded 99 megabytes for another model, and what it has measured says nothing about the one of today. */
+    @Test
+    fun newModels() {
+        val s = Storage(context)
+        val (plan, ready) = s.plan to s.ready
+        val old = File(s.folder, "models/distance/old.pth").apply { parentFile!!.mkdirs() }.apply { writeText("numbers") }
+        s.distances.delete()
+        assertTrue(s.distances.length() > 1_000_000 && !old.exists())
+        s.plan = "names=\nways=\ndistances=cpu:50.0\nthreads=4"
+        s.ready = true
+        assertTrue(s.sees && !s.outdated)
+        context.getSharedPreferences("sensation", Context.MODE_PRIVATE).edit().putInt("models", 1).commit()
+        assertTrue(!s.sees && s.outdated)
+        s.plan = plan
+        s.ready = ready
     }
 
     @Test

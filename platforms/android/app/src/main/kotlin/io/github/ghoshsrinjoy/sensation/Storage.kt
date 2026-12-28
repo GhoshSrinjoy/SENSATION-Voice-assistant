@@ -31,9 +31,20 @@ class Storage(private val context: Context) {
         }
     }
 
-    /** The numbers of the model for distances. How to calculate with them is part of the app. */
-    val weights: Remote by lazy { remote(models.getJSONObject("distances")) }
-    val distances: File get() = File(folder, weights.to).resolveSibling("distance.onnx")
+    /** The model for distances. It is part of the app, but the engine wants a file. Every update of the app can bring a new one. */
+    val distances: File
+        get() {
+            val here = File(folder, "models/distance-$updated.onnx")
+            if (!here.isFile) {
+                // The one before, and the numbers that version 2.1 has loaded for it.
+                here.parentFile?.listFiles { f -> f.name.startsWith("distance") }?.forEach(File::deleteRecursively)
+                write(here, asset("distance.onnx").use { it.readBytes() })
+            }
+            return here
+        }
+
+    /** When this version of the app came to the phone. */
+    private val updated get() = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
 
     private fun remote(m: JSONObject) = Remote(m.getString("url"), m.getLong("size"), m.getString("sha256"), m.getString("to"))
 
@@ -41,29 +52,31 @@ class Storage(private val context: Context) {
 
     fun there(file: Remote) = File(folder, file.to).length() == file.size
 
-    /** Puts the part of the model for distances that belongs to the app next to its numbers. */
-    fun prepareDistances() {
-        val new = asset("distance.onnx").use { it.readBytes() }
-        if (!distances.isFile || !distances.readBytes().contentEquals(new)) write(distances, new)
-    }
-
     /** The picture with which the phone is measured. */
     fun crossing(): ByteArray = InflaterInputStream(asset("crossing.bin")).use { it.readBytes() }
 
     /** What the trial has written down. An update of the phone or of the app can change everything, so it has a new one. */
     val log: File
         get() {
-            val name = "trial-${context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime}-${Build.FINGERPRINT.hashCode()}.log"
+            val name = "trial-$updated-${Build.FINGERPRINT.hashCode()}.log"
             folder.listFiles { f -> f.name.startsWith("trial-") && f.name != name }?.forEach(File::delete)
             return File(folder, name)
         }
 
     private val setup get() = File(folder, "setup.txt")
 
-    /** How this phone runs the models. Empty if nobody has measured it yet, or if the camera is not wanted. */
+    /** How this phone runs the models. Empty if nobody has measured it with these models yet, or if the camera is not wanted. */
     var plan: String
-        get() = if (setup.isFile) setup.readText() else ""
-        set(value) = write(setup, value.toByteArray())
+        get() = if (setup.isFile && measured) setup.readText() else ""
+        set(value) {
+            write(setup, value.toByteArray())
+            own.edit().putInt("models", MODELS).apply()
+        }
+
+    private val measured get() = own.getInt("models", 1) == MODELS
+
+    /** Was the phone measured with the models of an older version? */
+    val outdated: Boolean get() = camera && ready && setup.isFile && !measured
 
     /** Has the trial found a way to use the camera? */
     val sees: Boolean get() = camera && (of("ways").isNotEmpty() || of("distances").isNotEmpty())
@@ -127,6 +140,16 @@ class Storage(private val context: Context) {
         get() = own.getBoolean("keys", true)
         set(value) = own.edit().putBoolean("keys", value).apply()
 
+    /** About how many meters above the ground somebody carries the phone. Every walk learns it, and the next one begins with it. */
+    var height: Float
+        get() = own.getFloat("height", 1.3f)
+        set(value) = own.edit().putFloat("height", value).apply()
+
+    /** The last walk in numbers, for somebody who helps. */
+    var numbers: String
+        get() = own.getString("numbers", "").orEmpty()
+        set(value) = own.edit().putString("numbers", value).apply()
+
     /** For which voice the sounds of [Clips] were made. */
     var voice: String
         get() = own.getString("voice", "").orEmpty()
@@ -151,4 +174,9 @@ class Storage(private val context: Context) {
     var map: String
         get() = own.getString("map", "").orEmpty()
         set(value) = own.edit().putString("map", value).apply()
+
+    private companion object {
+        /** Goes up with every change of the models, because then every phone has to be measured again. */
+        const val MODELS = 2
+    }
 }
