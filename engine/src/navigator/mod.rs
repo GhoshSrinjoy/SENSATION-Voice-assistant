@@ -161,6 +161,8 @@ pub struct Navigator {
     mute: bool,
     fix: Option<Fix>,
     fixed_at: Option<u64>,
+    /// The last position from before the walk, when somebody told it, and how old it was then.
+    before: Option<(Fix, u64, u64)>,
     start: Option<Goal>,
     found: Option<Goal>,
     receiving: Option<u64>,
@@ -204,6 +206,7 @@ impl Navigator {
             mute: false,
             fix: None,
             fixed_at: None,
+            before: None,
             start: None,
             found: None,
             receiving: None,
@@ -408,6 +411,12 @@ impl Navigator {
         let Some(look) = self.look.as_ref().filter(|_| self.current(now)) else { return String::new() };
         let name = look.seen().iter().filter_map(|s| look.name(s.class_id)).find(|n| wanted.contains(n));
         name.map(|n| format!(" The camera sees {}{n}.", if n == "stairs" { "" } else if n.starts_with(['a', 'e', 'i', 'o', 'u']) { "an " } else { "a " })).unwrap_or_default()
+    }
+
+    /// Where the device was before the walk, so many milliseconds ago. In a building the first new position can take long, and
+    /// until then this one answers "Where am I?".
+    pub fn was_at(&mut self, fix: Fix, age: u64, now: u64) {
+        self.before = (fix.lat.abs() <= 90.0 && fix.lon.abs() <= 180.0 && fix.accuracy >= 0.0).then_some((fix, now, age));
     }
 
     /// The compass of the device in degrees from north.
@@ -796,6 +805,33 @@ mod tests {
         assert_eq!(walk(0.0, 0..5).0.iter().filter(|n| n.0 == Kind::Problem).count(), 0);
         assert_eq!(walk(50_000.0, 6..13), (vec![(Kind::Problem, 2, why.clone())], why, 1));
         assert!(walk(0.0, 14..22).0.contains(&(Kind::Status, 1, "I am on the map again.".into())));
+    }
+
+    #[test]
+    fn at_home() {
+        use crate::navigation::map::{Way, town::{Town, at, line, spot}};
+        let town = Town::new("home", &[line(Way::Road, 0, "Mill Lane", &[(0.0, 0.0), (0.0, 300.0)])], &[spot(crate::navigation::map::Kind::House, 0, "Mill Lane", "7", 10.0, 100.0)]);
+        let fix = |east: f32, north: f32, accuracy: f32| {
+            let (lat, lon) = at(east, north);
+            Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy, time: 0.0 }
+        };
+        let mut nav = navigator(false, false);
+        assert_eq!(nav.ask("Where am I?", 0, 0).text, TERMINAL.no_map);
+        nav.map(Some(Guide::new(town.map())));
+        assert!(nav.ask("Where am I?", 0, 0).text.starts_with("I have no position yet. Inside of a building"));
+        // Without any position an address is still exact.
+        assert_eq!(nav.ask("I live at Mill Lane 7.", 0, 0).text, "I remember Mill Lane 7 as your home. When you are outside, say: take me home.");
+        assert_eq!(nav.ask("I live at Hill Road 99", 0, 0).text, "I find nothing with the name hill road 99 on the map.");
+        // The phone knew a position three minutes before the walk.
+        nav.was_at(fix(0.0, 100.0, 20.0), 170_000, 1000);
+        let old = nav.ask("Where am I?", 0, 11_000).text;
+        assert_eq!(old, "I have no position now, but I had one 3 minutes ago. You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 20 meters.");
+        assert!(nav.fix(fix(0.0, 100.0, 45.0), 12_000));
+        assert_eq!(nav.ask("Where am I?", 0, 13_000).text, "You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 45 meters.");
+        assert_eq!(nav.ask("Remember this place as my chair", 0, 13_000).text, "I remember this place as chair. It can be wrong by 45 meters. Outside it gets better, so you can say this again there.");
+        assert!(nav.fix(fix(0.0, 100.0, 95.0), 14_000) && nav.ask("Remember this place as my chair", 0, 14_000).text.starts_with("The position is too inaccurate now."));
+        // Three kilometres from home nobody says that.
+        assert!(nav.fix(fix(0.0, 3000.0, 9.0), 15_000) && !nav.ask("Where am I?", 0, 15_000).text.contains("home"));
     }
 
     #[test]

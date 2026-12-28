@@ -3,6 +3,7 @@
 use super::{Event, Kind, Navigator, Question, place};
 use crate::language::safety::cannot;
 use crate::navigation::clock;
+use crate::navigation::map::{fixed, offset};
 use crate::navigation::places::Goal;
 use crate::navigation::route::round;
 use crate::vision::scene::capital;
@@ -10,9 +11,10 @@ use crate::vision::things::{called, is_known, thing};
 
 const HELP: &str = "You can ask: What is in front of me? What comes next? Where am I? What is around me? \
     Where is the nearest pharmacy? Take me there. Take me to Main Street 7. How far is it? Stop the route. \
-    Remember this place as home. Take me home. Take me back. \
+    Remember this place as home. I live at Main Street 7. Take me home. Take me back. \
     Find a chair. Stop looking. Read the text. What time is it? Repeat. Be quiet.";
 const NO_POSITION: &str = "I have no position yet.";
+const NO_POSITION_INSIDE: &str = "I have no position yet. Inside of a building that can take a while. It helps to go to a window and to switch on Wi-Fi.";
 const NO_PICTURE: &str = "I have no picture now, so I do not know what is in front of you.";
 
 impl Navigator {
@@ -75,6 +77,7 @@ impl Navigator {
             "find" => return self.find(argument, now),
             "goto" => return self.go(argument, now),
             "remember" | "forget" | "places" => return self.remember(tool, argument, now),
+            "live" => return self.live(argument),
             "far" => return answer(self.guide.as_ref().map_or(self.set.words.no_map.into(), |g| g.rest())),
             "leave" => return self.leave(),
             "guideoff" if self.guide.as_ref().is_some_and(|g| g.trip().is_some()) => return self.leave(),
@@ -120,10 +123,37 @@ impl Navigator {
         match (&mut self.guide, tool) {
             (Some(g), "ahead" | "next") => answer(g.coming()),
             (Some(g), "around") if !see => answer(g.around()),
-            (Some(g), "where") => answer(g.here()),
+            (Some(_), "where") => self.where_am_i(now),
             _ if self.set.camera && tool != "where" => answer(self.what_is_there(now)),
             _ => answer(self.set.words.no_map),
         }
+    }
+
+    /// Also inside of a house, where the last position may be some minutes old.
+    fn where_am_i(&mut self, now: u64) -> Event {
+        let since = |t: u64| now.saturating_sub(t);
+        let last = self.fix.zip(self.fixed_at).map(|(f, t)| (f, since(t))).or(self.before.map(|(f, t, age)| (f, since(t) + age)));
+        let (Some((fix, age)), Some(guide)) = (last, &mut self.guide) else { return answer(NO_POSITION_INSIDE) };
+        guide.was_at(fix);
+        let mut text = guide.here();
+        let here = fixed(fix.lat, fix.lon);
+        let far = |at: (i32, i32)| {
+            let (x, y) = offset(here, at);
+            x.hypot(y)
+        };
+        let near = self.places.iter().map(|p| (far(p.1), &p.0)).filter(|p| p.0 < 25.0 + fix.accuracy.min(75.0)).min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, name)) = near {
+            text = format!("You are near {name}. {text}");
+        }
+        if age > 15_000 {
+            let time = match (age + 30_000) / 60_000 {
+                0 | 1 => "a minute".to_string(),
+                m if m < 90 => format!("{m} minutes"),
+                m => format!("{} hours", (m + 30) / 60),
+            };
+            text = format!("I have no position now, but I had one {time} ago. {text}");
+        }
+        answer(text)
     }
 
     fn what_is_there(&self, now: u64) -> String {
@@ -243,11 +273,26 @@ impl Navigator {
         let Some(fix) = self.fix.filter(|_| self.fixed_at.is_some_and(|t| now.saturating_sub(t) <= 10_000)) else {
             return places(NO_POSITION.into());
         };
-        if fix.accuracy > 30.0 {
-            return places("The position is too inaccurate now. Please try it again outside.".into());
+        if fix.accuracy > 80.0 {
+            return places("The position is too inaccurate now. Please try it again outside. Or say your address, for example: I live at Main Street 7.".into());
         }
         self.place(name, Some((fix.lat, fix.lon)));
-        places(format!("I remember this place as {name}. It can be wrong by {} meters.", round(fix.accuracy)))
+        let better = if fix.accuracy > 25.0 { " Outside it gets better, so you can say this again there." } else { "" };
+        places(format!("I remember this place as {name}. It can be wrong by {} meters.{better}", round(fix.accuracy)))
+    }
+
+    /// "I live at Main Street 7." An address is exact, also for somebody who sits at home and has no good position there.
+    fn live(&mut self, words: &str) -> Event {
+        let places = |t: String| Event { detail: "places".into(), ..answer(t) };
+        let Some(guide) = &mut self.guide else { return answer(self.set.words.no_map) };
+        match guide.address(words) {
+            Some(g) if g.exact => {
+                self.place("home", Some((g.at.0 as f64 / 1e7, g.at.1 as f64 / 1e7)));
+                places(format!("I remember {} as your home. When you are outside, say: take me home.", g.title()))
+            }
+            Some(g) => places(format!("I find nothing with the name {words}. Do you mean {}? Then say: I live at {}.", g.title(), g.title())),
+            None => places(format!("I find nothing with the name {words} on the map.")),
+        }
     }
 }
 

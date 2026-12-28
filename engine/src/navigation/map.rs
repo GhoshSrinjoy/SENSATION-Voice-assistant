@@ -103,6 +103,34 @@ pub struct Line {
     pub points: Vec<(i32, i32)>,
 }
 
+/// A part of a town, a town or a state with its borders, or only the middle of a place that has none on the map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Area {
+    /// As in OpenStreetMap: 4 is a state, 6 a county, 8 a town, and 9 to 11 are its parts.
+    pub level: u8,
+    /// How many hundred metres around its middle people call by this name. 0 if the borders are known.
+    pub reach: u8,
+    pub name: String,
+    /// Closed lines, and what is inside of an odd number of them belongs to the area. Or one line with only the middle.
+    pub rings: Vec<Vec<(i32, i32)>>,
+}
+
+impl Area {
+    fn has(&self, p: (i32, i32)) -> bool {
+        let mut inside = false;
+        for r in self.rings.iter().filter(|r| r.len() > 2) {
+            let mut a = r[r.len() - 1];
+            for &b in r {
+                if (a.0 > p.0) != (b.0 > p.0) && (p.1 as f64) < a.1 as f64 + (b.1 as f64 - a.1 as f64) * (p.0 as f64 - a.0 as f64) / (b.0 as f64 - a.0 as f64) {
+                    inside = !inside;
+                }
+                a = b;
+            }
+        }
+        inside
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Tile {
     pub lines: Vec<Line>,
@@ -138,6 +166,18 @@ fn put_signed(out: &mut Vec<u8>, n: i64) {
 fn put_text(out: &mut Vec<u8>, s: &str) {
     put(out, s.len() as u64);
     out.extend(s.as_bytes());
+}
+
+/// Every point as the way from the one before.
+#[cfg(any(feature = "import", test))]
+fn put_points(out: &mut Vec<u8>, points: &[(i32, i32)]) {
+    put(out, points.len() as u64);
+    let mut last = (0, 0);
+    for p in points {
+        put_signed(out, p.0 as i64 - last.0 as i64);
+        put_signed(out, p.1 as i64 - last.1 as i64);
+        last = *p;
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -180,13 +220,7 @@ impl Tile {
             o.extend([l.way as u8, l.steps]);
             put(&mut o, l.flags as u64);
             put_text(&mut o, &l.name);
-            put(&mut o, l.points.len() as u64);
-            let mut last = (0, 0);
-            for p in &l.points {
-                put_signed(&mut o, p.0 as i64 - last.0 as i64);
-                put_signed(&mut o, p.1 as i64 - last.1 as i64);
-                last = *p;
-            }
+            put_points(&mut o, &l.points);
         }
         put(&mut o, self.spots.len() as u64);
         for s in &self.spots {
@@ -205,13 +239,8 @@ impl Tile {
         let mut t = Tile::default();
         for _ in 0..r.count() {
             let (way, steps) = (r.number_byte(), r.number_byte());
-            let (flags, name, n) = (r.number() as u16, r.text(), r.count());
-            let mut last = (0i64, 0i64);
-            let points = (0..n).map(|_| {
-                last = (last.0.wrapping_add(r.signed()), last.1.wrapping_add(r.signed()));
-                (last.0 as i32, last.1 as i32)
-            }).collect();
-            t.lines.push(Line { way: [Way::Road, Way::Path, Way::Steps][(way as usize).min(2)], steps, flags, name, points });
+            let (flags, name) = (r.number() as u16, r.text());
+            t.lines.push(Line { way: [Way::Road, Way::Path, Way::Steps][(way as usize).min(2)], steps, flags, name, points: r.points() });
         }
         for _ in 0..r.count() {
             let (kind, road) = (r.number_byte(), r.number_byte());
@@ -224,6 +253,14 @@ impl Tile {
 }
 
 impl Reader<'_> {
+    fn points(&mut self) -> Vec<(i32, i32)> {
+        let mut last = (0i64, 0i64);
+        (0..self.count()).map(|_| {
+            last = (last.0.wrapping_add(self.signed()), last.1.wrapping_add(self.signed()));
+            (last.0 as i32, last.1 as i32)
+        }).collect()
+    }
+
     fn number_byte(&mut self) -> u8 {
         let b = self.0.first().copied().unwrap_or(0);
         self.0 = self.0.get(1..).unwrap_or(&[]);
@@ -239,6 +276,8 @@ pub struct Map {
     pub date: String,
     /// Does it know where people may walk? Maps of older versions do not.
     pub routes: bool,
+    /// The districts, towns and states. Maps of older versions have none.
+    pub areas: Vec<Area>,
     loaded: HashMap<(i32, i32), Arc<Tile>>,
 }
 
@@ -271,7 +310,55 @@ impl Map {
         }
         // What comes after the list of tiles is new. Older versions of this program do not look at it.
         let routes = r.number() > 0;
-        Ok(Map { file, index, region, date, routes, loaded: HashMap::new() })
+        let areas = (0..r.count()).map(|_| {
+            let (level, reach, name) = (r.number_byte(), r.number_byte(), r.text());
+            let rings = (0..r.count()).map(|_| r.points()).collect();
+            Area { level, reach, name, rings }
+        }).collect();
+        Ok(Map { file, index, region, date, routes, areas, loaded: HashMap::new() })
+    }
+
+    /// The middle of the map, which is where somebody was when it was made.
+    pub fn middle(&self) -> (i32, i32) {
+        let part = |f: fn(&(i32, i32)) -> i32, size: f64| {
+            let (from, to) = self.index.iter().map(|i| f(&i.0)).fold((i32::MAX, i32::MIN), |a, v| (a.0.min(v), a.1.max(v)));
+            if from > to { 0.0 } else { (from as f64 + to as f64 + 1.0) / 2.0 / size }
+        };
+        fixed(part(|t| t.0, ROWS), part(|t| t.1, COLUMNS))
+    }
+
+    /// Where a point belongs: "in Tiergarten, Mitte, Berlin". Without borders on the map it is "near" the middle of
+    /// something. Empty if the map does not know it.
+    pub fn belongs(&self, p: (i32, i32)) -> String {
+        let mut inside: Vec<&Area> = self.areas.iter().filter(|a| a.reach == 0 && a.has(p)).collect();
+        inside.sort_by_key(|a| std::cmp::Reverse(a.level));
+        let level = |from: u8, to: u8, most: usize| inside.iter().filter(move |a| (from..=to).contains(&a.level)).take(most).map(|a| a.name.as_str());
+        // Two parts of a town say where in it. What lies between a town, its county and its state has names that nobody uses.
+        let mut names: Vec<&str> = level(9, 11, 2).chain(level(7, 8, 1)).chain(level(6, 6, 1)).chain(level(4, 4, 1)).collect();
+        let mut seen = std::collections::HashSet::new();
+        names.retain(|n| seen.insert(n.to_lowercase()));
+        let near = |parts: bool| {
+            let far = |a: &Area| {
+                let (x, y) = offset(p, *a.rings.first()?.first()?);
+                Some(x.hypot(y) / (a.reach as f32 * 100.0)).filter(|d| *d <= 1.0)
+            };
+            let all = self.areas.iter().filter(|a| a.reach > 0 && (a.level > 8) == parts && !names.iter().any(|n| n.eq_ignore_ascii_case(&a.name)));
+            all.filter_map(|a| Some((far(a)?, a.name.as_str()))).min_by(|a, b| a.0.total_cmp(&b.0)).map(|a| a.1)
+        };
+        let has = |from: u8, to: u8| inside.iter().any(|a| (from..=to).contains(&a.level));
+        // Berlin is a state and has no other border, but everybody knows that it is a town.
+        let town = has(6, 8) || self.areas.iter().any(|a| a.reach > 0 && a.level == 8 && names.iter().any(|n| n.eq_ignore_ascii_case(&a.name)));
+        let mut close: Vec<&str> = vec![];
+        close.extend(near(true).filter(|_| !has(9, 11)));
+        close.extend(near(false).filter(|_| !town));
+        let mut out = vec![];
+        if !close.is_empty() {
+            out.push(format!("near {}", close.join(", ")));
+        }
+        if !names.is_empty() {
+            out.push(format!("in {}", names.join(", ")));
+        }
+        out.join(", ")
     }
 
     fn read(&mut self, i: usize) -> Option<Tile> {
@@ -336,7 +423,7 @@ impl Map {
 }
 
 #[cfg(any(feature = "import", test))]
-fn save(path: &Path, region: &str, date: &str, tiles: &HashMap<(i32, i32), Tile>) -> std::io::Result<()> {
+fn save(path: &Path, region: &str, date: &str, tiles: &HashMap<(i32, i32), Tile>, areas: &[Area]) -> std::io::Result<()> {
     let mut keys: Vec<_> = tiles.keys().copied().collect();
     keys.sort();
     let (mut head, mut body) = (vec![], vec![]);
@@ -351,6 +438,13 @@ fn save(path: &Path, region: &str, date: &str, tiles: &HashMap<(i32, i32), Tile>
         body.extend(b);
     }
     put(&mut head, 1); // it knows where people may walk
+    put(&mut head, areas.len() as u64);
+    for a in areas {
+        head.extend([a.level, a.reach]);
+        put_text(&mut head, &a.name);
+        put(&mut head, a.rings.len() as u64);
+        a.rings.iter().for_each(|r| put_points(&mut head, r));
+    }
     // A half written map must never replace a good one.
     let part = path.with_extension("part");
     let mut f = std::fs::File::create(&part)?;
@@ -375,6 +469,79 @@ fn yes_no(t: &Tags, key: &str, yes: u16, no: u16) -> u16 {
         Some("no") => no,
         Some(_) => yes,
     }
+}
+
+/// The name that an English voice can say. Many places write it in another alphabet, and most of them have it twice.
+#[cfg(any(feature = "import", test))]
+fn called<'a>(t: &Tags<'a>) -> &'a str {
+    let name = t.get("name").copied().unwrap_or("");
+    let latin = |n: &str| n.chars().any(|c| c.is_alphabetic() && c < '\u{250}') || !n.chars().any(char::is_alphabetic);
+    if latin(name) {
+        return name;
+    }
+    let other = || t.iter().filter(|(k, n)| k.starts_with("name:") && latin(n)).min().map(|n| *n.1);
+    ["name:en", "int_name"].iter().find_map(|k| t.get(k).copied().filter(|n| latin(n))).or_else(other).unwrap_or(name)
+}
+
+/// The middle of a town, a village or a district: what level it has, and how many hundred metres around it are called so.
+#[cfg(any(feature = "import", test))]
+fn middle(t: &Tags, at: (i32, i32)) -> Option<Area> {
+    let (level, reach) = match *t.get("place")? {
+        "city" => (8, 120),
+        "town" => (8, 50),
+        "village" => (8, 25),
+        "suburb" | "borough" => (9, 20),
+        "quarter" => (10, 12),
+        "neighbourhood" => (11, 8),
+        "hamlet" => (11, 10),
+        _ => return None,
+    };
+    let name = called(t);
+    (!name.is_empty()).then(|| Area { level, reach, name: name.into(), rings: vec![vec![at]] })
+}
+
+/// Puts the pieces of a border together, so that every line ends where it begins. None if a piece is missing, because the
+/// file does not have the whole area. Then nobody could say what is inside.
+#[cfg(any(feature = "import", test))]
+fn closed(mut pieces: Vec<Vec<i64>>) -> Option<Vec<Vec<i64>>> {
+    let mut out = vec![];
+    while let Some(mut ring) = pieces.pop() {
+        while ring.first() != ring.last() {
+            let end = ring.last();
+            let i = pieces.iter().position(|p| p.first() == end || p.last() == end)?;
+            let mut p = pieces.swap_remove(i);
+            if p.first() != ring.last() {
+                p.reverse();
+            }
+            ring.extend(&p[1..]);
+        }
+        out.push(ring);
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The part of a closed line that lies between two corners. What is outside gets as flat as the edge, so the points between
+/// the corners are still on the same side of it.
+#[cfg(any(feature = "import", test))]
+fn clip(ring: &[(i32, i32)], low: (i32, i32), high: (i32, i32)) -> Vec<(i32, i32)> {
+    let mut ring: Vec<(f64, f64)> = ring.iter().map(|p| (p.0 as f64, p.1 as f64)).collect();
+    for (first, sign, edge) in [(true, 1.0, low.0), (true, -1.0, high.0), (false, 1.0, low.1), (false, -1.0, high.1)] {
+        let deep = |p: &(f64, f64)| sign * ((if first { p.0 } else { p.1 }) - edge as f64);
+        let mut out = vec![];
+        for i in 0..ring.len() {
+            let (a, b) = (ring[(i + ring.len() - 1) % ring.len()], ring[i]);
+            let (da, db) = (deep(&a), deep(&b));
+            if (da >= 0.0) != (db >= 0.0) {
+                let k = da / (da - db);
+                out.push((a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k));
+            }
+            if db >= 0.0 {
+                out.push(b);
+            }
+        }
+        ring = out;
+    }
+    ring.iter().map(|p| (p.0.round() as i32, p.1.round() as i32)).collect()
 }
 
 #[cfg(any(feature = "import", test))]
@@ -425,7 +592,7 @@ fn walking(t: &Tags, highway: &str) -> u16 {
 fn spot(t: &Tags, at: (i32, i32)) -> Vec<Spot> {
     let mut out = vec![];
     let mut add = |kind, flags, name: &str, more: String| out.push(Spot { kind, at, road: None, flags, name: name.into(), more });
-    let name = t.get("name").copied().unwrap_or("");
+    let name = called(t);
     let is = |k: &str, v: &str| t.get(k).is_some_and(|x| *x == v);
     if is("highway", "crossing") && !is("crossing", "no") {
         let mut f = yes_no(t, "tactile_paving", PAVING, NO_PAVING);
@@ -510,6 +677,19 @@ impl Around {
         let east = (p.1 as f64 / 1e7 - self.lon + 540.0).rem_euclid(360.0) - 180.0;
         (p.0 as f64 / 1e7 - self.lat).abs() <= degrees && east.abs() <= degrees / self.lat.to_radians().cos()
     }
+
+    fn corners(&self) -> ((i32, i32), (i32, i32)) {
+        let (y, x) = (self.km / 111.32, self.km / 111.32 / self.lat.to_radians().cos());
+        (fixed(self.lat - y, (self.lon - x).max(-180.0)), fixed(self.lat + y, (self.lon + x).min(180.0)))
+    }
+}
+
+/// What the first look at a file finds: the points of the wanted part, and the borders with the ways that they are made of.
+#[cfg(feature = "import")]
+#[derive(Default)]
+struct First {
+    near: Vec<i64>,
+    borders: Vec<(u8, String, Vec<i64>)>,
 }
 
 /// Turns a file in the usual format of OpenStreetMap (.osm.pbf) into a map of this program. Returns what is in it. The whole
@@ -528,22 +708,28 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
 
     // The points in this part, because a way does not say itself where it is.
     let inside = |at: (i32, i32)| around.is_none_or(|a| a.has(at));
-    let mut near: Vec<i64> = vec![];
-    if around.is_some() {
-        let one = |id, at| if inside(at) { vec![id] } else { vec![] };
-        near = ElementReader::from_path(from).map_err(e)?.par_map_reduce(|x| match x {
-            Element::Node(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
-            Element::DenseNode(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
-            _ => vec![],
-        }, Vec::new, |mut a, mut b| {
-            a.append(&mut b);
-            a
-        }).map_err(e)?;
-        if near.is_empty() {
-            return Err(format!("{region} does not contain this place."));
+    let one = |id, at| First { near: if around.is_some() && inside(at) { vec![id] } else { vec![] }, ..First::default() };
+    let First { mut near, borders } = ElementReader::from_path(from).map_err(e)?.par_map_reduce(|x| match x {
+        Element::Node(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
+        Element::DenseNode(n) => one(n.id(), (n.decimicro_lat(), n.decimicro_lon())),
+        Element::Relation(r) => {
+            let t: Tags = r.tags().collect();
+            let level = t.get("admin_level").and_then(|l| l.parse().ok()).filter(|l| (4..=11).contains(l) && t.get("boundary") == Some(&"administrative"));
+            let (Some(level), name) = (level, called(&t)) else { return First::default() };
+            let ways: Vec<i64> = r.members().filter(|m| m.member_type == osmpbf::RelMemberType::Way && m.role().is_ok_and(|r| matches!(r, "outer" | "inner" | ""))).map(|m| m.member_id).collect();
+            First { borders: if name.is_empty() || ways.is_empty() { vec![] } else { vec![(level, name.into(), ways)] }, ..First::default() }
         }
-        near.sort_unstable();
+        _ => First::default(),
+    }, First::default, |mut a, mut b| {
+        a.near.append(&mut b.near);
+        a.borders.append(&mut b.borders);
+        a
+    }).map_err(e)?;
+    if around.is_some() && near.is_empty() {
+        return Err(format!("{region} does not contain this place."));
     }
+    near.sort_unstable();
+    let mut pieces: HashMap<i64, Vec<i64>> = borders.iter().flat_map(|b| b.2.iter().map(|w| (*w, vec![]))).collect();
 
     // First the ways, to know which points matter. Houses are often drawn as outlines; one corner is good enough for them.
     let mut ways: Vec<Found> = vec![];
@@ -562,6 +748,9 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
             }
         }
         let Element::Way(w) = x else { return };
+        if let Some(p) = pieces.get_mut(&w.id()) {
+            *p = w.refs().collect();
+        }
         if around.is_some() && !w.refs().any(|n| near.binary_search(&n).is_ok()) {
             return;
         }
@@ -577,7 +766,7 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
         if t.is_empty() {
             return;
         }
-        let name = t.get("name").copied().unwrap_or("").to_string();
+        let name = called(&t).to_string();
         if let Some(h) = t.get("highway").copied() {
             let way = match h {
                 "steps" => Way::Steps,
@@ -604,16 +793,21 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
     drop((rings, near));
     say("I have the streets. Now the crossings and places.");
 
-    let mut wanted: Vec<i64> = ways.iter().flat_map(|w| w.nodes.iter()).chain(outlines.iter().flat_map(|o| o.0.iter())).chain(tracks.iter().flat_map(|t| t.1.iter())).copied().collect();
+    let mut wanted: Vec<i64> = ways.iter().flat_map(|w| w.nodes.iter()).chain(outlines.iter().flat_map(|o| o.0.iter())).chain(tracks.iter().flat_map(|t| t.1.iter())).chain(pieces.values().flatten()).copied().collect();
     wanted.sort_unstable();
     wanted.dedup();
     let mut places: Vec<(i32, i32)> = vec![(i32::MIN, 0); wanted.len()];
     let mut tagged: Vec<(i64, Vec<Spot>)> = vec![];
     // Doors of buildings, and how good they are for somebody who comes on foot.
     let mut doors: HashMap<i64, u8> = HashMap::new();
+    let mut areas: Vec<Area> = vec![];
+    let wide = around.map(|a| Around { km: a.km + 10.0, ..a }); // the middle of the own town may be outside of the map
     let mut node = |id: i64, at: (i32, i32), t: Tags| {
         if let Ok(i) = wanted.binary_search(&id) {
             places[i] = at;
+        }
+        if wide.is_none_or(|a| a.has(at)) {
+            areas.extend(middle(&t, at));
         }
         if !t.is_empty() && inside(at) {
             if let Some(rank) = t.get("entrance").and_then(|e| match *e { "main" => Some(3), "yes" | "shop" => Some(2), "entrance" | "staircase" | "home" => Some(1), _ => None }) {
@@ -631,6 +825,20 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
         _ => {}
     }).map_err(e)?;
     let at = |id: i64| wanted.binary_search(&id).ok().map(|i| places[i]).filter(|p| p.0 != i32::MIN);
+    for (level, name, ways) in borders {
+        let whole = closed(ways.iter().map(|w| pieces[w].clone()).filter(|p| p.len() > 1).collect());
+        let points = |r: &Vec<i64>| r.iter().map(|n| at(*n)).collect::<Option<Vec<_>>>();
+        // A piece that is not in the file at all is missing too.
+        let Some(lines) = whole.filter(|_| ways.iter().all(|w| pieces[w].len() > 1)).and_then(|w| w.iter().map(points).collect::<Option<Vec<_>>>()) else { continue };
+        let lines: Vec<_> = match around.map(|a| a.corners()) {
+            Some((low, high)) => lines.iter().map(|l| clip(l, low, high)).filter(|l| l.len() > 2).collect(),
+            None => lines,
+        };
+        if !lines.is_empty() {
+            areas.push(Area { level, reach: 0, name, rings: lines });
+        }
+    }
+    drop(pieces);
 
     // Which streets meet at a point?
     let mut meet: HashMap<i64, Vec<usize>> = HashMap::new();
@@ -781,7 +989,7 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
             }
         }
     }
-    save(to, region, &date, &tiles).map_err(|e| format!("{} cannot be written: {e}", to.display()))?;
+    save(to, region, &date, &tiles, &areas).map_err(|e| format!("{} cannot be written: {e}", to.display()))?;
     let n = |k: Kind| count.get(&Kind2(k as u8)).copied().unwrap_or(0);
     Ok(format!("{} crossings, {steps} flights of steps, {} stops, {} places and {} house numbers.", n(Kind::Crossing), n(Kind::Stop), n(Kind::Place), n(Kind::House)))
 }
@@ -812,6 +1020,10 @@ pub(crate) mod town {
 
     impl Town {
         pub fn new(name: &str, lines: &[Line], spots: &[Spot]) -> Town {
+            Town::with(name, lines, spots, &[])
+        }
+
+        pub fn with(name: &str, lines: &[Line], spots: &[Spot], areas: &[Area]) -> Town {
             let mut tiles: HashMap<(i32, i32), Tile> = HashMap::new();
             for l in lines {
                 let mut t: Vec<_> = l.points.windows(2).flat_map(|w| (0..=20).map(move |i| tile_of((w[0].0 + (w[1].0 - w[0].0) / 20 * i, w[0].1 + (w[1].1 - w[0].1) / 20 * i)))).collect();
@@ -821,7 +1033,7 @@ pub(crate) mod town {
             }
             spots.iter().for_each(|s| tiles.entry(tile_of(s.at)).or_default().spots.push(s.clone()));
             let path = std::env::temp_dir().join(format!("sensation-{name}-{}.map", std::process::id()));
-            save(&path, "Test", "2026-12-27", &tiles).unwrap();
+            save(&path, "Test", "2026-12-27", &tiles, areas).unwrap();
             Town(Map::open(&path).unwrap(), path)
         }
 
@@ -877,13 +1089,66 @@ mod tests {
         assert_eq!(Tile::read(&t.write()), t);
         let path = std::env::temp_dir().join(format!("sensation-map-test-{}", std::process::id()));
         let tiles: HashMap<_, _> = [(tile_of((530_000_050, 88_000_001)), t.clone())].into();
-        save(&path, "Test", "2026-12-27", &tiles).unwrap();
+        let part = Area { level: 10, reach: 0, name: "Schnoor".into(), rings: vec![vec![(1, 2), (3, 40_000_000), (-5, 6)], vec![(7, 8)]] };
+        save(&path, "Test", "2026-12-27", &tiles, std::slice::from_ref(&part)).unwrap();
         let mut m = Map::open(&path).unwrap();
-        assert_eq!((m.region.as_str(), m.date.as_str()), ("Test", "2026-12-27"));
+        assert_eq!((m.region.as_str(), m.date.as_str(), m.routes, &m.areas[..]), ("Test", "2026-12-27", true, &[part][..]));
         assert_eq!(*m.around((530_000_050, 88_000_001))[0], t);
         assert!(m.around((10, 10)).is_empty());
         drop(m);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn borders() {
+        // Four pieces of a border, two of them the other way round, and a lake in the middle that is a line of its own.
+        let ring = closed(vec![vec![1, 2, 3], vec![5, 4, 3], vec![7, 8, 7 + 2, 7], vec![5, 6, 1]]).unwrap();
+        assert_eq!(ring.iter().map(|r| (r.len(), r.first() == r.last())).collect::<Vec<_>>(), [(7, true), (4, true)]);
+        assert!(closed(vec![vec![1, 2, 3], vec![3, 4, 5]]).is_none() && closed(vec![]).is_none(), "a piece is missing");
+        // A state that goes on far outside of the map, with a corner that reaches into it.
+        let area = |ring: &[(i32, i32)]| Area { level: 4, reach: 0, name: String::new(), rings: vec![ring.to_vec()] };
+        let state = [(-900, -900), (50, -900), (50, 40), (20, 40), (20, 900), (-900, 900), (-900, -900)];
+        let part = clip(&state, (0, 0), (100, 100));
+        assert!(part.iter().all(|p| (0..=100).contains(&p.0) && (0..=100).contains(&p.1)), "{part:?}");
+        for p in [(10, 10), (45, 30), (45, 50), (10, 90), (90, 10), (30, 39), (30, 41)] {
+            assert_eq!(area(&part).has(p), area(&state).has(p), "{p:?}");
+        }
+        assert!(clip(&[(200, 200), (300, 200), (300, 300)], (0, 0), (100, 100)).is_empty());
+    }
+
+    #[test]
+    fn where_a_point_belongs() {
+        use town::*;
+        let square = |level: u8, name: &str, from: (f32, f32), to: (f32, f32)| Area {
+            level, reach: 0, name: name.into(), rings: vec![[(from.0, from.1), (to.0, from.1), (to.0, to.1), (from.0, to.1)].iter().map(|p| at(p.0, p.1)).collect()],
+        };
+        let middle = |level: u8, reach: u8, name: &str, east: f32| Area { level, reach, name: name.into(), rings: vec![vec![at(east, 0.0)]] };
+        let all = [
+            square(4, "Bremen", (-9000.0, -9000.0), (9000.0, 9000.0)),
+            square(5, "Nobody says this", (-9000.0, -9000.0), (9000.0, 9000.0)),
+            square(6, "BREMEN", (-9000.0, -9000.0), (9000.0, 9000.0)),
+            square(9, "Mitte", (-900.0, -900.0), (900.0, 900.0)),
+            square(10, "Schnoor", (-90.0, -90.0), (90.0, 90.0)),
+            middle(8, 120, "bremen", 0.0),
+            middle(8, 25, "Village", 9500.0),
+            middle(9, 20, "Harbour", 3000.0),
+        ];
+        let town = Town::with("areas", &[], &[spot(Kind::House, 0, "A", "1", 0.0, 0.0)], &all);
+        let b = |east: f32| town.0.belongs(at(east, 0.0));
+        assert_eq!([b(10.0), b(500.0), b(2000.0), b(6000.0)], ["in Schnoor, Mitte, BREMEN", "in Mitte, BREMEN", "near Harbour, in BREMEN", "in BREMEN"]);
+        assert_eq!([b(9400.0), b(20_000.0)], ["near Village", ""]);
+        // A state that is a town has no border of a town, and the village next to it is not where somebody is.
+        let town = Town::with("state", &[], &[], &[square(4, "Bremen", (-9000.0, -9000.0), (9000.0, 9000.0)), middle(8, 120, "Bremen", 0.0), middle(8, 25, "Village", 9500.0)]);
+        assert_eq!(town.0.belongs(at(8500.0, 0.0)), "in Bremen");
+        let (lat, lon) = Town::new("middle", &[], &[spot(Kind::House, 0, "A", "1", -3000.0, -3000.0), spot(Kind::House, 0, "A", "1", 3000.0, 3000.0)]).0.middle();
+        assert!((lat - at(0.0, 0.0).0).abs() < 50_000 && (lon - at(0.0, 0.0).1).abs() < 90_000);
+    }
+
+    #[test]
+    fn names_that_a_voice_can_say() {
+        let t = |v: &[(&'static str, &'static str)]| called(&v.iter().copied().collect::<Tags>());
+        assert_eq!([t(&[("name", "Osterstraße"), ("name:en", "Easter Street")]), t(&[("name", "Οδός Ερμού"), ("name:en", "Ermou Street")]), t(&[("name", "мост")])], ["Osterstraße", "Ermou Street", "мост"]);
+        assert_eq!([t(&[("name", "নেতাজি সড়ক"), ("name:hi", "नेताजी"), ("name:sv", "Netaji Sarani")]), t(&[("name", "17")]), t(&[])], ["Netaji Sarani", "17", ""]);
     }
 
     #[test]
