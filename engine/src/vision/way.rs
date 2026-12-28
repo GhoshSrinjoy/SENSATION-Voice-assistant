@@ -210,8 +210,9 @@ pub struct Way {
 
 /// Finds the ground among points in the lower part of the picture. The last one is tried first, and it needs less to be
 /// believed. `below` is how far below the camera it can be, and `level` how it has to lie, if the device feels that.
-fn find(points: &[[f32; 3]], last: Option<Ground>, below: Range<f32>, level: Option<(f32, f32)>) -> Option<(Ground, f32)> {
-    if points.len() < 120 {
+/// `points` are the ones of `all` that could be ground.
+fn find(points: &[[f32; 3]], all: usize, last: Option<Ground>, below: Range<f32>, level: Option<(f32, f32)>) -> Option<(Ground, f32)> {
+    if points.len() < 60 || all < 120 {
         return None;
     }
     let mut random = 1u32; // the same picture always gives the same ground
@@ -265,7 +266,7 @@ fn find(points: &[[f32; 3]], last: Option<Ground>, below: Range<f32>, level: Opt
         }
         n += 1;
     }
-    let shown = n as f32 / points.len() as f32;
+    let shown = n as f32 / all as f32;
     if shown < SHOWN_AGAIN || n < 60 {
         return None;
     }
@@ -395,12 +396,15 @@ impl Way {
         let (left, top) = (w / 10, if level.is_some() { 0 } else { h * 55 / 100 });
         let low = |x: usize, y: usize| level.is_none_or(|(a, b)| down[y] - a * across[x] - b > 0.1);
         let every = (((w - 2 * left) * (h - top)) as f32 / 900.0).sqrt().max(1.0) as usize;
-        let mut points = Vec::with_capacity(1600);
+        let (mut points, mut all) = (Vec::with_capacity(1600), 0);
         for y in (top..h).step_by(every) {
             for x in (left..w - left).step_by(every).filter(|x| low(*x, y)) {
                 let z = self.depth[y * w + x];
                 if z > if metric { 0.5 } else { 1.0 } && z < 25.0 {
-                    points.push([across[x] * z, down[y] * z, z]);
+                    all += 1;
+                    if self.flat(x, y, level.unwrap_or_default(), across, down) {
+                        points.push([across[x] * z, down[y] * z, z]);
+                    }
                 }
             }
         }
@@ -415,7 +419,7 @@ impl Way {
         } else {
             (self.height() / SAME).max(0.0)..f32::MAX
         };
-        let found = find(&points, last, below, level).filter(|f| self.through(&f.0, across, down) <= THROUGH);
+        let found = find(&points, all, last, below, level).filter(|f| self.through(&f.0, across, down) <= THROUGH);
         if let Some((s, shown)) = found {
             // A small piece says that the ground is still there, but not exactly enough where.
             let s = match last {
@@ -460,6 +464,23 @@ impl Way {
         if self.known && !metric {
             self.scale = self.carried.factor(self.height(), self.off);
         }
+    }
+
+    /// Does the surface go ahead rather than up, to the point above it in the picture or to the one below? Otherwise a strip of
+    /// a wall would look like a floor.
+    fn flat(&self, x: usize, y: usize, (a, b): (f32, f32), across: &[f32], down: &[f32]) -> bool {
+        let ((w, h), step) = (self.size, (self.size.1 / 24).max(2));
+        let at = |y: usize| {
+            let z = self.depth[y * w + x];
+            [across[x] * z, down[y] * z, z]
+        };
+        let (p, length) = (at(y), (1.0 + a * a + b * b).sqrt());
+        [y.checked_sub(step), Some(y + step).filter(|y| *y < h)].into_iter().flatten().map(at).any(|q| {
+            let d = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
+            let rises = (d[1] - a * d[0] - b * d[2]) / length;
+            let steep = 2.0 * rises * rises > d.iter().map(|v| v * v).sum();
+            !steep // also if nobody has measured that point, because that proves nothing
+        })
     }
 
     /// How far below the camera the ground was in the last seconds. Not a number if there was none.
@@ -841,6 +862,31 @@ pub(crate) mod tests {
         w.up(1000, up(0.85));
         assert!(w.picture(1000, &turned(&[post(1.2)], 1.0, 0.85), SIZE.0, SIZE.1) && w.state().1);
         assert!((w.things()[0].metres - 1.2).abs() < 0.12, "{:?}", w.things());
+    }
+
+    /// A strip of a wall lies as level as a floor, if nobody looks at what is above and below it.
+    #[test]
+    fn a_wall_is_no_floor() {
+        for metres_ in [0.7, 1.2, 1.6, 2.0, 2.4, 2.8] {
+            for (feels, off) in [(true, 0.12), (true, f32::INFINITY), (false, 0.12), (false, f32::INFINITY)] {
+                let wall = carried(&[[(-9.0, 9.0), (0.0, 4.0), (metres_, metres_ + 1.0)]], 1.0, 0.0, 1.3);
+                let mut w = Way::new(FOCAL, ASPECT, Carried::new(1.3), off);
+                for t in (1000..9000).step_by(200) {
+                    if feels {
+                        w.up(t, up(0.0));
+                    }
+                    w.picture(t, &wall, SIZE.0, SIZE.1);
+                }
+                let what = format!("{metres_} m, feels {feels}, off {off}: {} m high", w.carried().metres());
+                assert!((w.carried().metres() - 1.3).abs() < 0.03, "{what}");
+                let near = w.things().first().map(|t| t.metres);
+                if feels && off.is_finite() {
+                    assert!(w.state().1 && near.is_some_and(|m| (m - metres_).abs() < 0.05), "{what}, {near:?}");
+                } else if metres_ < 2.2 {
+                    assert!(!w.state().1, "{what}: nothing shows the floor, {near:?}");
+                }
+            }
+        }
     }
 
     #[test]
