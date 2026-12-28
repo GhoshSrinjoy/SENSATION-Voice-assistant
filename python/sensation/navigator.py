@@ -51,13 +51,14 @@ class Event:
 class Navigator(Handle):
     """Runs camera, positions and voice on threads of their own. Everything that it says arrives as an Event."""
 
-    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, distances=None, voice=None, on_event=None, fps=12, view_degrees=65.0, camera_metres=1.4, calm=False, eye=None, places=None, no_steps=False, alone=False):  # fmt: skip
+    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, distances=None, voice=None, on_event=None, fps=12, view_degrees=65.0, camera_metres=1.3, up=None, calm=False, eye=None, places=None, no_steps=False, alone=False):  # fmt: skip
         """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
         detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
-        distances: anything that takes a picture and returns its distances in the form (height, width), about in metres,
-        see Scene.depth. For both, None takes what the setup has installed, and False goes without it. Without distances the
+        distances: anything that takes a picture and returns its distances in the form (height, width) in metres, see
+        Scene.depth. For both, None takes what the setup has installed, and False goes without it. Without distances the
         camera names things and never warns. Without a detector it warns and does not say about what.
-        view_degrees: what the camera sees along the longer side of its pictures. camera_metres: how high it is above the ground.
+        view_degrees: what the camera sees along the longer side of its pictures. camera_metres: about how high it is above the ground.
+        up: takes the time of a picture and says which way was up, see Look. Only a device that feels it has that.
         voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera.
         places: the file for named places, usually places.json in the data folder.
         no_steps: plan ways without steps if there are any.
@@ -72,7 +73,7 @@ class Navigator(Handle):
             self.guide._borrow(n.navigator_guide(self._handle), self)
         self._file = Path(places or install.home() / "places.json")
         self._changes = self._read_places()
-        self._form, self._fps = dict(view_degrees=view_degrees, camera_metres=camera_metres), max(1, min(30, fps))
+        self._form, self._fps = dict(view_degrees=view_degrees, camera_metres=camera_metres, up=up), max(1, min(30, fps))
         self.pictures = camera if camera is None or isinstance(camera, Pictures) else Camera(camera)
         self._detector, self._distances = detector, distances
         self._receiver = walk.positions(gps) if isinstance(gps, str) else gps

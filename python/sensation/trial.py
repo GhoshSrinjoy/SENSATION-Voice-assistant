@@ -73,7 +73,7 @@ def video(path):
         v.release()
 
 
-def replay(pictures, detector, distances=None, *, fps=12, view_degrees=65.0, camera_metres=1.4, latency=None):
+def replay(pictures, detector, distances=None, *, fps=12, view_degrees=65.0, camera_metres=1.3, latency=None):
     """Goes through a video as if it was live. Returns the sentences and what a picture took in milliseconds.
 
     pictures gives (milliseconds, picture). The time for a picture counts: its sentence comes so much later, and

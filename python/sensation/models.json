@@ -39,11 +39,5 @@
    "sha256": "f7febe9695cd6f71120abbeb0642d3d6b6c6bcc36f0ba1d79b66d302b5860814",
    "to": "models/detect/nano.onnx"
   }
- ],
- "distances": {
-  "url": "https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small/resolve/c725b8589bdf6ab04072cab74c0467830db80d6d/depth_anything_v2_metric_vkitti_vits.pth",
-  "size": 99221808,
-  "sha256": "9203e538d35255c90dda4b7fedb47ff33fe725497bcca3b1e53b3a65ee63f0cb",
-  "to": "models/distance/depth_anything_v2_metric_vkitti_vits.pth"
- }
+ ]
 }

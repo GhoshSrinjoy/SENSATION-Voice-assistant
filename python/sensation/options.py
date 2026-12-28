@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .catalog import DETECTORS, DISTANCES, EYE, SERVER
+from .catalog import DETECTORS, EYE, SERVER
 from .runtime import BACKENDS
 from .system import System
 
@@ -88,7 +88,7 @@ def packages(s: System, option: str) -> list[str]:
 def megabytes(s: System, option: str) -> int:
     """About how much is loaded for an option."""
     x, ways = OPTIONS[option], backends(s, option)
-    size = (sum(DETECTORS[d].file.size for d in x.detectors) + (DISTANCES.size if x.detectors else 0)) / 1e6
+    size = sum(DETECTORS[d].file.size for d in x.detectors) / 1e6
     size += sum({BACKENDS[b].module: BACKENDS[b].megabytes for b in ways}.values()) + (_RUNTIME_MB if ways else 0)
     if x.questions:
         server = SERVER.get((s.os, s.machine, "graphics"))

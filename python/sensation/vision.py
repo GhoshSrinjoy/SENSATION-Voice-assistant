@@ -134,13 +134,14 @@ class Distances:
     the model sees.
 
     One camera cannot see that exactly. Usually everything in a picture is too near or too far by the same part, about OFF.
-    Scene.depth finds the ground in it and makes that better."""
+    Scene.depth finds the ground in it and makes that better. The model is part of this package."""
 
+    MODEL = Path(__file__).with_name("distance.onnx")
     LONG = 384  # points on the long side
     OFF = 0.12
     OWN = True  # it wants to know what the camera sees
 
-    def __init__(self, model, *, backend="cpu", threads=0, cache=None):
+    def __init__(self, model=MODEL, *, backend="cpu", threads=0, cache=None):
         import numpy
 
         self._np, self.backend = numpy, backend
