@@ -184,7 +184,7 @@ There were 5 urgent warnings in a minute in these busy streets. About 84% of the
 
 Some rules are better since then. An urgent sentence interrupts a less urgent one, "something" is not said again where a person was just named, what hides the ground is a warning, whoever comes fast is announced from farther away, and walls are hardly ever called a bus or a train any more. With them it is 15 of 18 on the same recordings, with 6 urgent warnings in a minute. Apart from people and cars, 55 of 62 names in the warnings were right. But those recordings are not untouched any more.
 
-**Whoever comes fast** was only tried in simulated streets. A runner or a cyclist who comes closer with 5 meters a second is announced 1.8 seconds before, with only three pictures a second 0.8 seconds before. The detector has to recognize a person or a vehicle for that. What it does not know at all and what is faster than 4.5 meters a second is announced half a second before or later, because it looks like a wall that slides by while the camera turns.
+**Whoever comes fast** was only tried in simulated streets. A runner or a cyclist who comes closer with 5 meters a second is announced 1.8 seconds before, with only three pictures a second 0.8 seconds before. The detector has to recognize a person or a vehicle for that. A car with 10 meters a second, which is 36 km/h, is announced only 0.8 seconds before, and what comes from the side not before it is in front of you. So none of this helps you to cross a street. What the detector does not know at all and what is faster than 4.5 meters a second is announced half a second before or later, because it looks like a wall that slides by while the camera turns.
 
 A slow computer misses more. These are all 47 encounters in 56 minutes:
 

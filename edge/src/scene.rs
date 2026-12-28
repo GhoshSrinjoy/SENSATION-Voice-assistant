@@ -101,7 +101,7 @@ const CLOSE_DRIVING: f32 = 10.0;
 /// Everybody whose box alone certainly comes closer faster than this runs or rides, whatever the detector calls it.
 const RUNS: f32 = 3.0;
 /// A wall or a shop window is easily taken for a bus, a train or a lorry. A vehicle that is so many metres high needs this
-/// certainty for its name in a warning, unless it drives.
+/// certainty for its name in a warning, unless its box shows that it drives.
 const WALL: (f32, f32) = (2.5, 0.7);
 /// What is closer than this and comes closer is a warning in any case.
 const TOUCH: f32 = 1.1;
@@ -341,12 +341,13 @@ impl Scene {
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|o| o.1);
             let group = owner.map_or(Group::Quiet, |i| self.group(self.seen[i].class_id));
-            let high = |i: usize| self.classes.get(&self.seen[i].class_id).is_some_and(|c| c.height >= WALL.0);
-            let doubt = group == Group::Vehicle && owner.is_some_and(|i| self.certain[i] < WALL.1 && high(i));
-            let moves = group == Group::Vehicle && !doubt || owner.is_some_and(|i| self.runs(self.seen[i].id));
+            let runs = owner.is_some_and(|i| self.runs(self.seen[i].id));
+            let moves = group == Group::Vehicle || runs;
             let drives = moves && thing.certain > DRIVES && thing.count >= 5 && thing.since >= 400;
             let (fastest, close, coming) = if drives { (FASTEST.1, CLOSE_DRIVING, CLOSE_DRIVING) } else { (FASTEST.0, CLOSE.1, COMING.1) };
-            let owner = owner.filter(|_| drives || !doubt);
+            // Only the name depends on it, never the moment of the warning: it could be a bus after all.
+            let high = |i: usize| self.classes.get(&self.seen[i].class_id).is_some_and(|c| c.height >= WALL.0);
+            let owner = owner.filter(|i| group != Group::Vehicle || self.certain[*i] >= WALL.1 || runs || !high(*i));
             // What seems to come closer faster than it can is something else each time, for example along a wall while the
             // camera turns. So it counts like something that has just appeared.
             let changes = thing.speed >= 1.3 * fastest;
@@ -587,9 +588,13 @@ mod tests {
         };
         assert_eq!(warning(3, 9.0, 1.4).2, "Careful, something ahead!");
         assert_eq!(warning(4, 9.0, 1.4).2, "Careful, bus ahead!");
-        // What drives is no wall, even if the detector is not sure.
-        let bus = warning(3, 40.0, 8.0);
-        assert!(bus.0 > 5.0 && bus.2 == "Careful, bus ahead!", "{bus:?}");
+        // What drives is no wall, even if the detector is not sure. And the doubt never makes the warning later.
+        for speed in [1.4, 2.5, 3.0, 3.5, 4.0, 5.0, 8.0] {
+            let from = 8.0 + 4.0 * speed;
+            let (doubt, sure) = (warning(3, from, speed), warning(4, from, speed));
+            assert_eq!(doubt.0, sure.0, "with {speed} m/s");
+            assert!(speed < 4.0 || doubt.2 == "Careful, bus ahead!", "{doubt:?}");
+        }
     }
 
     #[test]
