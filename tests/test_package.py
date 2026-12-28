@@ -1264,7 +1264,8 @@ class CommandLine(unittest.TestCase):
         code = "import sys; from sensation import cli; sys.exit(cli.main(['doctor', '--camera', 'none', '--gps', 'none', '--quiet', '--map', sys.argv[1]]))"
         install.Config(machine=probe(FOLDER.name).key()).save()
         done = subprocess.run([sys.executable, "-c", code, str(MAP)], capture_output=True, encoding="utf8", timeout=60)
-        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["The map of Test Village is from 2026-12-27.", "Everything works."]), done.stderr)
+        starts = ["The voice assistant for the desktop starts."] if desktop.program(FOLDER.name) else []  # some packages bring it
+        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["The map of Test Village is from 2026-12-27.", *starts, "Everything works."]), done.stderr)
 
     def test_errors_are_sentences(self):
         for args in (("replay", "nowhere", "walk.gpx"), ("look", "none.jpg")):

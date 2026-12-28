@@ -51,8 +51,9 @@ class _Windows:
         self._send(f"rate {max(-10, min(10, rate))}")
 
     def _listen(self):
-        for line in self._p.stdout:
-            self._answers.put(line.strip())
+        with self._p.stdout as out:
+            for line in out:
+                self._answers.put(line.strip())
         self._answers.put(None)
 
     def _answer(self, seconds):
