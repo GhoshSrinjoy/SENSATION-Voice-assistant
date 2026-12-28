@@ -149,6 +149,8 @@ jobs:
       - name: Start it on the oldest version of the system that it supports, and on a new one
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/phones"
+          mkdir -p "$ANDROID_AVD_HOME"
           sudo chmod a+rw /dev/kvm
           for version in 26 36; do
             image="system-images;android-$version;google_apis;x86_64"
