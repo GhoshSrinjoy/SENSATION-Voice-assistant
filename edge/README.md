@@ -61,12 +61,12 @@ Then type a question and press Enter. An empty line asks what is in front of you
 
 ### Carry the camera
 
-The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it how far away everything else is. If it does not see it for some seconds, it says that it cannot warn you.
+The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it how far away everything else is. If something close hides the ground, such as a wall, that is a warning of its own. After some seconds without the ground it says that it cannot warn you.
 
 * `--height 1.2` is how many meters the camera is above the ground. Without it, 1.4 is assumed.
 * `--view 78` is how many degrees the camera sees along the longer side of its picture, so the number stays the same if you hold a phone upright. Without it, 65 is assumed, which fits most laptops and phones. If distances are always too long or too short, one of these two is wrong.
 
-An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would reach it within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters."
+An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would meet within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters."
 
 ### Go to a place
 
@@ -171,22 +171,26 @@ For phones and devices without Python, `cargo build --release --lib` makes a nat
 
 ## How well and how fast
 
-**Warning of what is in the way.** This was checked with recorded walks from eight towns, because nobody should try it with their own head first. 23 minutes of them were left untouched until all rules were fixed.
+**Warning of what is in the way.** This was checked with recorded walks from eight towns, because nobody should try it with their own head first. 23 minutes of them were left untouched until the rules were fixed.
 
 | Something came closer than 2.5 meters in the way | 18 times | At random moments it would be |
 |---|---:|---:|
 | said in time, usually 2.3 seconds before | 14 (78%) | 9 |
 | with an urgent warning | 11 (61%) | 6 |
 
-In time means from 4 seconds before that moment until half a second after it. Two rules of the voice are better since then: an urgent sentence interrupts a less urgent one, and "something" is not said again where a person was just named, unless it is nearer. With them it is 15 of 18 on the same recordings, but those are not untouched any more.
+In time means from 4 seconds before that moment until half a second after it. Only moments with a view of the ground were counted. Without it nobody knows the distances, and that was so in 7% of the time, on single walks in a third of it.
 
 There were 5 urgent warnings in a minute in these busy streets. About 84% of them were about something that really was in the way, and 9% about nothing. The rest was unclear, mostly people who walk ahead at the same speed. All of this was judged with a second, finer measurement of distances and by looking at the pictures, not by somebody who walked there. So this is a first check and no proof of safety.
+
+Some rules are better since then. An urgent sentence interrupts a less urgent one, "something" is not said again where a person was just named, what hides the ground is a warning, and whoever comes fast is announced from farther away. With them it is 15 of 18 on the same recordings, with 6 urgent warnings in a minute. But those recordings are not untouched any more.
+
+**Whoever comes fast** was only tried in simulated streets. A runner or a cyclist who comes closer with 5 meters a second is announced 1.8 seconds before, with only three pictures a second 0.8 seconds before. The detector has to recognize a person or a vehicle for that. What it does not know at all and what is faster than 4.5 meters a second is announced half a second before or later, because it looks like a wall that slides by while the camera turns.
 
 A slow computer misses more. These are all 47 encounters in 56 minutes:
 
 | Time for a picture | 60 ms | 200 ms | 330 ms | 500 ms |
 |---|---:|---:|---:|---:|
-| Said in time | 89% | 89% | 79% | 66% |
+| Said in time | 91% | 91% | 79% | 70% |
 
 It does not work well indoors, where it warned 25 times in a minute, nor at night with a shaking camera. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
