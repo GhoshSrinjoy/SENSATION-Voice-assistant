@@ -181,6 +181,9 @@ def compare_distances(reference, found) -> tuple[int, int, int]:
     return int(100 * np.mean(np.abs(ratio - middle) < 0.03 * abs(middle))) if middle > 0 else 0, 100, 0
 
 
+HOPELESS = 3000  # milliseconds for a picture. The setup gives up long before that, at SLOW and LATE
+
+
 def _measure(job):
     """Runs in a process of its own and prints one line per size."""
     from .vision import Detector, Distances
@@ -191,7 +194,7 @@ def _measure(job):
         shots = [s[:210, :280] for s in shots]
 
         class Detector(Distances):
-            def __init__(self, model, labels, *, backend="cpu", size=0, threads=0, minimum=0):
+            def __init__(self, model, labels, *, backend="cpu", size=0, threads=0, minimum=0, limits=None):
                 super().__init__(model, backend=backend, threads=threads)
 
         compare_ = compare_distances
@@ -201,12 +204,22 @@ def _measure(job):
         r = {"backend": job["backend"], "size": size}
         try:
             t = time.perf_counter()
-            d = Detector(job["model"], job["labels"], backend=job["backend"], size=size, threads=job["threads"], minimum=0.4)
-            found = [d(p, bgr=False) for p in shots]
-            r["load_s"] = round(time.perf_counter() - t, 2)
-            plain = d if job["backend"] == "cpu" else Detector(job["model"], job["labels"], size=size, threads=4, minimum=0.4)
+            sure = dict(size=size, minimum=0.4, limits={})  # the same for all classes, because only the difference matters here
+            d = Detector(job["model"], job["labels"], backend=job["backend"], threads=job["threads"], **sure)
+            d(shots[0], bgr=False)  # the first picture takes longer, because something is prepared for it
+            r["load_s"], t = round(time.perf_counter() - t, 2), time.perf_counter()
+            found = [d(shots[0], bgr=False)]
+            first = 1000 * (time.perf_counter() - t)
+            if first > HOPELESS:
+                # Nobody should wait for minutes to learn the exact number.
+                r["ms"], r["p95"], r["ok"] = round(first, 1), round(first, 1), job["backend"] == "cpu"
+                r["error"] = "" if r["ok"] else f"It needs {first / 1000:.0f} seconds for a picture."
+                print(json.dumps(r), flush=True)
+                continue
+            found += [d(p, bgr=False) for p in shots[1:]]
+            plain = None if job["backend"] == "cpu" else Detector(job["model"], job["labels"], threads=4, **sure)
             for p, f in zip(shots, found):
-                same, total, extra = compare_(plain(p, bgr=False), f)
+                same, total, extra = compare_(plain(p, bgr=False) if plain else f, f)
                 r["same"], r["total"], r["extra"] = r.get("same", 0) + same, r.get("total", 0) + total, r.get("extra", 0) + extra
             times, work, end = [], time.process_time(), time.perf_counter() + job["seconds"]
             while time.perf_counter() < end or len(times) < 5:

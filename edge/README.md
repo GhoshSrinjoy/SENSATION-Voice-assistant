@@ -120,7 +120,7 @@ Record a walk with somebody who can see, and write down the moments when the wal
 
 ### Use a detector of your own
 
-`sensation-edge setup --model walk.onnx` tries your model before the public ones, with the same checks. `--model none` goes back. The model takes pictures as `pixel_values` with numbers from 0 to 1 and returns `logits` and `pred_boxes`, like the detectors DETR, RT-DETR and D-FINE. The file needs a note (`metadata_props`) called `labels` with the names of its classes as a list in JSON. A second note `quality`, such as `{"640": 86, "512": 85.8}`, says which input size is the best.
+`sensation-edge setup --model walk.onnx` tries your model before the public ones, with the same checks. `--model none` goes back. The model takes pictures as `pixel_values` with numbers from 0 to 1 and returns `logits` and `pred_boxes`, like the detectors DETR, RT-DETR and D-FINE. The file needs a note (`metadata_props`) called `labels` with the names of its classes as a list in JSON. A second note `quality`, such as `{"640": 86, "512": 85.8}`, says which input size is the best. A third note `limits`, such as `{"Pole": 0.65}`, says how sure the model has to be before it names this class. Without it, that is 0.5.
 
 ## Use it in your own program
 

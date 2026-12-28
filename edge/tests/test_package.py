@@ -12,6 +12,7 @@ import threading
 import time
 import unittest
 import zipfile
+from contextlib import redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -392,6 +393,29 @@ class Setup(unittest.TestCase):
             install.open_distances(install.Config(distances="cpu"), FOLDER.name)
 
     @unittest.skipIf(numpy is None, "needs numpy")
+    def test_a_hopeless_computer_needs_two_pictures(self):
+        seen = []
+
+        class Slow:
+            def __init__(self, *args, **more):
+                pass
+
+            def __call__(self, picture, *, bgr=True):
+                seen.append(1)
+                time.sleep(0.03)
+                return []
+
+        def measure(way):
+            seen.clear()
+            with mock.patch.object(vision, "Detector", Slow), mock.patch.object(sensation.runtime, "HOPELESS", 20), redirect_stdout(io.StringIO()) as out:
+                sensation.runtime._measure(dict(model="", labels=["person"], backend=way, sizes=[640], threads=0, seconds=1.0))
+            return Result(**json.loads(out.getvalue()))
+
+        r = measure("cpu")
+        self.assertTrue(r.ok and r.ms > 20 and not r.error and len(seen) == 2, "slow is not wrong, so the setup can say the time")
+        self.assertRegex(measure("webgpu").error, "seconds for a picture")
+
+    @unittest.skipIf(numpy is None, "needs numpy")
     def test_correct_distances(self):
         a, noise = street(5), numpy.random.default_rng(3).normal(1, 0.004, (126, 168))
         good = lambda b: sensation.runtime.compare_distances(a, b)[0]
@@ -483,6 +507,26 @@ class Setup(unittest.TestCase):
             self.assertIsNone(install.model_of("small", data))
             install.setup("core", models=["none"], folder=data, **quiet)
             self.assertIsNone(install.model_of("mine", data))
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_some_names_need_more_certainty(self):
+        """Poles are guessed more often than doors, so 0.6 is not enough for them."""
+        scores = numpy.array([[0.6, 0.1], [0.7, 0.1], [0.6, 0.55], [0.1, 0.2]], numpy.float32)
+        boxes = numpy.array([[0.2 * k + 0.1, 0.5, 0.1, 0.4] for k in range(4)], numpy.float32)
+
+        class Session:
+            def get_inputs(self):
+                return [mock.Mock(name="pixel_values")]
+
+            def run(self, names, inputs):
+                return numpy.log(scores / (1 - scores))[None], boxes[None]
+
+        with mock.patch.object(sensation.runtime, "session", return_value=Session()):
+            found = lambda **limits: [(k, round(s, 2)) for k, s, *_ in vision.Detector("a.onnx", ["Pole", "Door"], size=128, **limits)(numpy.zeros((96, 128, 3), numpy.uint8))]
+            self.assertEqual(found(limits={"Pole": 0.65}), [(0, 0.7), (1, 0.55)])
+            self.assertEqual(found(limits={}), [(0, 0.7), (0, 0.6), (0, 0.6)])
+            with mock.patch.object(vision, "about", return_value={"limits": '{"Door": 0.6, "Pole": 0.65}'}):
+                self.assertEqual(found(), [(0, 0.7)])
 
     def test_settings(self):
         c = install.Config(level="light", detector="nano", size=512, ms=21.5)

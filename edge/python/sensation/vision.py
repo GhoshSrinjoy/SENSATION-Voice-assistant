@@ -67,9 +67,11 @@ class Detector:
     """Finds things in one picture after the other and returns (class_id, confidence, x1, y1, x2, y2) from 0 to 1.
 
     names are the classes of the model in the order of its numbers. Without them, the model file has to know them.
-    An empty list means that nothing was recognized. It never means that the way is free."""
+    minimum is how sure it has to be, and limits says for which classes that is not enough, such as {"Pole": 0.65}.
+    Without them, a note "limits" in the model file counts. An empty list means that nothing was recognized. It never
+    means that the way is free."""
 
-    def __init__(self, model, names=None, *, backend="cpu", size=512, threads=0, minimum=0.5, cache=None):
+    def __init__(self, model, names=None, *, backend="cpu", size=512, threads=0, minimum=0.5, limits=None, cache=None):
         import numpy
 
         if size % 32 or not 128 <= size <= 1280:
@@ -85,8 +87,11 @@ class Detector:
         self._input = self._session.get_inputs()[0].name
         self._picture = numpy.empty((1, 3, size, size), numpy.float32)
         self._zero, self._one = (c.c_float * 3)(0, 0, 0), (c.c_float * 3)(1, 1, 1)
+        if limits is None:
+            limits = json.loads(about(model).get("limits") or "{}")
+        least = numpy.array([min(max(minimum, float(limits.get(name, 0))), 0.99) for name in self.names], numpy.float32)
         # A score of 0.5 is 0 before the logistic function. Comparing there saves the function for 100,000 numbers.
-        self._floor = float(numpy.log(minimum / (1 - minimum)))
+        self._floors = numpy.log(least / (1 - least))
 
     def __call__(self, picture, *, bgr=True) -> list[tuple[int, float, float, float, float, float]]:
         """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow."""
@@ -94,9 +99,9 @@ class Detector:
         out = self._picture
         _prepare(picture, bgr, self._zero, self._one, out)
         logits, boxes = self._session.run(["logits", "pred_boxes"], {self._input: out})
-        logits, boxes = logits[0], boxes[0]
+        logits, boxes = np.where(logits[0] > self._floors, logits[0], -np.inf), boxes[0]
         best = logits.max(1)
-        keep = np.nonzero(best > self._floor)[0]
+        keep = np.nonzero(best > -np.inf)[0]
         keep = keep[np.argsort(-best[keep])][:128]
         if not len(keep):
             return []
