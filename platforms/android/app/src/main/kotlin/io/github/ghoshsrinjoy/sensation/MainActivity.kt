@@ -140,8 +140,8 @@ class MainActivity : Activity() {
     private fun page(title: Int, text: String, vararg choices: Choice) = page(getString(title), text, choices.toList())
 
     /** Shows a page and speaks it. Then it listens, if somebody has allowed that. */
-    private fun page(title: String, text: String, choices: List<Choice>, quiet: Boolean = false) {
-        val p = Page(this, title, text, choices)
+    private fun page(title: String, text: String, choices: List<Choice>, quiet: Boolean = false, document: String? = null) {
+        val p = Page(this, title, text, choices, document)
         page = p
         place?.stop()
         setContentView(p)
@@ -166,7 +166,7 @@ class MainActivity : Activity() {
     private fun say(text: String, then: () -> Unit = {}) {
         if (reader || WalkService.now != null) return
         val s = speaker ?: Speaker(this) { why -> mute = why; page?.problem(why, ::voices) }.also { speaker = it }
-        s.say(text, then)
+        s.say(text.replace(Regex("https://\\S+"), "a link"), then)
     }
 
     private fun voices() = open(*speaker?.repair().orEmpty().toTypedArray())
@@ -413,6 +413,15 @@ class MainActivity : Activity() {
     private fun about() {
         back = ::settings
         val version = packageManager.getPackageInfo(packageName, 0).versionName
-        page(R.string.about, getString(R.string.about_text, version), Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { settings() })
+        page(R.string.about, getString(R.string.about_text, version),
+            Choice(getString(R.string.licenses), getString(R.string.licenses_words)) { licenses() },
+            Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { settings() },
+        )
+    }
+
+    private fun licenses() {
+        back = ::about
+        val done = Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { about() }
+        page(getString(R.string.licenses), getString(R.string.licenses_text), listOf(done), document = "licenses.html")
     }
 }

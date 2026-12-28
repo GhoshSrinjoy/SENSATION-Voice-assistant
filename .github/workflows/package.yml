@@ -144,6 +144,8 @@ jobs:
           rustup target add aarch64-linux-android x86_64-linux-android
       - name: Test everything of the engine that the app needs
         run: cargo test --locked --manifest-path engine/Cargo.toml --features import,location,models
+      - name: Is the list of licenses complete?
+        run: python platforms/licenses.py --check
       - name: Build the app
         run: cd platforms/android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
       - name: Start it on the oldest version of the system that it supports, and on a new one

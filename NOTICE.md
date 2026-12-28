@@ -47,6 +47,18 @@ The setup loads the original file for the distances with its weights. `python/se
 
 All of them are run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache License 2.0, which is built into the voice assistant.
 
+## What the engine and the app contain
+
+The engine is made of the parts of other people that are listed in [engine/licenses.txt](engine/licenses.txt), with the texts of their licenses: Apache License 2.0, MIT License and ISC License. `python platforms/licenses.py` writes this list again.
+
+The app for Android also contains these, and shows the texts of all licenses under "About this app":
+
+| What | From | License |
+|---|---|---|
+| Running the models | [ONNX Runtime](https://onnxruntime.ai) by Microsoft, without its classes for Java | MIT License |
+| Camera, and going on while the screen is off | the libraries CameraX and Lifecycle of [AndroidX](https://developer.android.com/jetpack/androidx), and what they need | Apache License 2.0 |
+| Language | [Kotlin](https://kotlinlang.org) | Apache License 2.0 |
+
 ## Recorded walks for the checks
 
 The warnings were tried and measured with these videos from Wikimedia Commons. Nothing of them is part of this package. Six seconds of the one from Bramwell, with boxes, distances and sentences drawn on them, are the picture `docs/images/walk.webp` in the repository.
