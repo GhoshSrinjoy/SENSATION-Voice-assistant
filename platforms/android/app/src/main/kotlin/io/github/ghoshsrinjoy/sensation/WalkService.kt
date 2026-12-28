@@ -30,6 +30,12 @@ import java.io.File
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /** Something that the engine wants to show: a warning, news of the map, an answer or a problem. */
 class Event(val kind: Int, val level: Int, val pattern: LongArray, val text: String) {
@@ -85,6 +91,9 @@ class WalkService : LifecycleService() {
     private var failures = 0
     private var pictures = 0
     @Volatile private var shape = ""
+
+    /** What the pictures have felt as up on average: to their right, down and ahead. */
+    @Volatile private var hangs = listOf(0f, 0f, 0f)
 
     val listens: Boolean get() = ear.listens
 
@@ -201,6 +210,8 @@ class WalkService : LifecycleService() {
             looked = SystemClock.elapsedRealtime()
             val felt = camera?.takeIf { Eye.known == null }?.let { level?.at(captured, it.rotation) } // a film does not feel the phone
             val (right, down, ahead) = felt ?: FloatArray(3)
+            val part = max(0.005f, 1f / (pictures + 1))
+            hangs = floatArrayOf(right, down, ahead).mapIndexed { i, v -> hangs[i] + part * (v - hangs[i]) }
             Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, camera?.view ?: Eye.USUAL, right, down, ahead, captured, looked)
             null
         } catch (e: RuntimeException) {
@@ -303,10 +314,19 @@ class WalkService : LifecycleService() {
         storage.numbers = """
             ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, SENSATION ${packageManager.getPackageInfo(packageName, 0).versionName}
             ${c.about}, picture $shape
-            the camera is ${s[6]} m above the ground
+            the camera is ${s[6]} m above the ground${hanging()}
             ${s[0]} pictures, ${s[2]} ms from a picture to its sentence, ${s[3]} ms in 95 of 100
             ${storage.plan.lines().filterNot { it.startsWith("words=") }.joinToString(" ")}
         """.trimIndent().trim()
+    }
+
+    /** Whether the phone looks at the ground, and how much it leans, as somebody sees it who wears it. */
+    private fun hanging(): String {
+        val (right, down, ahead) = hangs
+        val far = hypot(hypot(right, down), ahead)
+        if (far < 1) return ""
+        val (tilt, lean) = listOf(asin(-ahead / far), atan2(right, -down)).map { Math.toDegrees(it.toDouble()).roundToInt() }
+        return ", looks ${abs(tilt)} degrees ${if (tilt < 0) "up" else "down"} and leans ${abs(lean)} degrees to the ${if (lean < 0) "right" else "left"}"
     }
 
     /** Lets the voice, the screen and the vibration carry out what the engine wants. */

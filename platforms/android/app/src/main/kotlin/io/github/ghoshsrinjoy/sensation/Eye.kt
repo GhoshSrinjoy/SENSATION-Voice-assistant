@@ -98,7 +98,8 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
             val part = if (Build.VERSION.SDK_INT >= 29) result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID] else null
             val zoom = if (Build.VERSION.SDK_INT >= 30) result[CaptureResult.CONTROL_ZOOM_RATIO] ?: 1f else 1f
             val cut = result[CaptureResult.SCALER_CROP_REGION]
-            val new = listOf(now, part, zoom, cut)
+            val steadied = result[CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE] ?: 0
+            val new = listOf(now, part, zoom, cut, steadied)
             if (new == last) return
             last = new
             lens = now
@@ -107,7 +108,7 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
             // For something near, a phone may take its wide lens. It cuts that picture, so it shows as much as before.
             val shows = own.view(now).takeUnless { v -> part != null && wider && usual?.let { v == null || v / it !in 0.85f..1.18f } == true } ?: usual ?: return
             view = known ?: smaller(shows, (cut?.let(whole::share) ?: 1f) / zoom)
-            about = "lens $now mm of camera ${part ?: "one"}, zoom $zoom, ${cut?.toShortString()} of $whole, sees $view degrees"
+            about = "lens $now mm of camera ${part ?: "one"}, zoom $zoom, ${cut?.toShortString()} of $whole, sees $view degrees${if (steadied == 0) "" else ", steadied"}"
             Log.i("sensation", about)
         }
     }
@@ -136,7 +137,12 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
     private fun bind(): Camera? {
         val p = provider ?: return null
         stopPictures()
-        val new = ImageAnalysis.Builder().also { Camera2Interop.Extender(it).setSessionCaptureCallback(made) }
+        val new = ImageAnalysis.Builder()
+            .also {
+                Camera2Interop.Extender(it).setSessionCaptureCallback(made)
+                    // It would cut off the edges, and not every phone tells how much.
+                    .setCaptureRequestOption(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+            }
             .setResolutionSelector(
                 ResolutionSelector.Builder()
                     .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)

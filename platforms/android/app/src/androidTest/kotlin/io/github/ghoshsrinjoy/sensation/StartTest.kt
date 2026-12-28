@@ -56,7 +56,8 @@ class StartTest {
     @Test
     fun newModels() {
         val s = Storage(context)
-        val (plan, ready) = s.plan to s.ready
+        val (plan, ready, camera) = Triple(s.plan, s.ready, s.camera)
+        s.camera = true
         val old = File(s.folder, "models/distance/old.pth").apply { parentFile!!.mkdirs() }.apply { writeText("numbers") }
         s.distances.delete()
         assertTrue(s.distances.length() > 1_000_000 && !old.exists())
@@ -67,6 +68,7 @@ class StartTest {
         assertTrue(!s.sees && s.outdated)
         s.plan = plan
         s.ready = ready
+        s.camera = camera
     }
 
     @Test

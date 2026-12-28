@@ -190,6 +190,8 @@ class MainActivity : Activity() {
 
     private fun speak(p: Page) {
         ear.stop()
+        keys.reset() // the last words promise what holding a button does now
+        p.mark(-1)
         val all = p.choices.asReversed().map(Choice::label)
         val listens = ear.ready && !deaf
         val ask = when {
