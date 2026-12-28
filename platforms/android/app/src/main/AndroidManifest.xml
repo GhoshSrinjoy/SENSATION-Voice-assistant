@@ -45,6 +45,10 @@
             </intent-filter>
         </activity>
 
+        <!-- It shows only the licenses, which are in the app. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
+
         <service android:name=".WalkService" android:foregroundServiceType="camera|location|microphone" />
 
         <!-- The driver of a chip can crash, and then only this process ends. -->

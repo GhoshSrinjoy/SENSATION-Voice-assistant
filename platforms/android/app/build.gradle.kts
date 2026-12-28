@@ -68,17 +68,29 @@ val engine = tasks.register<Engine>("engine") {
     sources.from(fileTree(File(rootDir, "native")) { exclude("target/**") }, fileTree(File(repo, "engine")) { exclude("target/**") })
 }
 
-/** What the app shares with the Python package: the list of models, how to calculate distances, and the picture for the trial. */
+/**
+ * What the app shares with the Python package: the list of models, how to calculate distances, and the picture for the trial.
+ * And a page with the licenses of everything that is in the app. A screen reader can jump from one heading to the next.
+ */
 abstract class Shared : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val files: ConfigurableFileCollection
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val licenses: ConfigurableFileCollection
     @get:OutputDirectory abstract val assets: DirectoryProperty
 
     @TaskAction
-    fun copy() = files.forEach { it.copyTo(assets.file(it.name).get().asFile, overwrite = true) }
+    fun copy() {
+        files.forEach { it.copyTo(assets.file(it.name).get().asFile, overwrite = true) }
+        val text = licenses.joinToString("\n") { it.readText() }.replace("&", "&amp;").replace("<", "&lt;")
+        val style = "body{background:#10131a;color:#f6f7fa;font:1.1rem sans-serif;margin:1.2rem}pre{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}"
+        val body = text.split(Regex("(?m)^=== ")).filter(String::isNotBlank).joinToString("") { "<h2>${it.substringBefore(" ===\n")}</h2><pre>${it.substringAfter('\n').trim()}</pre>" }
+        val head = "<meta charset=utf-8><meta name=viewport content='width=device-width'><title>Licenses</title><style>$style</style>"
+        assets.file("licenses.html").get().asFile.writeText("<!doctype html><html lang=en>$head$body</html>")
+    }
 }
 
 val shared = tasks.register<Shared>("shared") {
     files.from(listOf("models.json", "distance.onnx", "crossing.bin").map { File(repo, "python/sensation/$it") })
+    licenses.from(File(repo, "engine/licenses.txt"), file("onnxruntime.txt"))
 }
 
 /** Takes only the library out of the package of the runtime. Its classes for Java send its makers how it is used. */

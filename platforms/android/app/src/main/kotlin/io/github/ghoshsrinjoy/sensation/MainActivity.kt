@@ -39,6 +39,7 @@ class MainActivity : Activity() {
 
     /** Why this phone does not speak, and whether it does not listen. */
     private var mute = ""
+    private var silent = 0
     private var deaf = false
     private var renew = false
     private var told = 0
@@ -139,8 +140,8 @@ class MainActivity : Activity() {
     private fun page(title: Int, text: String, vararg choices: Choice) = page(getString(title), text, choices.toList())
 
     /** Shows a page and speaks it. Then it listens, if somebody has allowed that. */
-    private fun page(title: String, text: String, choices: List<Choice>, quiet: Boolean = false) {
-        val p = Page(this, title, text, choices)
+    private fun page(title: String, text: String, choices: List<Choice>, quiet: Boolean = false, document: String? = null) {
+        val p = Page(this, title, text, choices, document)
         page = p
         place?.stop()
         setContentView(p)
@@ -165,13 +166,14 @@ class MainActivity : Activity() {
     private fun say(text: String, then: () -> Unit = {}) {
         if (reader || WalkService.now != null) return
         val s = speaker ?: Speaker(this) { why -> mute = why; page?.problem(why, ::voices) }.also { speaker = it }
-        s.say(text, then)
+        s.say(text.replace(Regex("https://\\S+"), "a link"), then)
     }
 
-    private fun voices() = open(Intent("com.android.settings.TTS_SETTINGS"))
+    private fun voices() = open(*speaker?.repair().orEmpty().toTypedArray())
 
-    private fun open(settings: Intent) {
-        runCatching { startActivity(settings) }.onFailure { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    /** Opens the first of these pages that this phone has. */
+    private fun open(vararg pages: Intent) {
+        listOf(*pages, Intent(Settings.ACTION_SETTINGS)).firstOrNull { runCatching { startActivity(it) }.isSuccess }
     }
 
     /** Listens for the name of a button. */
@@ -345,7 +347,13 @@ class MainActivity : Activity() {
 
     private val refresh: Runnable = object : Runnable {
         override fun run() {
-            if (WalkService.now != null) walked()
+            if (WalkService.now != null) walked() else if (mute.isNotEmpty() && speaker?.ready == false && ++silent % 3 == 0) {
+                // Somebody may just have loaded a voice, and would not see that the page could be read now.
+                mute = ""
+                speaker?.close()
+                speaker = null
+                page?.let(::speak)
+            }
             main.postDelayed(this, 1000)
         }
     }
@@ -405,6 +413,15 @@ class MainActivity : Activity() {
     private fun about() {
         back = ::settings
         val version = packageManager.getPackageInfo(packageName, 0).versionName
-        page(R.string.about, getString(R.string.about_text, version), Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { settings() })
+        page(R.string.about, getString(R.string.about_text, version),
+            Choice(getString(R.string.licenses), getString(R.string.licenses_words)) { licenses() },
+            Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { settings() },
+        )
+    }
+
+    private fun licenses() {
+        back = ::about
+        val done = Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { about() }
+        page(getString(R.string.licenses), getString(R.string.licenses_text), listOf(done), document = "licenses.html")
     }
 }

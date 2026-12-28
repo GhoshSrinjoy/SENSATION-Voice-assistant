@@ -133,5 +133,8 @@
     <string name="back">Back</string>
     <string name="back_words">back|go back|zurück</string>
     <string name="about">About this app</string>
-    <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0.\n\nhttps://github.com/GhoshSrinjoy/SENSATION-Voice-assistant</string>
+    <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0. All other sources: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md\n\nTell what happened, or ask something: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues</string>
+    <string name="licenses">Licenses</string>
+    <string name="licenses_words">licenses|license|lizenzen</string>
+    <string name="licenses_text">They belong to the parts of this app that other people have made. This is long, so only a screen reader reads it to you.</string>
 </resources>

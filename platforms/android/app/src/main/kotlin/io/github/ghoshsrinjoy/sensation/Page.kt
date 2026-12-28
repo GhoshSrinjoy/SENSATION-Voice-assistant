@@ -7,13 +7,14 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
-import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.webkit.WebView
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -43,9 +44,9 @@ class Choice(val label: String, val words: String, val color: Color = Color.PLAI
 
 /**
  * One page: what it is about at the top, and big buttons at the bottom of the screen, where a thumb finds them. The most
- * important one is the lowest.
+ * important one is the lowest. A long [document] of the app can stand in between.
  */
-class Page(private val activity: Activity, title: String, text: String, val choices: List<Choice>) : LinearLayout(activity) {
+class Page(private val activity: Activity, title: String, text: String, val choices: List<Choice>, document: String? = null) : LinearLayout(activity) {
     private val side = pixels(20)
     val heading = label(title, 30f).apply {
         typeface = Typeface.DEFAULT_BOLD
@@ -70,11 +71,16 @@ class Page(private val activity: Activity, title: String, text: String, val choi
             orientation = VERTICAL
             setPadding(side, side, side, side)
             addView(heading)
+            addView(trouble, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side }) // on a small screen the text may hide what is below it
             addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side })
             addView(bar, LayoutParams(MATCH_PARENT, pixels(12)).apply { topMargin = side })
-            addView(trouble, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side })
         }
-        addView(ScrollView(activity).apply { addView(top); isFillViewport = true }, LayoutParams(MATCH_PARENT, 0, 1f))
+        if (document == null) {
+            addView(ScrollView(activity).apply { addView(top); isFillViewport = true }, LayoutParams(MATCH_PARENT, 0, 1f))
+        } else {
+            addView(top)
+            addView(WebView(activity).apply { setBackgroundColor(BACK); loadUrl("file:///android_asset/$document") }, LayoutParams(MATCH_PARENT, 0, 1f))
+        }
         val bottom = LinearLayout(activity).apply { orientation = VERTICAL; setPadding(side, 0, side, side) }
         for (b in buttons) bottom.addView(b, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pixels(12) })
         // On a small screen or with big letters the buttons may take at most two thirds. The most important one is the last, so
@@ -94,11 +100,11 @@ class Page(private val activity: Activity, title: String, text: String, val choi
     }
 
     private fun label(words: String, size: Float) = TextView(activity).apply {
+        if ("https:" in words) autoLinkMask = Linkify.WEB_URLS
         text = words
         setTextColor(Choice.Color.PLAIN.text)
         setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
         setLinkTextColor(Choice.Color.MAIN.back)
-        movementMethod = LinkMovementMethod.getInstance().takeIf { "http" in words }
     }
 
     private fun button(c: Choice) = Button(activity).apply {

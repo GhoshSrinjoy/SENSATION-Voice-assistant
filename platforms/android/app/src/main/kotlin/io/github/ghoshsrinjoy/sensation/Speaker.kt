@@ -13,7 +13,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -39,7 +38,7 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
     private var number = 0
     private var until = 0L
     private var asked = 0L
-    private val voice = TextToSpeech(context) { main.post { opened(it) } }
+    private val voice = Voice(context, ::opened)
 
     /**
      * A screen reader has a volume of its own, so nobody may notice that the one for all other sounds is at zero. Then no
@@ -58,13 +57,16 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
         audio.registerAudioDeviceCallback(outputs, main)
     }
 
+    /** Pages of the settings that can help against a [problem]. */
+    fun repair() = voice.repair()
+
     /** Does it speak now? A voice that never says that it has ended counts as silent after a while. */
     val speaks: Boolean get() = until > SystemClock.elapsedRealtime()
 
-    private fun opened(status: Int) {
-        if (status != TextToSpeech.SUCCESS) return problem(context.getString(R.string.voice_missing))
-        voice.setAudioAttributes(kind)
-        voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+    private fun opened(reason: Int?) {
+        if (reason != null) return problem(context.getString(reason))
+        voice.engine.setAudioAttributes(kind)
+        voice.engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = WalkService.note("voice begins after ${SystemClock.elapsedRealtime() - asked} ms")
             override fun onDone(id: String) {
                 WalkService.note("voice ends after ${SystemClock.elapsedRealtime() - asked} ms")
@@ -76,7 +78,6 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
             @Deprecated("Android calls the other one", ReplaceWith(""))
             override fun onError(id: String) = failed(id)
         })
-        if (!english(voice)) return problem(context.getString(R.string.voice_language))
         ready = true
         problem("")
         waiting?.let { say(it.first, it.second) }
@@ -104,7 +105,7 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
             WalkService.note("sound: $text ($long ms, begins after ${SystemClock.elapsedRealtime() - asked} ms)")
             waiting = null
             after = then
-            voice.stop()
+            voice.engine.stop()
             audio.requestAudioFocus(focus)
             until = asked + long
             val id = (++number).toString()
@@ -121,7 +122,7 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
         audio.requestAudioFocus(focus)
         Clips.stop()
         until = SystemClock.elapsedRealtime() + 3000 + 120L * text.length
-        if (voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, (++number).toString()) != TextToSpeech.SUCCESS) failed(number.toString()) else problem("")
+        if (voice.engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, (++number).toString()) != TextToSpeech.SUCCESS) failed(number.toString()) else problem("")
     }
 
     /**
@@ -147,20 +148,17 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
         number++
         until = 0
         Clips.stop()
-        voice.stop()
+        voice.engine.stop()
         audio.abandonAudioFocusRequest(focus)
     }
 
     fun close() {
         audio.unregisterAudioDeviceCallback(outputs)
         stop()
-        voice.shutdown()
+        voice.close()
     }
 
     companion object {
         private const val RATE = 22050
-
-        /** The sentences are English. If the voice of the phone is that already, it stays the one that somebody has chosen. */
-        fun english(voice: TextToSpeech): Boolean = voice.voice?.locale?.language == "en" || voice.setLanguage(Locale.US) >= TextToSpeech.LANG_AVAILABLE
     }
 }

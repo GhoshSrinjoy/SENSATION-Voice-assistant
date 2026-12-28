@@ -33,7 +33,7 @@ class Ear(private val context: Context) {
 
     /** Can it listen? If not, [problem] says why. */
     val ready: Boolean get() = allowed && (here || network)
-    val problem: String get() = context.getString(if (allowed) R.string.ear_missing else R.string.ear_forbidden)
+    val problem: String get() = context.getString(if (here || network) R.string.ear_forbidden else R.string.ear_missing)
 
     /** The engine understands English and German. */
     private val language = if (Locale.getDefault().language == "de") "de-DE" else "en-US"

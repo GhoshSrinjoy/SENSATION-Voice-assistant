@@ -23,8 +23,9 @@ impl Navigator {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let e = self.answer_to(&text, local, now);
         if !e.text.is_empty() {
-            // What the camera sees is something else after a few seconds.
-            let keep = if e.text == self.what_is_there(now) { 6000 } else { 30_000 };
+            // What the camera sees is something else after a few seconds. Everything else is worth something until it is spoken,
+            // also with a warning every three seconds. Then it takes four times as long.
+            let keep = if e.text == self.what_is_there(now) { 6000 } else { 20_000 + 250 * e.text.chars().count() as u64 };
             self.reply(e.clone(), keep, now);
         }
         e
@@ -32,7 +33,7 @@ impl Navigator {
 
     /// Somebody waits for this, so a warning only holds it up.
     fn reply(&mut self, e: Event, keep: u64, now: u64) {
-        self.said = e.text.clone();
+        self.has_said(&e, now);
         self.voice.answer(&e.text, keep, now);
         self.publish(e);
     }

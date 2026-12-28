@@ -2,6 +2,7 @@ package io.github.ghoshsrinjoy.sensation
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.Lifecycle
@@ -27,7 +28,9 @@ class EyeTest : LifecycleOwner {
     fun pictures() {
         val test = InstrumentationRegistry.getInstrumentation()
         val context = test.targetContext
-        test.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.CAMERA)
+        // Android 8 has no function for this. The command is over as soon as it has nothing more to write.
+        val command = "pm grant ${context.packageName} ${Manifest.permission.CAMERA}"
+        ParcelFileDescriptor.AutoCloseInputStream(test.uiAutomation.executeShellCommand(command)).use { it.readBytes() }
         val thread = Executors.newSingleThreadExecutor()
         val enough = CountDownLatch(30)
         val ages = mutableListOf<Long>()

@@ -1,5 +1,6 @@
 # SENSATION
 
+[![Android 8 or newer](https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md)
 [![Python 3.10 or newer](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](#install-and-start)
 [![Rust 1.94 or newer](https://img.shields.io/badge/Rust-1.94%2B-b7410e?logo=rust&logoColor=white)](https://rustup.rs)
 [![Build and test](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml/badge.svg?branch=main)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml)
@@ -8,7 +9,7 @@
 [![Early version, no safety device](https://img.shields.io/badge/status-early%2C_no_safety_device-b45309)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md)
 [![Last change](https://img.shields.io/github/last-commit/GhoshSrinjoy/SENSATION-Voice-assistant/main?label=last%20change)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/commits/main)
 
-SENSATION helps blind people to find their way on foot and to use a computer. It works offline.
+SENSATION helps blind people to find their way on foot and to use a computer. It works offline. There is an app for Android phones and a program for Windows, Linux and macOS, and both have the same engine.
 
 <img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
 
@@ -17,9 +18,26 @@ SENSATION helps blind people to find their way on foot and to use a computer. It
 * **On foot** it knows from GPS and an offline map where you are, and it guides you to a place. With a camera it measures how far away things are and warns when something is in the way. Ask it in English or German.
 * **At a computer** it listens and speaks, reads text aloud, describes pictures, sets alarms and controls the computer. This part understands English.
 
-> **It cannot know whether a way is free or whether you can cross a street, and it never says so.** Speech recognition and the models can be wrong. The warnings of the camera were only checked with recorded walks, not yet by somebody who depends on them. Keep using your cane, your dog and your ears.
+> **It cannot know whether a way is free or whether you can cross a street, and it never says so.** Speech recognition and the models can be wrong. The warnings of the camera were only checked with recorded walks, not yet on a real phone or by somebody who depends on them. Keep using your cane, your dog and your ears.
 
 ## Install and start
+
+### On a phone
+
+The app needs no computer and no commands. Every page of the first start is spoken. You answer with your voice or with big buttons at the bottom of the screen, and TalkBack works as well.
+
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/app.png" width="854" alt="Three pages of the app. The first one says: Welcome to SENSATION. I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone. I make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog. Its button is Continue. The second one says: The map. You are in Berlin, Germany. I load a file with 100 megabytes and make a map of everything within 15 kilometers around you. After that the map needs no network. Its buttons are Load this map, and Without a map for now. The third one belongs to a walk and says: I am with you. Careful, person slightly left! The camera can warn you now. I know your position. Its buttons are Ask me something, and Stop.">
+
+1. It looks at the processor and the memory, recommends what fits this phone, and says how much it has to load: 141 MB for the camera.
+2. It explains the microphone, the camera, the position and the notification before Android asks for them. You can go on without any of them.
+3. It finds the map for the place where you are, loads everything, and measures how fast this phone really is. If warnings will come too late, it says so.
+4. Hang the phone around your neck, start, and lock the screen. Ask it something at any time with the button of your headphones.
+
+It speaks with the voice of your phone and understands you with the speech recognition of your phone, whoever has made them. If that needs a network, it tells you before you allow the microphone.
+
+The app is new. It was tried on virtual phones and not yet on a real one, and it is in no store yet. [On your phone](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md) tells how to get it, how to walk with it, and what was tested.
+
+### On a computer
 
 You need Python 3.10 or newer and, as long as there are no ready packages, [Rust](https://rustup.rs) 1.94 or newer.
 
@@ -103,7 +121,7 @@ Say where you want to go, and it plans the way on the map in your computer. It a
 
 <sub>The sentences come from a test with simulated positions along this way. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.</sub>
 
-[On foot](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/walking.md) tells how to carry the camera, what you can ask, and how to test it on your own streets.
+[On foot](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/walking.md) tells how to carry the camera of a computer, what you can ask, and how to test it on your own streets.
 
 ### At a computer
 
@@ -153,6 +171,7 @@ On recorded walks that it had never seen, it announced 14 of 18 things in time t
 |---|---|
 | [python](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/python/sensation) | the package and the command: checks the computer, sets it up, runs the models |
 | [engine](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/engine) | the shared engine in Rust: navigation, vision, language, and the navigator that decides what to say. It needs no Python and has a C interface |
+| [platforms/android](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/platforms/android) | the app for Android, in Kotlin around the same engine |
 | [assistant](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/assistant) | the voice assistant for the desktop, in Rust |
 | [training](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/training) | the sentences and the program that trains the language part |
 | [tests](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/tests) | the tests of the whole package |
@@ -169,10 +188,20 @@ python tests/test_package.py
 
 `pip install .` builds only the engine, which takes less than a minute on a PC. The voice assistant for the desktop takes some minutes and about 4 GB of disk space, so only `sensation setup desktop` builds it.
 
+The app needs Java 21 and the [command-line tools of Android](https://developer.android.com/studio#command-line-tools-only), with `ANDROID_HOME` set to their folder. The build itself loads what else is missing. The last line builds the app and puts it on the phone that is connected:
+
+```sh
+sdkmanager --licenses
+sdkmanager "ndk;29.0.14206865"
+rustup target add aarch64-linux-android x86_64-linux-android
+cd platforms/android
+./gradlew :app:installDebug
+```
+
 What was built somewhere else can be packed as well: set `SENSATION_LIBRARY` to the path of the engine, `SENSATION_DESKTOP` to the path of the voice assistant, and `SENSATION_PLATFORM` to the name of the system, for example `manylinux_2_28_aarch64`. `training/train.py` trains the two command models again. It needs NumPy and PyTorch and takes half a minute. The sources of all sentences, of the test picture and of everything that the setup loads are in [NOTICE.md](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md).
 
 ## Next steps
 
-1. An app that anybody can install without Python or a terminal, for Android first and then for the iPhone. It uses the same engine.
+1. Try the app on real phones, and put it where everybody can install it with one touch. Then the same for the iPhone, with the same engine.
 2. Record walks with the consent of everybody involved, together with blind people and mobility trainers, and check which warnings come, how early they come and which are wrong.
 3. Learn from such recordings what stays invisible today: kerbs, open doors, branches at head height and other things without a name in the public models.
