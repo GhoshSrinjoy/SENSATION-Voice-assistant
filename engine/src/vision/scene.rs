@@ -192,11 +192,13 @@ pub(crate) fn capital(s: &str) -> String {
     c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
-/// Nobody needs centimetres from an estimate.
+/// Nobody needs centimetres from an estimate, but close to something half a metre matters.
 fn about(metres: f32) -> String {
     match metres {
         m if m.is_nan() => String::new(),
-        m if m < 1.5 => ", about 1 meter".into(),
+        m if m < 0.75 => ", about half a meter".into(),
+        m if m < 1.25 => ", about 1 meter".into(),
+        m if m < 2.75 => format!(", about {} meters", (m * 2.0).round() / 2.0),
         m if m < 10.0 => format!(", about {} meters", m.round()),
         m if m < 40.0 => format!(", about {} meters", (m / 5.0).round() * 5.0),
         _ => ", far away".into(),
@@ -708,7 +710,7 @@ mod tests {
             assert_eq!(s.say(1200, speaking).map(|w| w.level), level);
         }
         assert!((s.ahead().metres - 1.4).abs() < 0.1 && s.ahead().id == 0 && s.ahead().known == 1);
-        assert_eq!(s.describe(), "Something ahead, about 1 meter.");
+        assert_eq!(s.describe(), "Something ahead, about 1.5 meters.");
         // Nobody knows what is there now if the distances are old.
         s.update(2200, &[]);
         assert_eq!(s.ahead().known, 0);
@@ -748,7 +750,7 @@ mod tests {
         // Somebody was named 4 meters ahead, and now something without a name is there.
         for (said, wait, level, metres, expected) in [
             (2, 500, 2, 3.5, None),
-            (2, 500, 2, 2.4, Some("Something ahead, about 2 meters.")),
+            (2, 500, 2, 2.4, Some("Something ahead, about 2.5 meters.")),
             (2, 500, 3, 3.5, Some("Careful, something ahead!")),
             (3, 1500, 3, 3.5, None),
             (3, 1500, 3, 2.4, Some("Careful, something ahead!")),
@@ -850,7 +852,8 @@ mod tests {
     fn words() {
         assert_eq!([plural("sneakers"), plural("glass"), plural("scissors")], ["sneakers", "glasses", "scissors"]);
         assert_eq!([plural("person"), plural("bus"), plural("bench"), plural("lorry"), plural("stairs"), plural("door")], ["people", "buses", "benches", "lorries", "stairs", "doors"]);
-        assert_eq!([about(0.7), about(4.4), about(17.0), about(80.0), about(f32::NAN)], [", about 1 meter", ", about 4 meters", ", about 15 meters", ", far away", ""]);
+        assert_eq!([about(0.6), about(1.2), about(1.3), about(2.2), about(2.7)].map(|s| s[8..].to_string()), ["half a meter", "1 meter", "1.5 meters", "2 meters", "2.5 meters"]);
+        assert_eq!([about(2.8), about(4.4), about(17.0), about(80.0), about(f32::NAN)], [", about 3 meters", ", about 4 meters", ", about 15 meters", ", far away", ""]);
         assert!(Scene::new(5.0, 0.75, 1.4, 0.1).is_none() && Scene::new(65.0, f32::NAN, 1.4, 0.1).is_none() && Scene::new(65.0, 0.75, 1.4, f32::NAN).is_none());
     }
 }
