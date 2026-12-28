@@ -1,3 +1,5 @@
+import java.io.ByteArrayOutputStream
+
 plugins {
     id("com.android.application")
 }
@@ -40,13 +42,19 @@ abstract class Engine : DefaultTask() {
         val host = if ("windows" in system) "windows-x86_64" else if ("mac" in system) "darwin-x86_64" else "linux-x86_64"
         val tools = File(ndk.get(), "toolchains/llvm/prebuilt/$host/bin")
         val end = if ("windows" in system) ".exe" else ""
+        // The compiler writes the places of its sources into the library. Nobody who has the app needs to know in which folders,
+        // and so under which name, somebody has built it.
+        val rust = ByteArrayOutputStream().also { run.exec { workingDir = crate.get().asFile; commandLine("rustc", "--print", "sysroot"); standardOutput = it } }.toString().trim()
+        val cargo = System.getenv("CARGO_HOME") ?: File(System.getProperty("user.home"), ".cargo").path
+        val folders = mapOf(rust to "rust", cargo to "cargo", crate.get().asFile.parentFile.parentFile.parentFile.path to "sensation")
         for ((abi, target) in targets.get()) {
             val low = target.replace('-', '_')
             run.exec {
                 workingDir = crate.get().asFile
                 environment("CARGO_TARGET_DIR", work.get().asFile.path)
                 environment("CARGO_TARGET_${low.uppercase()}_LINKER", File(tools, "clang$end").path)
-                environment("CARGO_TARGET_${low.uppercase()}_RUSTFLAGS", "-C link-arg=--target=$target${lowest.get()}")
+                val flags = listOf("-Clink-arg=--target=$target${lowest.get()}") + folders.map { (from, to) -> "--remap-path-prefix=$from=$to" }
+                environment("CARGO_ENCODED_RUSTFLAGS", flags.joinToString("\u001f")) // a folder may have a space in its name
                 environment("CC_$low", File(tools, "clang$end").path)
                 environment("CFLAGS_$low", "--target=$target${lowest.get()}")
                 environment("AR_$low", File(tools, "llvm-ar$end").path)

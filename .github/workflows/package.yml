@@ -150,6 +150,11 @@ jobs:
         run: |
           (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" > /dev/null
           cd platforms/android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - name: Does the app keep to itself where it was built?
+        run: |
+          unzip -p platforms/android/app/build/outputs/apk/debug/app-debug.apk 'lib/*/libsensation.so' > "$RUNNER_TEMP/library"
+          test -s "$RUNNER_TEMP/library"
+          ! grep -a -F "$HOME" "$RUNNER_TEMP/library"
       - name: Start it on the oldest version of the system that it supports, and on a new one
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
