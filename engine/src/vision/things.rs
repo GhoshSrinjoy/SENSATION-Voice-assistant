@@ -14,6 +14,12 @@ pub fn labels(name: &str) -> Option<Vec<&'static str>> {
     Some(list.lines().collect())
 }
 
+/// The names of people, animals, vehicles and obstacles.
+pub fn often_in_the_way() -> impl Iterator<Item = &'static str> {
+    let lines = include_str!("things.txt").lines().filter(|l| !l.starts_with(['#', '=']));
+    lines.filter_map(|l| l.split_once('|')).filter(|l| ["person", "vehicle", "obstacle"].iter().any(|g| l.1.trim_start().starts_with(g))).map(|l| l.0.trim_end())
+}
+
 struct Table {
     known: HashMap<String, Class>,
     /// What people say, and the name for it.

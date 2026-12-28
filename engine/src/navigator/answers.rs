@@ -22,9 +22,18 @@ impl Navigator {
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let e = self.answer_to(&text, local, now);
         if !e.text.is_empty() {
-            self.emit(e.clone(), now);
+            // What the camera sees is something else after a few seconds.
+            let keep = if e.text == self.what_is_there(now) { 6000 } else { 30_000 };
+            self.reply(e.clone(), keep, now);
         }
         e
+    }
+
+    /// Somebody waits for this, so a warning only holds it up.
+    fn reply(&mut self, e: Event, keep: u64, now: u64) {
+        self.said = e.text.clone();
+        self.voice.answer(&e.text, keep, now);
+        self.publish(e);
     }
 
     /// The question that the model for pictures has to answer now, with the newest picture.
@@ -38,7 +47,7 @@ impl Navigator {
             Ok(text) => Event { detail: "picture".into(), ..Event::new(Kind::Answer, text, 2) },
             Err(why) => Event::new(Kind::Problem, why, 2),
         };
-        self.emit(e.clone(), now);
+        self.reply(e.clone(), 30_000, now);
         e
     }
 
@@ -82,7 +91,8 @@ impl Navigator {
                 self.look_for(None);
                 return nothing();
             }
-            "help" => return answer(HELP),
+            "help" if self.set.eye => return answer(HELP),
+            "help" => return answer(HELP.replace(" Read the text.", "")),
             "time" => return answer(format!("It is {}.", clock::spoken_time(local))),
             "date" => return answer(format!("It is {}.", clock::spoken_date(local))),
             "none" => {

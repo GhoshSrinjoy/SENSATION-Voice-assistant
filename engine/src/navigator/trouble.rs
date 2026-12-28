@@ -52,9 +52,14 @@ pub fn all() -> [Trouble; TROUBLES] {
         t(2500, "", "The camera works again.", 3),
         t(2000, "The camera sees nothing. It is dark or covered.", "The camera sees again.", 3),
         t(3000, "I do not see the ground, so I cannot warn you. The camera has to look straight ahead.", "I see the ground again.", 2),
-        t(0, "", "This computer is fast enough again.", 2),
+        t(0, "", "I am fast enough again.", 2),
         t(0, "", "The camera is fast again.", 2),
     ]
+}
+
+/// The texts of the worst ones that are always the same.
+pub fn warnings() -> impl Iterator<Item = String> {
+    all().into_iter().filter(|t| t.level > 2 && !t.text.is_empty()).map(|t| t.text.into())
 }
 
 impl Navigator {

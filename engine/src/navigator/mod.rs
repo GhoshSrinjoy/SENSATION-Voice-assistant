@@ -165,6 +165,11 @@ pub struct Navigator {
     pub(crate) text: String,
 }
 
+/// What matters most and is always the same, so that a voice can prepare it: the usual warnings, and why there are none.
+pub fn warnings() -> Vec<String> {
+    crate::vision::scene::warnings().chain(trouble::warnings()).collect()
+}
+
 impl Navigator {
     pub fn new(set: Settings) -> io::Result<Navigator> {
         Ok(Navigator {
@@ -250,6 +255,12 @@ impl Navigator {
     /// a sentence.
     pub fn speaks(&mut self, busy: Option<bool>) {
         self.voice.busy = busy;
+    }
+
+    /// Somebody talks to the device now, for example to ask something. Belongs before everything that can lead to a sentence,
+    /// instead of `speaks`: then only a warning interrupts.
+    pub fn listens(&mut self) {
+        self.voice.listens();
     }
 
     /// Is there a sentence that waits for its turn? Then `tick` belongs some times in every second.
