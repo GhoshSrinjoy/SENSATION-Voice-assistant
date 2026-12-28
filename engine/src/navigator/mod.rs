@@ -315,14 +315,14 @@ impl Navigator {
             if e.kind != Kind::Status {
                 self.said = e.text.clone();
             }
-            self.voice.say(&e.text, e.level, true, now);
+            self.voice.say(&e, true, now);
         }
         self.publish(e);
     }
 
     /// For what must not get lost: false if something as important is being said right now. Then it has to be tried again.
     fn tell(&mut self, e: Event, now: u64) -> bool {
-        if !self.voice.say(&e.text, e.level, false, now) {
+        if !self.voice.say(&e, false, now) {
             return false;
         }
         self.said = e.text.clone();
@@ -608,7 +608,7 @@ mod tests {
         let mut nav = navigator(true, false);
         assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
         nav.speaks(Some(false));
-        nav.voice.say("Careful, person ahead!", 3, true, 0);
+        nav.voice.say(&Event::new(Kind::Camera, "Careful, person ahead!", 3), true, 0);
         nav.no_picture("", 100);
         nav.no_picture("", 2500);
         nav.no_picture("", 2700);
