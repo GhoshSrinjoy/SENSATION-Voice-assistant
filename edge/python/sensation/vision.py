@@ -63,6 +63,15 @@ def labels(name) -> list[str]:
     return [str(n) for n in names]
 
 
+def limits_of(name) -> dict[str, float]:
+    """The classes for which a model file wants more certainty than usual, from its note "limits"."""
+    note = about(name).get("limits") or "{}"
+    try:
+        return {str(k): float(v) for k, v in json.loads(note).items()}
+    except (AttributeError, TypeError, ValueError):
+        raise ValueError(f"{Path(name).name} has a note limits that is no JSON with names and numbers.") from None
+
+
 class Detector:
     """Finds things in one picture after the other and returns (class_id, confidence, x1, y1, x2, y2) from 0 to 1.
 
@@ -87,9 +96,8 @@ class Detector:
         self._input = self._session.get_inputs()[0].name
         self._picture = numpy.empty((1, 3, size, size), numpy.float32)
         self._zero, self._one = (c.c_float * 3)(0, 0, 0), (c.c_float * 3)(1, 1, 1)
-        if limits is None:
-            limits = json.loads(about(model).get("limits") or "{}")
-        least = numpy.array([min(max(minimum, float(limits.get(name, 0))), 0.99) for name in self.names], numpy.float32)
+        limits = limits_of(model) if limits is None else limits
+        least = numpy.array([min(max(minimum, limits.get(name, 0)), 0.99) for name in self.names], numpy.float32)
         # A score of 0.5 is 0 before the logistic function. Comparing there saves the function for 100,000 numbers.
         self._floors = numpy.log(least / (1 - least))
 

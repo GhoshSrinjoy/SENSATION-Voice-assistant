@@ -201,9 +201,9 @@ def pip(packages, say=print):
 
 
 def own(folder=None) -> dict[str, Detector]:
-    """Detectors that somebody gave to the setup as files, the best first."""
+    """Detectors that somebody gave to the setup as files, the newest first."""
     out = {}
-    for path in sorted((Path(folder or home()) / "models/detect/own").glob("*.onnx")):
+    for path in sorted((Path(folder or home()) / "models/detect/own").glob("*.onnx"), key=lambda p: -p.stat().st_mtime):
         try:
             about = vision.about(path)
             quality = {int(k): float(v) for k, v in json.loads(about.get("quality") or "{}").items()}
@@ -212,7 +212,7 @@ def own(folder=None) -> dict[str, Detector]:
         # Without numbers a bigger input counts as better.
         quality = quality or {640: 3.0, 512: 2.0, 416: 1.0}
         out[path.stem] = Detector(path.stem, "", File("", path.stat().st_size, "", f"models/detect/own/{path.name}"), quality, "")
-    return dict(sorted(out.items(), key=lambda d: -max(d[1].quality.values())))
+    return out
 
 
 def _take(models, folder: Path):
@@ -222,9 +222,9 @@ def _take(models, folder: Path):
         for path in to.glob("*.onnx"):
             path.unlink()
         return
-    for path in map(Path, models):
+    for k, path in enumerate(map(Path, models)):
         try:
-            vision.labels(path)
+            vision.labels(path), vision.limits_of(path)
             if path.suffix != ".onnx" or path.stem in DETECTORS:
                 raise ValueError(f"{path.name} needs another name that ends with .onnx")
         except (OSError, ValueError) as e:
@@ -233,6 +233,8 @@ def _take(models, folder: Path):
             to.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, to / "part")
             (to / "part").replace(to / path.name)
+        # What somebody names now comes before what was there, and the first one before the second.
+        os.utime(to / path.name, (time.time() - k, time.time() - k))
 
 
 def model_of(name: str, folder=None) -> tuple[Path, list[str]] | None:

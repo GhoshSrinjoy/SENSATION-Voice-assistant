@@ -488,13 +488,15 @@ class Setup(unittest.TestCase):
         start = b"\x08\x0a" + field(2, b"somebody") + field(7, bytes(100_000))  # version, author and the model itself
         quiet = dict(yes=True, say=lambda t: None, system=self.PC)
         with tempfile.TemporaryDirectory() as folder:
-            data, mine, nameless, cut = (Path(folder) / n for n in ("data", "mine.onnx", "nameless.onnx", "cut.onnx"))
+            data, mine, nameless, cut, odd, newer = (Path(folder) / n for n in ("data", "mine.onnx", "nameless.onnx", "cut.onnx", "odd.onnx", "newer.onnx"))
             whole = start + note("labels", '["Door", "Tree trunk"]') + note("quality", '{"512": 91.5, "416": 90}')
             mine.write_bytes(whole)
             nameless.write_bytes(start)
             cut.write_bytes(whole[:50_000])
+            odd.write_bytes(whole + note("limits", '["Door"]'))
+            newer.write_bytes(start + note("labels", '["Door"]') + note("quality", '{"512": 80}') + note("limits", '{"Door": 0.6}'))
             self.assertEqual(vision.labels(mine), ["Door", "Tree trunk"])
-            for wrong, why in ((nameless, "what its classes are called"), (cut, "not a complete model"), (Path(folder) / "no.onnx", "I cannot use")):
+            for wrong, why in ((nameless, "what its classes are called"), (cut, "not a complete model"), (odd, "a note limits"), (Path(folder) / "no.onnx", "I cannot use")):
                 with self.assertRaisesRegex(install.SetupError, why):
                     install.setup("core", models=[wrong], folder=data, **quiet)
             self.assertEqual(install.own(data), {})
@@ -505,6 +507,11 @@ class Setup(unittest.TestCase):
             path, names = install.model_of("mine", data)
             self.assertEqual((path.parent, names), (data / "models/detect/own", ["Door", "Tree trunk"]))
             self.assertIsNone(install.model_of("small", data))
+            # What somebody names now is tried first, even if an older one says that it is better.
+            install.setup("core", models=[newer], folder=data, **quiet)
+            self.assertEqual((list(install.own(data)), vision.limits_of(newer)), (["newer", "mine"], {"Door": 0.6}))
+            install.setup("core", models=[path, newer], folder=data, **quiet)
+            self.assertEqual(list(install.own(data)), ["mine", "newer"])
             install.setup("core", models=["none"], folder=data, **quiet)
             self.assertIsNone(install.model_of("mine", data))
 
