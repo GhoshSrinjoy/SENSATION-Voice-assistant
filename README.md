@@ -161,7 +161,7 @@ flowchart LR
 
 * **What is in the way** is decided by measured distances. So a wall or a post counts even if no model has a name for it, and then it is called "something".
 * **The map** is a file on your computer. Positions, pictures and questions stay there.
-* **Every computer is different.** The setup tries the graphics processor and the main processor, compares their results and keeps the fastest one that is right. If that one gets slow or fails on the way, the other one goes on.
+* **Every computer is different.** The setup tries the graphics processor and the main processor, compares their results and keeps the fastest one that is right. If that one gets slow or fails on the way, the other one goes on. A device that is too slow for everything keeps the warnings and leaves out the names of things.
 
 On recorded walks that it had never seen, it announced 14 of 18 things in time that came closer than 2.5 meters in the way. What is lower than about 25 centimeters, such as a kerb or a hole, gives no warning at all, and a fast car is announced less than a second before. [How well and how fast](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md) has all numbers, how they were measured, and what does not work well.
 

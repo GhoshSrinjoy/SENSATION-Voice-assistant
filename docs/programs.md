@@ -29,7 +29,7 @@ with Guide("bremen.map") as guide:
 * `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances in meters as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
 * `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
 * `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
-* `Look` puts the last three together for one picture after the other:
+* `Look` puts the last three together for one picture after the other. Without a detector it still warns, and without distances it only names things:
 
 ```python
 from sensation import Look, install

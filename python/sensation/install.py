@@ -30,7 +30,7 @@ from .system import System, probe
 # still useful, but later.
 FAST, SLOW = 60, 250
 # The same for distances and names together. On recorded walks nine of ten close encounters were announced in time with up
-# to GOOD, four of five with FAIR, two of three with LATE. Beyond that the camera only names things.
+# to GOOD, four of five with FAIR, two of three with LATE. Beyond that nobody is warned.
 GOOD, FAIR, LATE = 200, 330, 500
 # As long as the distances need less than this, no other way of running their model is tried on the way.
 STEADY = 150
@@ -84,6 +84,11 @@ class Config:
     def ready(self) -> bool:
         """Has the setup been here? A map can be loaded before it."""
         return bool(self.machine)
+
+    @property
+    def camera(self) -> bool:
+        """Is there a model for the camera? One can be missing: the one for names or the one for distances."""
+        return bool(self.detector or self.distances)
 
     def save(self, folder=None):
         path = Path(folder or home()) / "setup.json"
@@ -428,38 +433,52 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say, tel
         return r
 
     best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
-    if best is None or best.ms > SLOW:
-        why = "No model gives correct results here." if best is None else f"The names in one picture take {best.ms:.0f} ms, and that is too slow for somebody who walks."
-        tell(f"{why} I set up the option core without the camera.")
-        return Config(option="core", machine=config.machine, map=config.map)
-    way = runtime.BACKENDS[best.backend].title
-    say(f"I use the model {best.detector} with {best.size} pixels on {way}: {best.ms:.0f} ms for a picture.")
-    config.detector, config.size, config.backend = best.detector, best.size, best.backend
-    config.threads, config.ms, config.cpu_ms = threads, best.ms, best.cpu_ms
-    config.spare, config.spare_ms = spare(found[best.detector, best.size], best.backend, SLOW)
     far = fastest(distances, ways, say)
-    whole, why = far.ms + best.ms if far else 0, "" if far else "No way of measuring distances gives correct results here."
-    if far and whole <= LATE:
-        say("Now both together for some seconds, because many computers get slower when they get warm.")
-        warm = runtime.together(*model_of(best.detector, folder), best.backend, best.size, model, far.backend, threads=threads)
-        if warm:
-            far, whole = replace(far, ms=warm["distance_ms"]), warm["ms"] + warm["distance_ms"]
-            config.ms, config.p95 = warm["ms"], warm["p95"]
-            if config.p95 > FRESH:
-                why = f"Distances and names often take {config.p95:.0f} ms for a picture."
-        else:
-            why = "The two models do not run together here."
-    if whole > LATE:
-        why = f"Distances and names take {whole:.0f} ms for a picture."
-    if why:
-        tell(f"{why} So the camera names things, but it does not warn you.")
+    unnamed = unwarned = ""  # why there are no names, and why there are no warnings
+    if best is None:
+        unnamed = "No model for names gives correct results here."
+    elif best.ms > SLOW:
+        unnamed = f"The names in one picture take {best.ms:.0f} ms, and that is too slow for somebody who walks."
+    if far is None:
+        unwarned = "No way of measuring distances gives correct results here."
+    elif far.ms > LATE:
+        unwarned = f"Measuring the distances in one picture takes {far.ms:.0f} ms, and that is too slow for a warning."
+    if unnamed and unwarned:
+        tell(f"{unnamed} {unwarned} I set up the option core without the camera.")
+        return Config(option="core", machine=config.machine, map=config.map)
+    whole = (0 if unnamed else best.ms) + (0 if unwarned else far.ms)
+    if not unnamed and not unwarned:
+        if whole <= LATE:
+            say("Now both together for some seconds, because many computers get slower when they get warm.")
+            if warm := runtime.together(*model_of(best.detector, folder), best.backend, best.size, model, far.backend, threads=threads):
+                best, far, whole = replace(best, ms=warm["ms"]), replace(far, ms=warm["distance_ms"]), warm["ms"] + warm["distance_ms"]
+                if warm["p95"] > FRESH:
+                    unnamed = f"Distances and names often take {warm['p95']:.0f} ms for a picture."
+                config.p95 = warm["p95"]
+            else:
+                unnamed = "The two models do not run together here."
+        if whole > LATE:
+            unnamed = f"Distances and names take {whole:.0f} ms for a picture."
+        if unnamed:  # warnings matter more than names
+            whole, config.p95 = far.ms, 0.0
+    config.threads = threads
+    if unnamed:
+        tell(f"{unnamed} So the camera warns you about things in the way, but it does not say what they are.")
     else:
+        way = runtime.BACKENDS[best.backend].title
+        say(f"I use the model {best.detector} with {best.size} pixels on {way}: {best.ms:.0f} ms for a picture.")
+        config.detector, config.size, config.backend = best.detector, best.size, best.backend
+        config.ms, config.cpu_ms = best.ms, best.cpu_ms
+        config.spare, config.spare_ms = spare(found[best.detector, best.size], best.backend, SLOW)
+    if unwarned:
+        tell(f"{unwarned} So the camera names things, but it does not warn you.")
+    else:
+        say(f"Distances for the warnings come from {runtime.BACKENDS[far.backend].title}: {far.ms:.0f} ms for a picture.")
         config.distances, config.distance_ms = far.backend, far.ms
         config.distance_spare, config.distance_spare_ms = spare(found["distances"], far.backend, LATE)
-        say(f"Distances for the warnings come from {runtime.BACKENDS[far.backend].title}: {far.ms:.0f} ms for a picture.")
         if whole > GOOD:
             part = "one of five" if whole <= FAIR else "one of three"
-            tell(f"With the names that is {whole:.0f} ms. This is slow: {part} warnings will come too late or not at all.")
+            tell(f"One picture takes {whole:.0f} ms. This is slow: {part} warnings will come too late or not at all.")
     # Prepares the first start for the usual forms of a picture.
     open_detector(config, folder)
     if measure := open_distances(config, folder):
@@ -521,8 +540,10 @@ def open_distances(config: Config, folder=None):
 
 
 def open_detector(config: Config, folder=None):
-    """The detector that the setup has chosen."""
+    """The detector that the setup has chosen, or None if this computer only has the time for distances."""
     folder = Path(folder or home())
+    if config.distances and not config.detector:
+        return None
     there = model_of(config.detector, folder)
     if there is None:
         raise SetupError("The model for the camera is missing. Please run: sensation setup")

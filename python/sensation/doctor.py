@@ -46,7 +46,9 @@ def _models(config, folder, s):
         yield False, f"This computer has changed since the setup, so its speed was never measured. {AGAIN}"
     there = install.model_of(config.detector, folder)
     known = options.DETECTORS.get(config.detector)
-    if there is None or known and install._checksum(there[0]) != known.file.sha256:
+    if config.distances and not config.detector:
+        yield True, "This setup has no names for things, so the camera warns you and does not say about what. Another option or a faster computer can change that."
+    elif there is None or known and install._checksum(there[0]) != known.file.sha256:
         yield False, f"The model {config.detector} is missing or damaged. {AGAIN}"
     else:
         yield _speed(f"The model {config.detector}", config.ms, runtime.measure(*there, config.backend, [config.size], threads=config.threads)[0])

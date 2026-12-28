@@ -11,15 +11,19 @@ class Look(Sight):
     """Takes one picture after the other. The live camera and the test with recorded walks both use it.
 
     detector takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names. distances takes a picture
-    and returns its distances, about in metres, see Scene.depth. Only distances give warnings. view_degrees is what the
-    camera sees along the longer side of its pictures, so it stays the same if somebody turns the camera upright."""
+    and returns its distances, about in metres, see Scene.depth. One of them can be None: only distances give warnings, and
+    only a detector says what something is. view_degrees is what the camera sees along the longer side of its pictures, so it
+    stays the same if somebody turns the camera upright."""
 
     _part = "look"
 
     def __init__(self, detector, distances=None, *, view_degrees=65.0, camera_metres=1.4, _navigator=None):
+        if detector is None and distances is None:
+            raise ValueError("A camera without a detector and without distances finds nothing.")
         self.detector, self.distances, self.seen = detector, distances, []
-        self._names = [thing(name).name for name in detector.names]
-        names = "\n".join(detector.names).encode()
+        labels = [] if detector is None else list(detector.names)
+        self._names = [thing(name).name for name in labels]
+        names = "\n".join(labels).encode()
         form = (names, len(names), distances is not None, view_degrees, camera_metres, getattr(distances, "STREET", None) or 0.0)
         handle = _navigator._camera(*form) if _navigator else n.look_open(*form)
         if not handle:
@@ -44,7 +48,7 @@ class Look(Sight):
                 code = n.look_distances(self._active(), t.value, a.ctypes.data, a.size, a.shape[1], a.shape[0])
             if code != 0:
                 raise ValueError("The distances are too few, or not newer than the last ones")
-        if todo == 2:  # not every picture gets names, because distances matter more
+        if todo == 2 and self.detector is not None:  # not every picture gets names, because distances matter more
             begin = clock()
             found = self.detector(picture)
             boxes = (n.Box * len(found))(*(n.Box(int(kind), sure, tuple(corners)) for kind, sure, *corners in found))

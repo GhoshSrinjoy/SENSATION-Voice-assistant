@@ -157,12 +157,17 @@ pub unsafe extern "C" fn sensation_ways_went(h: *mut Ways, to: u32, now_ms: u64)
 
 // ---- one picture after the other ----
 
+/// The names of a detector, one in each line. None at all if there is no detector.
+fn labels_in(text: &str) -> Vec<&str> {
+    if text.is_empty() { vec![] } else { text.split('\n').collect() }
+}
+
 /// # Safety
 /// labels must point to len readable UTF-8 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sensation_look_open(labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, street: f32) -> *mut Look {
     give(|| {
-        let names: Vec<&str> = unsafe { text(labels, len) }?.split('\n').collect();
+        let names = labels_in(unsafe { text(labels, len) }?);
         Look::new(&names, measures != 0, view_degrees, camera_m, street)
     })
 }
@@ -461,8 +466,7 @@ pub unsafe extern "C" fn sensation_navigator_received(h: *mut Navigator, fix: *c
 pub unsafe extern "C" fn sensation_navigator_camera(h: *mut Navigator, labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, street: f32, usual_ms: f64) -> i32 {
     checked(|| {
         let (h, labels) = (live!(h), words!(labels, len));
-        let names: Vec<&str> = labels.split('\n').collect();
-        if h.camera(&names, measures != 0, view_degrees, camera_m, street, usual_ms) { 0 } else { -1 }
+        if h.camera(&labels_in(labels), measures != 0, view_degrees, camera_m, street, usual_ms) { 0 } else { -1 }
     })
 }
 /// # Safety
