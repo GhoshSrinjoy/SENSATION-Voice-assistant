@@ -23,6 +23,7 @@ pub struct Router {
     rows: Vec<Row>,
     names: slots::Names,
     slots: HashMap<String, (String, String)>,
+    phrases: HashMap<&'static str, &'static str>,
     scratch: Vec<bool>,
     seen: Vec<usize>,
 }
@@ -52,6 +53,24 @@ pub(crate) fn normal(s: &str) -> String {
         }
     }
     dst
+}
+
+/// Sentences that always work, whatever the model thinks of them.
+pub(crate) fn phrases() -> HashMap<&'static str, &'static str> {
+    include_str!("phrases.txt")
+        .lines()
+        .filter_map(|l| l.split_once(" = "))
+        .flat_map(|(tool, all)| all.split('|').map(move |s| (s.trim(), tool)))
+        .collect()
+}
+/// A wrong guess costs nothing here except a sentence that nobody asked for.
+fn harmless(tool: &str) -> bool {
+    matches!(
+        tool,
+        "look" | "where" | "ahead" | "around" | "repeat" | "help" | "time" | "date" | "battery"
+            | "stop" | "readphoto" | "next" | "previous" | "volumesay" | "alarms" | "guideon"
+            | "more"
+    )
 }
 
 fn invalid() -> io::Error {
@@ -162,6 +181,7 @@ impl Router {
             rows,
             names: slots::Names::from_training(&slots),
             slots,
+            phrases: phrases(),
             scratch: vec![false; n],
             seen: Vec::with_capacity(256),
         })
@@ -303,7 +323,7 @@ impl Router {
         let w: Vec<_> = n.split_whitespace().collect();
         let has = |terms: &str| terms.split_whitespace().any(|x| w.contains(&x));
         let exact = self.slots.get(n);
-        // Keep common short requests usable on the smaller starter vocabulary.
+        // Everyday sentences do not depend on a trained model.
         let simple = polite(n);
         if let Some(words) = dictation(text)
             && (n.starts_with("type ")
@@ -313,36 +333,13 @@ impl Router {
         {
             return answer("type", words, "confirm");
         }
-        match simple {
-            "what time is it"
-            | "whats the time"
-            | "tell me the time"
-            | "time"
-            | "wie spät ist es"
-            | "wie viel uhr ist es"
-            | "wieviel uhr ist es" => return answer("time", "", "propose"),
-            "how much battery is left"
-            | "battery"
-            | "battery level"
-            | "battery status"
-            | "whats my battery level"
-            | "akkustand"
-            | "wie voll ist der akku" => return answer("battery", "", "propose"),
-            "what day is it" | "whats the date" | "what is the date" | "welcher tag ist heute" => {
-                return answer("date", "", "propose");
-            }
-            "what is in front of me"
-            | "whats in front of me"
-            | "was ist vor mir"
-            | "was siehst du" => return answer("look", "", "propose"),
-            "read the screen" | "lies den bildschirm vor" => {
-                return answer("readwindow", "", "propose");
-            }
-            "help" | "help me" | "hilfe" => return answer("help", "", "propose"),
-            "repeat" | "repeat that" | "wiederholen" => return answer("repeat", "", "propose"),
-            _ => (),
+        if let Some(tool) = self.phrases.get(simple) {
+            return answer(tool, "", "propose");
         }
-        if has(
+        // Questions about a picture are about anything: a thermostat, or whether something is not right.
+        let picture = matches!(raw, "look" | "readphoto") && score >= 0.58;
+        if !picture
+            && has(
             "weather wetter weatherforecast regnen regen snow schnee temperature temperatur forecast abfahrtszeit snooze",
         ) || (has("safe sicher darf can kann should soll")
             && has("cross überqueren überquere rüber rübergehen losgehen"))
@@ -355,12 +352,6 @@ impl Router {
             || has("episode") && has("play spiel spiele")
         {
             return no();
-        }
-        if matches!(
-            n,
-            "stop" | "stopp" | "hör auf" | "bitte nicht sprechen" | "stop talking"
-        ) {
-            return answer("stop", "", "propose");
         }
         if matches!(
             n,
@@ -382,7 +373,7 @@ impl Router {
         ) {
             return answer("mute", "", "confirm");
         }
-        if has("dont don’t never not kein keine keinen keines nie niemals nicht keinesfalls")
+        if !picture && raw != "stop" && has("dont don’t never not kein keine keinen keines nie niemals nicht keinesfalls")
             || n.contains("auf keinen fall")
             || n.starts_with("how do i ")
             || n.starts_with("how can i ")
@@ -468,7 +459,7 @@ impl Router {
         ) {
             return no();
         }
-        if score < 0.58 {
+        if score < if harmless(raw) { 0.40 } else { 0.58 } {
             return clarify();
         }
         if raw == "type" {
@@ -499,7 +490,7 @@ fn action(t: &str) -> &'static str {
     }
 }
 
-fn polite(n: &str) -> &str {
+pub(crate) fn polite(n: &str) -> &str {
     let mut s = n
         .strip_prefix("okay ")
         .or_else(|| n.strip_prefix("um "))
@@ -516,6 +507,8 @@ fn polite(n: &str) -> &str {
         "kannst du bitte ",
         "kannst du ",
         "können sie bitte ",
+        "könntest du bitte ",
+        "könntest du ",
         "könnten sie bitte ",
         "könnten sie ",
     ] {
@@ -722,7 +715,9 @@ fn duration(w: &[&str]) -> Option<String> {
             return None;
         }
         let mut amount = number(w[i - 1])?;
+        // "a 1 minute timer" is one minute, not a number with two parts.
         if i >= 2
+            && !matches!(w[i - 2], "a" | "an" | "ein" | "eine" | "einen")
             && let Some(n) = number(w[i - 2])
         {
             if n >= 20 && n % 10 == 0 && amount < 10 {
@@ -741,7 +736,22 @@ fn duration(w: &[&str]) -> Option<String> {
         || w[last..].iter().any(|a| {
             !matches!(
                 *a,
-                "please" | "bitte" | "lang" | "ein" | "ab" | "auf" | "now" | "from"
+                "please"
+                    | "bitte"
+                    | "lang"
+                    | "ein"
+                    | "ab"
+                    | "auf"
+                    | "now"
+                    | "from"
+                    | "the"
+                    | "timer"
+                    | "countdown"
+                    | "should"
+                    | "go"
+                    | "off"
+                    | "starten"
+                    | "stellen"
             )
         })
     {
@@ -771,16 +781,13 @@ fn arguments(t: &str, w: &[&str]) -> Option<String> {
                 let (kind, aliases) = hint.split_once(':')?;
                 if aliases.split(',').any(|alias| w.contains(&alias)) {
                     if found.is_some() {
-                        return None;
+                        return empty();
                     }
                     found = Some(kind.to_string());
                 }
             }
-            if found.is_none() && has("what was anything etwas") {
-                empty()
-            } else {
-                found
-            }
+            // Without a known word the answer tells everything.
+            found.or_else(empty)
         }
         "volume" | "louder" | "quieter" => {
             let values: Vec<_> = w
@@ -863,7 +870,27 @@ pub fn free_mib() -> u64 {
         status.available >> 20
     }
 }
-#[cfg(not(target_os = "windows"))]
+/// The share of the memory that the system itself counts as free, as `memory_pressure` prints it.
+#[cfg(target_vendor = "apple")]
+pub fn free_mib() -> u64 {
+    use std::ffi::{CStr, c_char, c_int, c_void};
+    unsafe extern "C" {
+        fn sysctlbyname(name: *const c_char, old: *mut c_void, len: *mut usize, new: *const c_void, new_len: usize) -> c_int;
+    }
+    let read = |name: &CStr| {
+        let (mut value, mut len) = (0u64, std::mem::size_of::<u64>());
+        // SAFETY: the buffer has eight bytes, and the call writes at most as many as `len` says.
+        let r = unsafe { sysctlbyname(name.as_ptr(), (&raw mut value).cast(), &mut len, std::ptr::null(), 0) };
+        (r == 0).then_some(value)
+    };
+    match (read(c"hw.memsize"), read(c"kern.memorystatus_level")) {
+        (Some(all), Some(percent @ 1..=100)) => (all >> 20) * percent / 100,
+        // Half of it is a careful guess if the system does not say how much is in use.
+        (Some(all), _) => all >> 21,
+        _ => 0,
+    }
+}
+#[cfg(not(any(target_os = "windows", target_vendor = "apple")))]
 pub fn free_mib() -> u64 {
     fs::read_to_string("/proc/meminfo")
         .ok()

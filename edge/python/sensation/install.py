@@ -1,0 +1,465 @@
+"""Checks the computer, installs the level that fits and measures that it really works.
+
+pip cannot run anything of its own while it installs a package. So this is the second step after pip:
+`sensation-edge setup`, or simply `sensation-edge`, which starts it when it is needed."""
+
+import hashlib
+import importlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+
+from . import levels, runtime, vision
+from .catalog import DETECTORS, DISTANCES, EYE, SERVER, Detector, File
+from .system import System, probe
+
+# Milliseconds for the names in one picture. Up to FAST the camera keeps up with somebody who walks. Up to SLOW it is
+# still useful, but later.
+FAST, SLOW = 60, 250
+# The same for distances and names together. On recorded walks nine of ten close encounters were announced in time with up
+# to GOOD, four of five with FAIR, two of three with LATE. Beyond that the camera only names things.
+GOOD, FAIR, LATE = 200, 330, 500
+
+
+class SetupError(RuntimeError):
+    """A problem that somebody can solve, in plain words."""
+
+
+def home() -> Path:
+    """Where models, maps and settings are, the same place that the desktop program uses. SENSATION_HOME changes it."""
+    if folder := os.environ.get("SENSATION_HOME"):
+        return Path(folder)
+    if sys.platform == "win32":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData/Local") / "Sensation"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sensation"
+
+
+@dataclass
+class Config:
+    """What the setup found out. Lies in edge.json in the data folder."""
+
+    level: str = "core"
+    detector: str = ""
+    size: int = 0
+    backend: str = "cpu"
+    threads: int = 0
+    ms: float = 0.0  # one picture, median
+    cpu_ms: float = 0.0  # processor time for it
+    distances: str = ""  # the way of running the model for distances, empty if there is none
+    distance_ms: float = 0.0
+    questions: bool = False
+    machine: str = ""  # empty as long as only a map was chosen
+    map: str = ""
+
+    @classmethod
+    def load(cls, folder=None) -> "Config | None":
+        try:
+            raw = json.loads((Path(folder or home()) / "edge.json").read_text("utf8"))
+            known = {f.name: type(f.default) for f in fields(cls)}
+            return cls(**{k: known[k](v) for k, v in raw.items() if k in known})
+        except (OSError, ValueError, TypeError, AttributeError):
+            return None
+
+    @property
+    def ready(self) -> bool:
+        """Has the setup been here? A map can be loaded before it."""
+        return bool(self.machine)
+
+    def save(self, folder=None):
+        path = Path(folder or home()) / "edge.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part = path.with_suffix(".part")
+        part.write_text(json.dumps(asdict(self), indent=1), "utf8")
+        part.replace(path)
+
+
+def _open(request):
+    try:
+        return urllib.request.urlopen(request, timeout=60)
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError):
+            raise
+        # Some Python installations on macOS know no certificates. pip brings its own.
+        from pip._vendor import certifi
+
+        return urllib.request.urlopen(request, timeout=60, context=ssl.create_default_context(cafile=certifi.where()))
+
+
+def _checksum(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while block := f.read(1 << 20):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fetch(file: File, to: Path, say=print) -> Path:
+    """Loads a file, goes on where it stopped before and compares it with its checksum."""
+    if to.is_file() and to.stat().st_size == file.size and _checksum(to) == file.sha256:
+        return to
+    to.parent.mkdir(parents=True, exist_ok=True)
+    part, name = to.with_name(to.name + ".part"), file.url.rsplit("/", 1)[1]
+    problem = None
+    for attempt in range(4):
+        have = part.stat().st_size if part.exists() else 0
+        if have > file.size:
+            part.unlink()
+            have = 0
+        try:
+            if have < file.size:
+                request = urllib.request.Request(file.url, headers={"Range": f"bytes={have}-"} if have else {})
+                with _open(request) as answer:
+                    if have and answer.status != 206:
+                        have = 0  # the server starts again from the beginning
+                    told = 100 * have // file.size // 25
+                    with open(part, "ab" if have else "wb") as f:
+                        while block := answer.read(1 << 18):
+                            f.write(block)
+                            have += len(block)
+                            if file.size > 50_000_000 and 100 * have // file.size // 25 > told and have < file.size:
+                                told = 100 * have // file.size // 25
+                                say(f"{told * 25} percent.")
+            if have == file.size:
+                break
+        except (OSError, urllib.error.URLError) as e:
+            problem = e
+        time.sleep(1 + attempt)
+    else:
+        raise SetupError(f"{name} could not be loaded ({problem}). Is there a connection? The setup goes on where it stopped.")
+    if _checksum(part) != file.sha256:
+        part.unlink()
+        raise SetupError(f"{name} is not the expected file, so I deleted it. Please start the setup again.")
+    part.replace(to)
+    return to
+
+
+def _unpack(archive: Path, to: Path):
+    """Unpacks an archive with checked paths. Most have one folder around everything, which is left out."""
+    new = to.with_name(to.name + ".new")
+    shutil.rmtree(new, ignore_errors=True)
+    new.mkdir(parents=True)
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(new)
+    else:
+        with tarfile.open(archive) as t:
+            t.extractall(new, filter="data")
+    inside = list(new.iterdir())
+    root = inside[0] if len(inside) == 1 and inside[0].is_dir() else new
+    shutil.rmtree(to, ignore_errors=True)
+    root.replace(to)
+    shutil.rmtree(new, ignore_errors=True)
+
+
+def names(packages) -> str:
+    return ", ".join(n.split("=")[0].strip("<>") for n in packages)
+
+
+def missing(packages) -> list[str]:
+    """Which of these requirements are not installed? Other builds of the same module count, because two of them
+    in one environment overwrite each other."""
+    out = []
+    for need in packages:
+        name = need.replace(">", "=").replace("<", "=").split("=")[0]
+        module = {"opencv-python-headless": "cv2", "numpy": "numpy", "onnxruntime": "onnxruntime"}.get(name)
+        if module:
+            importlib.invalidate_caches()
+            if importlib.util.find_spec(module) is None:
+                out.append(need)
+            continue
+        try:
+            found = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            found = None
+        if found is None or "==" in need and found != need.split("==")[1]:
+            out.append(need)
+    return out
+
+
+def lacks(config: Config) -> list[str]:
+    """What this setup needs and this Python does not have. The setup lies in the data folder, but the packages
+    are gone after an update of Python, or in another environment."""
+    if config.level == "core":
+        return []
+    ways = [runtime.BACKENDS[b].needs for b in (config.backend, config.distances) if b in runtime.BACKENDS]
+    return missing([*levels.RUNTIME, *dict.fromkeys(filter(None, ways))])
+
+
+def pip(packages, say=print):
+    """Installs ready packages into this Python. Never builds anything from source."""
+    if importlib.util.find_spec("pip"):
+        command = [sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-input", "--quiet"]
+    elif uv := shutil.which("uv"):
+        command = [uv, "pip", "install", "--quiet", "--python", sys.executable]
+    else:
+        raise SetupError(f"There is no pip here. Please install these packages yourself: {' '.join(packages)}")
+    done = subprocess.run([*command, "--only-binary", ":all:", *packages], stdin=subprocess.DEVNULL, capture_output=True)
+    importlib.invalidate_caches()
+    if done.returncode:
+        text = (done.stderr or done.stdout).decode("utf8", "replace").strip()
+        lines = [line for line in text.splitlines() if "error" in line.lower()] or text.splitlines()[-2:]
+        raise SetupError("pip could not install the packages. " + " ".join(lines)[:600])
+
+
+def own(folder=None) -> dict[str, Detector]:
+    """Detectors that somebody gave to the setup as files, the newest first."""
+    out = {}
+    for path in sorted((Path(folder or home()) / "models/detect/own").glob("*.onnx"), key=lambda p: -p.stat().st_mtime):
+        try:
+            about = vision.about(path)
+            quality = {int(k): float(v) for k, v in json.loads(about.get("quality") or "{}").items()}
+        except (OSError, ValueError, AttributeError):
+            continue
+        # Without numbers a bigger input counts as better.
+        quality = quality or {640: 3.0, 512: 2.0, 416: 1.0}
+        out[path.stem] = Detector(path.stem, "", File("", path.stat().st_size, "", f"models/detect/own/{path.name}"), quality, "")
+    return out
+
+
+def _take(models, folder: Path):
+    """Copies detectors of somebody into the data folder. "none" goes back to the public ones."""
+    to = folder / "models/detect/own"
+    if "none" in map(str, models):
+        for path in to.glob("*.onnx"):
+            path.unlink()
+        return
+    for k, path in enumerate(map(Path, models)):
+        try:
+            vision.labels(path), vision.limits_of(path)
+            if path.suffix != ".onnx" or path.stem in DETECTORS:
+                raise ValueError(f"{path.name} needs another name that ends with .onnx")
+        except (OSError, ValueError) as e:
+            raise SetupError(f"I cannot use this model. {getattr(e, 'strerror', None) or e}.") from e
+        if path.resolve() != (to / path.name).resolve():
+            to.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, to / "part")
+            (to / "part").replace(to / path.name)
+        # What somebody names now comes before what was there, and the first one before the second.
+        os.utime(to / path.name, (time.time() - k, time.time() - k))
+
+
+def model_of(name: str, folder=None) -> tuple[Path, list[str]] | None:
+    """The file and the classes of a detector. None if it is not there."""
+    folder = Path(folder or home())
+    d = DETECTORS.get(name) or own(folder).get(name)
+    path = folder / d.file.to if d else None
+    if path is None or not path.is_file() or path.stat().st_size != d.file.size:
+        return None
+    return path, vision.labels(d.labels or path)
+
+
+@dataclass(frozen=True)
+class Choice:
+    detector: str
+    size: int
+    backend: str
+    ms: float
+    cpu_ms: float
+
+
+def choose(detectors: list[Detector], measure, ways, say=print) -> Choice | None:
+    """Takes the best model and size that is fast enough and finds the same things as the plain processor.
+
+    `measure(detector, backend, sizes)` returns results. If nothing is fast, the fastest correct way wins."""
+    slowest = None
+    for d in detectors:
+        fast = []
+        for way in ways:
+            for r in measure(d, way, sorted(d.quality, reverse=True)):
+                if r.error:
+                    say(f"{d.name} on {way}: does not work here. {r.error.splitlines()[0][:120]}")
+                    break
+                if not r.ok:
+                    say(f"{d.name} with {r.size} pixels on {way}: wrong results, {r.same} of {r.total} things found. Not used.")
+                    continue
+                say(f"{d.name} with {r.size} pixels on {way}: {r.ms:.0f} ms.")
+                c = Choice(d.name, r.size, way, r.ms, r.cpu_ms)
+                if r.ms <= FAST:
+                    fast.append(c)
+                if slowest is None or c.ms < slowest.ms:
+                    slowest = c
+            # Nothing can be better than the best size in a third of the time, so the other ways need no test.
+            if any(c.ms <= FAST / 3 and d.quality[c.size] >= max(d.quality.values()) - 0.3 for c in fast):
+                break
+        if fast:
+            # The size with the best quality, and then the way that needs the least time.
+            best = max(d.quality[c.size] for c in fast)
+            return min((c for c in fast if d.quality[c.size] >= best - 0.3), key=lambda c: c.ms)
+    return slowest
+
+
+def setup(level=None, *, models=(), folder=None, yes=False, say=print, ask=input, system: System | None = None) -> Config:
+    """Checks, recommends, installs and measures. `yes` takes the recommended level without a question.
+
+    models are files with detectors of your own. They are tried before the public ones, now and in every later setup."""
+    folder = Path(folder or home())
+    _take(models, folder)
+    s = system or probe(folder)
+    advice = levels.recommend(s)
+    for line in levels.describe(s):
+        say(line)
+    say(f"Recommended level: {advice.level}. {' '.join(advice.reasons)}")
+    level = level or advice.level
+    if level not in levels.LEVELS:
+        raise SetupError(f"There is no level {level}. The levels are {', '.join(levels.LEVELS)}.")
+    if s.runtime and level != "core":
+        raise SetupError(f"Only the level core works here. {s.runtime}")
+    x, needs = levels.LEVELS[level], levels.packages(s, level)
+    say(f"Level {level}: {x.gives}.")
+    if not yes and needs:
+        try:
+            answer = ask(f"I load up to {levels.megabytes(s, level)} MB. Press Enter to go on, or type no: ").strip().lower()
+        except EOFError:  # nobody is there to answer. Windows calls even an empty input a terminal
+            answer = ""
+        if answer not in ("", "y", "yes", "j", "ja"):
+            raise SetupError("Stopped. Nothing was installed.")
+    old = Config.load(folder)
+    config = Config(level=level, machine=s.key(), map=old.map if old else "")
+    if x.detectors:
+        if new := missing(needs):
+            say(f"Installing {names(new)}.")
+            # The plug-ins are a bonus. Without one of them the rest still works.
+            must = [n for n in new if n in levels.RUNTIME]
+            if must:
+                pip(must, say)
+            for n in [n for n in new if n not in must]:
+                try:
+                    pip([n], say)
+                except SetupError as e:
+                    say(f"{n.split('=')[0]} is not available here and is left out. {str(e)[:160]}")
+        config = _camera(config, x, s, folder, say)
+    if x.questions and config.level != "core":
+        config.questions = _questions(s, folder, say)
+    config.save(folder)
+    say(f"Everything is ready in {folder}.")
+    return config
+
+
+def _camera(config: Config, x: levels.Level, s: System, folder: Path, say) -> Config:
+    there, threads = runtime.installed(), levels.threads(s)
+    ways = [w for w in levels.backends(s, x.name) if w in there]
+    # Somebody who has CUDA installed already can use it.
+    if "cuda" in there and "nvidia" not in ways:
+        ways.insert(0, "cuda")
+    model = _distance_model(folder, say)
+    say("Measuring how fast this computer is. This takes about a minute.")
+
+    def measure(d, way, sizes):
+        path = fetch(d.file, folder / d.file.to, say) if d.file.url else folder / d.file.to
+        return runtime.measure(path, vision.labels(d.labels or path), way, sizes, threads=threads)
+
+    best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
+    if best is None or best.ms > SLOW:
+        why = "No model gives correct results here." if best is None else f"The names in one picture take {best.ms:.0f} ms, and that is too slow for somebody who walks."
+        say(f"{why} I set up the level core without the camera.")
+        return Config(level="core", machine=config.machine, map=config.map)
+    way = runtime.BACKENDS[best.backend].title
+    say(f"I use the model {best.detector} with {best.size} pixels on {way}: {best.ms:.0f} ms for a picture.")
+    config.detector, config.size, config.backend = best.detector, best.size, best.backend
+    config.threads, config.ms, config.cpu_ms = threads, best.ms, best.cpu_ms
+    far = fastest(lambda way: runtime.measure(model, None, way, [vision.Distances.SHORT], threads=threads)[0], ways, say)
+    whole = far.ms + best.ms if far else 0
+    if far is None or whole > LATE:
+        why = "No way of measuring distances gives correct results here." if far is None else f"Distances and names take {whole:.0f} ms for a picture."
+        say(f"{why} So the camera names things, but it does not warn you.")
+    else:
+        config.distances, config.distance_ms = far.backend, far.ms
+        say(f"Distances for the warnings come from {runtime.BACKENDS[far.backend].title}: {far.ms:.0f} ms for a picture.")
+        if whole > GOOD:
+            part = "one of five" if whole <= FAIR else "one of three"
+            say(f"With the names that is {whole:.0f} ms. This is slow: {part} warnings will come too late or not at all.")
+    # Prepares the first start for the usual forms of a picture.
+    open_detector(config, folder)
+    if measure := open_distances(config, folder):
+        import numpy
+
+        for height, width in ((480, 640), (360, 640)):
+            measure(numpy.zeros((height, width, 3), numpy.uint8))
+    return config
+
+
+def fastest(measure, ways, say=print):
+    """The fastest way that gives the same distances as the plain processor. None if there is none."""
+    best = None
+    for way in ways:
+        r = measure(way)
+        if r.error:
+            say(f"distances on {way}: does not work here. {r.error.splitlines()[0][:120]}")
+        elif not r.ok:
+            say(f"distances on {way}: wrong results at {r.total - r.same} of {r.total} places. Not used.")
+        else:
+            say(f"distances on {way}: {r.ms:.0f} ms.")
+            if best is None or r.ms < best.ms:
+                best = r
+            if r.ms <= FAST / 3:
+                break  # fast enough, so the other ways need no test
+    return best
+
+
+def _distance_model(folder: Path, say) -> Path:
+    """The model for distances: how to calculate comes with this package, and the numbers for it are loaded."""
+    weights = fetch(DISTANCES, folder / DISTANCES.to, say)
+    own, here = Path(__file__).with_name("distance.onnx"), weights.with_name("distance.onnx")
+    if not here.is_file() or here.read_bytes() != own.read_bytes():
+        shutil.copyfile(own, here.with_suffix(".part"))
+        here.with_suffix(".part").replace(here)
+    return here
+
+
+def open_distances(config: Config, folder=None):
+    """The model for distances, or None if the setup has found that this computer cannot use it."""
+    folder = Path(folder or home())
+    weights = folder / DISTANCES.to
+    if not config.distances:
+        return None
+    if not weights.is_file() or weights.stat().st_size != DISTANCES.size:
+        raise SetupError("The model for distances is missing. Please run: sensation-edge setup")
+    return vision.Distances(weights.with_name("distance.onnx"), backend=config.distances, threads=config.threads, cache=folder / "models/ready")
+
+
+def open_detector(config: Config, folder=None):
+    """The detector that the setup has chosen."""
+    folder = Path(folder or home())
+    there = model_of(config.detector, folder)
+    if there is None:
+        raise SetupError("The model for the camera is missing. Please run: sensation-edge setup")
+    return vision.Detector(*there, backend=config.backend, size=config.size, threads=config.threads, cache=folder / "models/ready")
+
+
+def _questions(s: System, folder: Path, say) -> bool:
+    """Loads the picture model, unless the desktop program has done that already."""
+    server = SERVER.get((s.os, s.machine, "graphics"))
+    if server is None:
+        say("Questions about pictures are not available on this system.")
+        return False
+    say("Loading the model for questions about pictures.")
+    from .questions import Eye
+
+    ready, eye = folder / server.to / "ready.txt", Eye(folder / "models/eye")
+    try:
+        for f in EYE:
+            fetch(f, folder / f.to, say)
+        if not (ready.exists() and eye.installed):
+            archive = fetch(server, folder / "models/loading" / server.url.rsplit("/", 1)[1], say)
+            _unpack(archive, folder / server.to)
+            ready.write_text(archive.name, "utf8")
+            archive.unlink()
+        if problem := eye.problem():
+            raise SetupError(problem if problem.endswith((".", "libgomp1")) else problem + ".")
+    except SetupError as e:
+        say(str(e))
+        say("Everything else works without it. After that has been solved, please run the setup again.")
+        return False
+    return True

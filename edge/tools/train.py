@@ -1,6 +1,6 @@
 """Train two bilingual intent classifiers. No camera, microphone, network or command execution."""
 
-import argparse, collections, hashlib, json, random, struct, time
+import argparse, collections, hashlib, itertools, json, random, re, struct, time
 from pathlib import Path
 import numpy as np
 import torch
@@ -46,21 +46,30 @@ def features(s, large):
     return out
 
 
-def load(path):
+def spoken(pattern):
+    """Every sentence of a pattern: (a|b|) stands for one of these, the empty one included."""
+    parts = [p.split("|") for p in re.split(r"[()]", pattern)]
+    return [" ".join("".join(x).split()) for x in itertools.product(*parts)]
+
+
+def load(folder, most=14):
+    """The table and the walking patterns, without the sentences that the tests use."""
+    tests = (folder.parent / "tests/sentences.tsv").read_text(encoding="utf8").splitlines()
+    tests = {normal(line.split("\t")[2]) for line in tests}
     rows = []
-    for i, line in enumerate(path.read_text(encoding="utf8").splitlines(), 1):
-        lang, t, a, s = line.split("\t")
-        rows.append(
-            dict(
-                lang=lang,
-                tool=t,
-                argument=a,
-                sentence=s,
-                source="starter",
-                file=path.name,
-                line=i,
-            )
-        )
+    for line in (folder / "sentences.tsv").read_text(encoding="utf8").splitlines():
+        source, lang, t, a, s = line.split("\t")
+        rows.append(dict(source=source.replace("-translated", ""), lang=lang, tool=t, argument=a, sentence=s))
+    rng = random.Random(27)
+    for i, line in enumerate((folder / "walking.txt").read_text(encoding="utf8").splitlines()):
+        if line.startswith("#"):
+            continue
+        t, lang, pattern = line.split(" ", 2)
+        # A place or a thing in the question stays the business of the router, so the argument is empty here.
+        every = sorted(set(spoken(pattern)))
+        for s in rng.sample(every, min(most, len(every))):
+            rows.append(dict(source=f"walking:{i}", lang=lang, tool=t, argument="", sentence=s))
+    rows = [r for r in rows if normal(r["sentence"]) not in tests]
     if len({r["tool"] for r in rows}) != 55:
         raise ValueError("Expected 55 router labels")
     return rows
@@ -86,7 +95,8 @@ def split(rows):
             s = s.replace(normal(a), "@")
         family = " ".join(("N" if w.isdigit() or w in nums else w) for w in s.split())
         tags = [("text", normal(r["sentence"])), ("pattern", family)]
-
+        if ":" in r["source"]:
+            tags.append(("source", r["source"]))  # a sentence and its translation, or one walking pattern
         for tag in tags:
             parent[find(i)] = find(first.setdefault(tag, i))
     names = ["train", "dev", "test"]
@@ -243,11 +253,11 @@ def train(parts, profile, device, dest):
 def main():
     parser = argparse.ArgumentParser()
     here = Path(__file__).resolve().parent
-    parser.add_argument("--data", type=Path, default=here / "starter.tsv")
     parser.add_argument("--dest", type=Path, default=here.parent / "models")
     args = parser.parse_args()
     args.dest.mkdir(exist_ok=True, parents=True)
-    parts = split(load(args.data))
+    parts = split(load(here))
+    print({k: len(v) for k, v in parts.items()})
     for profile in ("compact", "standard"):
         train(parts, profile, "cpu", args.dest)
 

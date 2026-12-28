@@ -1,12 +1,24 @@
 //! SENSATION offline edge runtime. See the crate README for the stream and C interfaces.
 mod cli;
+mod clock;
 pub mod ffi;
 pub mod fusion;
+pub mod guide;
+pub mod map;
+pub mod place;
+pub mod places;
+pub mod prepare;
+pub mod route;
 mod router;
+pub mod scene;
+pub mod sight;
 mod slots;
 pub mod tracking;
+pub mod way;
+pub mod wish;
 pub use cli::cli;
 pub use router::{Decision, Router, free_mib};
+pub use wish::{Wish, wish};
 use std::io;
 use std::path::Path;
 pub use tracking::{Detection, FrameError, LatestFrame, MAX_BOXES, Profile, Track, Tracker};
@@ -35,6 +47,10 @@ impl Session {
     }
     pub fn reset(&mut self) {
         self.tracker.reset()
+    }
+    /// See `Tracker::pace`.
+    pub fn pace(&mut self, ms_per_frame: u64) {
+        self.tracker.pace(ms_per_frame)
     }
     pub fn update(
         &mut self,

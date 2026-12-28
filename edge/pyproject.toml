@@ -1,14 +1,42 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "sensation-edge"
-version = "0.1.0"
-description = "SENSATION offline routing and object track association"
-requires-python = ">=3.10"
+version = "0.2.0"
+description = "Offline navigation for blind people: walking guide, camera, and English and German commands"
 readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["accessibility", "blind", "navigation", "offline", "openstreetmap", "object-detection"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: End Users/Desktop",
+  "Operating System :: Microsoft :: Windows",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Adaptive Technologies",
+  "Topic :: Scientific/Engineering :: Image Recognition",
+]
+license-files = ["NOTICE.md"]
+
+[project.urls]
+Repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+
+[project.scripts]
+sensation-edge = "sensation.cli:main"
+
+# `sensation-edge setup` installs what fits. This is for programs that want to use the camera without it.
+[project.optional-dependencies]
+camera = ["numpy>=1.24", "onnxruntime>=1.20,<2", "opencv-python-headless>=4.8"]
 
 [tool.setuptools]
-package-dir = {"" = "python"}
+package-dir = { "" = "python" }
 packages = ["sensation"]
+include-package-data = false
+
+[tool.setuptools.package-data]
+sensation = ["labels/*.txt", "crossing.bin", "distance.onnx", "py.typed"]
