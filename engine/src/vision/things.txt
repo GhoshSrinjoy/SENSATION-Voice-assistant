@@ -76,5 +76,7 @@ headphones           | worn 0 0           | head phone, earphone
 bottle               | quiet 0 0.1        | | flasche
 cup                  | quiet 0 0.1        | | tasse, becher
 key                  | quiet 0 0.1        | | schlüssel, keys
+# What stands only in buildings. In a street, a detector that sees one of these is wrong.
+- bathtub, bed, billiards, dishwasher, gas stove, microwave, nightstand, oven, piano, printer, radiator, refrigerator, sink, toaster, toilet, washing machine/drying machine
 # What else can stand in the way and keeps its name in a warning.
 = air conditioner, awning, basket, bathtub, billiards, blackboard/whiteboard, boat, cabinet/shelf, carriage, cat, crane, deer, dishwasher, donkey, duck, fan, fire extinguisher, flag, gas stove, goose, lamp, lantern, mirror, nightstand, oven, piano, pig, printer, radiator, refrigerator, slide, speaker, speed limit sign, swan, swing, tent, traffic sign, tripod, umbrella, washing machine/drying machine

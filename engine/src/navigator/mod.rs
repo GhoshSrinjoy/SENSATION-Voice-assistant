@@ -141,6 +141,8 @@ pub struct Navigator {
     router: Router,
     guide: Option<Guide>,
     look: Option<Look>,
+    /// Does the position say that somebody is outside and not in a building?
+    outside: bool,
     voice: Voice,
     events: VecDeque<Event>,
     troubles: [Trouble; TROUBLES],
@@ -184,6 +186,7 @@ impl Navigator {
             router: Router::open(None, None)?,
             guide: None,
             look: None,
+            outside: false,
             voice: Voice::default(),
             set,
             events: VecDeque::new(),
@@ -293,6 +296,10 @@ impl Navigator {
         if self.busy.is_some_and(|t| now.saturating_sub(t) > CURRENT) {
             self.trouble(Which::CameraStopped, true, "The camera has stopped, because its model does not answer. I cannot warn you.", now);
         }
+        let outside = self.outside && self.fixed_at.is_some_and(|t| now.saturating_sub(t) <= 10_000);
+        if let Some(l) = &mut self.look {
+            l.outside(outside);
+        }
         self.voice.tick(now);
     }
 
@@ -363,8 +370,10 @@ impl Navigator {
             let level = if own || matches!(n.kind, "crossing" | "steps" | "rails") { 2 } else { 1 };
             self.emit(Event { degrees: n.degrees.map(f32::round), detail: n.kind.into(), ..Event::new(Kind::Map, n.text + &more, level) }, now);
         }
-        let outside = self.off_the_map().filter(|_| self.guiding);
-        self.trouble(Which::OffTheMap, outside.is_some(), &outside.unwrap_or_default(), now);
+        // Somebody who has walked in a street is still there while waiting at a traffic light.
+        self.outside = fix.accuracy <= 20.0 && (self.outside || self.guide.as_ref().is_some_and(Guide::walks));
+        let missing = self.off_the_map().filter(|_| self.guiding);
+        self.trouble(Which::OffTheMap, missing.is_some(), &missing.unwrap_or_default(), now);
         true
     }
 

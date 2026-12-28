@@ -250,6 +250,11 @@ impl Guide {
         }
     }
 
+    /// Does somebody certainly walk outside? In a building there is no position that is so good and moves so far.
+    pub fn walks(&self) -> bool {
+        self.fix.is_some_and(|f| f.accuracy <= 10.0) && self.moved() >= 4.0
+    }
+
     /// The direction from the compass of a phone, in degrees from north. It counts while somebody stands or turns.
     /// While walking the way of the last seconds is better, because a phone can lie in any direction in a pocket.
     pub fn facing(&mut self, degrees: f32) {
@@ -542,8 +547,12 @@ impl Guide {
                 return None;
             }
             let place = self.toward(x.atan2(y).to_degrees());
-            let what = if s.name.is_empty() { places::spoken(&s.more).into() } else { places::with_kind(&s.name, &s.more) };
-            Some((d, format!("{what}, {} meters {place}", ((d / 5.0).round() as u32 * 5).max(5))))
+            let what = match (s.name.as_str(), s.kind) {
+                ("", Kind::Lift) => "lift".into(),
+                ("", _) => places::spoken(&s.more).into(),
+                (name, _) => places::with_kind(name, &s.more),
+            };
+            (!what.is_empty()).then(|| (d, format!("{}, {} meters {place}", capital(&what), ((d / 5.0).round() as u32 * 5).max(5))))
         }).collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.dedup_by(|a, b| a.1.split(',').next() == b.1.split(',').next());
@@ -638,6 +647,21 @@ mod tests {
         let l = Line { way: Way::Steps, flags: map::UP | map::RAIL_LEFT_OR_RIGHT, steps: 12, name: String::new(), points: vec![] };
         assert_eq!(steps(&l, true), "12 steps up, with handrail");
         assert_eq!(steps(&l, false), "12 steps down, with handrail");
+    }
+
+    #[test]
+    fn what_is_around() {
+        use crate::navigation::map::town::{Town, at, spot};
+        let town = Town::new("around", &[], &[
+            spot(Kind::Lift, 0, "", "", 10.0, 0.0),
+            spot(Kind::Stop, 0, "", "subway entrance", 0.0, 20.0),
+            spot(Kind::Place, 0, "", "attraction", 0.0, -20.0),
+            spot(Kind::Place, 0, "Mill", "bakery", -40.0, 0.0),
+        ]);
+        let mut g = Guide::new(town.map());
+        let (lat, lon) = at(0.0, 0.0);
+        g.update(Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy: 5.0, time: 0.0 });
+        assert_eq!(g.around(), "Lift, 10 meters east. Subway entrance, 20 meters north. Mill, bakery, 40 meters west.", "nothing without a word for it");
     }
 
     #[test]

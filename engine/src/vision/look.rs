@@ -2,12 +2,15 @@
 //! The models run outside. For every picture: `begin`, `distances`, `names` if `wants_names`, `update`, then `say`.
 
 use crate::vision::scene::{Ahead, Class, Say, Scene, Seen};
-use crate::vision::things::thing;
+use crate::vision::things::{only_inside, thing};
 use crate::vision::tracking::{Detection, MAX_BOXES, Track, Tracker};
 use std::collections::VecDeque;
 
 pub struct Look {
     classes: Vec<Class>,
+    /// Which of them stand only in buildings, and whether the user is outside now.
+    inside: Vec<bool>,
+    outside: bool,
     street: f32,
     view: f32,
     camera: f32,
@@ -37,6 +40,8 @@ impl Look {
         Scene::new(view_degrees, 0.75, camera_metres, street)?;
         Some(Look {
             classes: labels.iter().map(|l| thing(l.as_ref())).collect(),
+            inside: labels.iter().map(|l| only_inside(l.as_ref())).collect(),
+            outside: false,
             street,
             view: view_degrees,
             camera: camera_metres,
@@ -98,7 +103,12 @@ impl Look {
     pub fn names(&mut self, captured: u64, begin: f64, end: f64, boxes: &[Detection]) {
         let now = end.max(captured as f64);
         self.due = if self.measures { captured as f64 + 3.0 * (now - begin) } else { 0.0 };
-        match self.tracker.update(now as u64, captured, &inside(boxes)) {
+        let mut boxes = usable(boxes);
+        if self.outside {
+            // Nobody walks past a refrigerator in a street. What looks like one stays in the way, but without a name.
+            boxes.retain(|b| !self.inside.get(b.class_id as usize).is_some_and(|i| *i) || self.name(b.class_id) == self.wanted.as_deref());
+        }
+        match self.tracker.update(now as u64, captured, &boxes) {
             Ok(tracks) => self.tracks = tracks.to_vec(),
             Err(_) => {
                 self.tracks.clear();
@@ -106,6 +116,11 @@ impl Look {
             }
         }
         self.keep_pace(captured, now);
+    }
+
+    /// Is the user certainly in a street and not in a building?
+    pub fn outside(&mut self, yes: bool) {
+        self.outside = yes;
     }
 
     /// Slow computers get longer limits for the age of a picture, instead of throwing all of them away.
@@ -176,7 +191,7 @@ impl Look {
 }
 
 /// Many detectors draw a little over the edge of the picture, and that must not cost the names of everything else.
-fn inside(boxes: &[Detection]) -> Vec<Detection> {
+fn usable(boxes: &[Detection]) -> Vec<Detection> {
     let mut out: Vec<Detection> = boxes
         .iter()
         .filter(|b| b.confidence >= 0.0)
@@ -188,4 +203,28 @@ fn inside(boxes: &[Detection]) -> Vec<Detection> {
         out.truncate(MAX_BOXES);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_refrigerators_in_a_street() {
+        let mut look = Look::new(&["person", "refrigerator"], false, 65.0, 1.4, 0.0).unwrap();
+        let boxes = [0, 1].map(|c| Detection { class_id: c, confidence: 0.9, xyxy: [0.1 + 0.4 * c as f32, 0.2, 0.4 + 0.4 * c as f32, 0.8] });
+        let mut names = |outside: bool, wanted: Option<&str>, t: u64| {
+            look.outside(outside);
+            look.look_for(wanted);
+            for i in 0..12 {
+                let t = look.begin(t + 100 * i, 640, 480).unwrap();
+                look.names(t, t as f64, t as f64 + 20.0, &boxes);
+                look.update(t + 20);
+            }
+            look.seen().iter().map(|s| s.class_id).collect::<Vec<_>>()
+        };
+        assert_eq!(names(false, None, 1000), [0, 1]);
+        assert_eq!(names(true, None, 5000), [0]);
+        assert_eq!(names(true, Some("refrigerator"), 9000), [0, 1], "somebody looks for it");
+    }
 }

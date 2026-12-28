@@ -27,15 +27,21 @@ struct Table {
     /// The other 250 names that the public models know, from apple to zebra. Nobody walks into one of these. If one seems
     /// to be in the way, it is something else that looks like it, and then "something" confuses less than "donut".
     never: HashSet<String>,
+    /// Names of things that stand only in buildings.
+    inside: HashSet<String>,
 }
 
 fn table() -> &'static Table {
     static TABLE: OnceLock<Table> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let (mut known, mut said, mut large) = (HashMap::new(), HashMap::new(), HashSet::new());
+        let (mut known, mut said, mut large, mut inside) = (HashMap::new(), HashMap::new(), HashSet::new(), HashSet::new());
         for line in include_str!("things.txt").lines().filter(|l| !l.starts_with('#')) {
             if let Some(names) = line.strip_prefix("= ") {
                 large.extend(names.split(',').map(plain));
+                continue;
+            }
+            if let Some(names) = line.strip_prefix("- ") {
+                inside.extend(names.split(',').map(plain));
                 continue;
             }
             let mut parts = line.split('|').map(str::trim).chain(["", ""]);
@@ -51,7 +57,7 @@ fn table() -> &'static Table {
         }
         let all = ["coco", "objects365"].into_iter().filter_map(labels).flatten().map(plain);
         let never = all.filter(|n| !known.contains_key(n) && !large.contains(n)).collect();
-        Table { known, said, never }
+        Table { known, said, never, inside }
     })
 }
 
@@ -68,6 +74,11 @@ pub fn thing(label: &str) -> Class {
         width: 0.0,
         height: if t.never.contains(&key) { 0.1 } else { 0.0 },
     })
+}
+
+/// Does this stand only in buildings?
+pub fn only_inside(label: &str) -> bool {
+    table().inside.contains(&plain(label))
 }
 
 /// Is this the name of a thing that a camera can find in a street or a building?
@@ -99,6 +110,8 @@ mod tests {
         }
         assert_eq!((labels("coco").unwrap().len(), labels("objects365").unwrap().len()), (80, 366));
         assert!(is_known("sofa") && !is_known("donut"));
+        assert_eq!(["Refrigerator", "bed", "person", "couch"].map(only_inside), [true, true, false, false]);
+        assert!(table().inside.iter().all(|n| ["coco", "objects365"].iter().any(|l| labels(l).unwrap().iter().any(|m| plain(m) == *n))), "a name that no detector gives");
         assert_eq!([called("tür"), called("exit"), called("schlüssel"), called("unicorn"), called("")], ["door", "door", "key", "unicorn", ""]);
     }
 }
