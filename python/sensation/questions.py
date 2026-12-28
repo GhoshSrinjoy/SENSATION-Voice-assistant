@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+from . import _native
+
 DESCRIBE = "Describe what is in front of the camera for a blind person in two short sentences. Name the most important things and where they are. Do not guess."
 _HIDDEN = {"creationflags": 0x08000000} if sys.platform == "win32" else {}  # no console window
 READ = "Read out all text in this image exactly as it is written, line by line. If there is no readable text, answer only: no text."
@@ -126,7 +128,14 @@ class Eye:
         self._process, self._job = got, _with_us(got)
 
     def ask(self, picture, question=None, *, read=False) -> str:
-        """Describes a picture, reads its text or answers a question. picture is as from OpenCV, blue first."""
+        """Describes a picture, reads its text or answers a question. picture is as from OpenCV, blue first.
+
+        Whether a way is free, what a traffic light shows or whether a car is coming is never asked: it says that nobody
+        here can tell."""
+        if question and not read:
+            words, out = question.encode(), ctypes.create_string_buffer(300)
+            if _native.cannot(words, len(words), out, len(out)) > 0:
+                return out.value.decode()
         import cv2
 
         self.wake()

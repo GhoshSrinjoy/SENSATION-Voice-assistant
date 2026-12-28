@@ -12,9 +12,12 @@ import subprocess
 import sys
 import threading
 import time
+import weakref
 import zlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from . import _native
 
 
 @dataclass(frozen=True)
@@ -151,7 +154,82 @@ class Result:
     same: int = 0  # how many things of the reference it finds
     total: int = 0
     extra: int = 0  # how many it finds in addition
+    plain_ms: float = 0.0  # what the plain processor needed for the same pictures
     error: str = ""
+
+
+class Steady:
+    """A model with more than one correct way of running it. If the present one gets slow or fails, it goes on with another
+    one. The engine decides when."""
+
+    _model = None
+
+    def __init__(self, what: str, ways: dict[str, float], open_, enough: float, tell=None):
+        """ways: backends and the milliseconds that they needed at the setup, the best one first. open_ takes a backend and
+        returns the model. As long as a picture needs less than enough, nothing changes. tell gets a sentence about a change."""
+        self._what, self._ways, self._open, self.tell = what, list(ways), open_, tell
+        times = (ctypes.c_float * len(ways))(*ways.values())
+        self._rule = _native.ways_open(times, len(times), enough)
+        weakref.finalize(self, _native.ways_close, self._rule)
+        self._now = lambda: int(1000 * time.monotonic())
+        self._present, self._other, self._ready = 0, None, threading.Event()
+        try:
+            self._model = open_(self._ways[0])
+        except Exception as e:
+            self._go_on(e)
+
+    def __getattr__(self, name):
+        return getattr(self._model, name)
+
+    def __call__(self, picture, **more):
+        if self._ready.is_set():
+            self._ready.clear()
+            (way, model), self._other = self._other, None
+            if model is not None:
+                self._went(way, "became slow")
+                self._model = model
+        while True:
+            begin = time.perf_counter()
+            try:
+                found = self._model(picture, **more)
+                break
+            except ValueError:  # this picture is wrong, and not the way
+                raise
+            except Exception as e:
+                self._go_on(e)
+        better = _native.ways_took(self._rule, 1000 * (time.perf_counter() - begin), self._now())
+        if better >= 0 and self._other is None:
+            self._other = better, None
+            threading.Thread(target=self._prepare, args=(better, picture, more), name="another way", daemon=True).start()
+        return found
+
+    def _prepare(self, way, picture, more):
+        """The first picture takes longer, so the present way goes on until the other one is ready."""
+        try:
+            model = self._open(self._ways[way])
+            model(picture, **more)
+            self._other = way, model
+        except Exception:
+            pass  # then the present one stays
+        self._ready.set()
+
+    def _went(self, way, why):
+        before, self._present = self._present, way
+        _native.ways_went(self._rule, way, self._now())
+        if self.tell:
+            now, was = (BACKENDS[self._ways[w]].title for w in (way, before))
+            self.tell(f"{self._what} now come from {now}, because {was} {why}.")
+
+    def _go_on(self, error):
+        """The present way has failed. Goes on with the best other one that works."""
+        while (way := _native.ways_failed(self._rule, self._now())) >= 0:
+            self._went(way, "failed")
+            try:
+                self._model = self._open(self._ways[way])
+                return
+            except Exception:
+                continue
+        raise error
 
 
 def pictures():
@@ -194,10 +272,39 @@ def compare_distances(reference, found) -> tuple[int, int, int]:
 HOPELESS = 3000  # milliseconds for a picture. The setup gives up long before that, at SLOW and LATE
 
 
+def _together(job):
+    """Both models as somebody uses them who walks, for some seconds, because many devices get slower when they get warm."""
+    from .vision import Detector, Distances
+
+    shots = pictures()
+    names = Detector(job["model"], job["labels"], backend=job["backend"], size=job["sizes"][0], threads=job["threads"], limits={})
+    far = Distances(job["distances"], backend=job["distances_on"], threads=job["threads"])
+    wide = [s[:157, :280] for s in shots]
+    for _ in range(2):
+        names(shots[0], bgr=False), far(wide[0], bgr=False)
+    rows, due, begin = [], 0.0, time.perf_counter()
+    while (t := time.perf_counter()) - begin < job["seconds"] or len(rows) < 9:
+        far(wide[len(rows) % 5], bgr=False)
+        a = b = time.perf_counter()
+        if t >= due:
+            names(shots[len(rows) % 5], bgr=False)
+            b = time.perf_counter()
+            due = t + 3 * (b - a)  # as in the engine: names get at most a third of the time
+        rows.append((1000 * (a - t), 1000 * (b - a)))
+        time.sleep(max(0.0, 1 / 12 - (time.perf_counter() - t)))
+    warm = rows[len(rows) // 3 :]
+    middle = lambda values: round(sorted(values)[len(values) // 2], 1)
+    whole = sorted(d + n for d, n in warm)
+    out = dict(distance_ms=middle([d for d, _ in warm]), ms=middle([n for _, n in warm if n] or [0.0]), p95=round(whole[len(whole) * 95 // 100], 1))
+    print(json.dumps(dict(together=out)), flush=True)
+
+
 def _measure(job):
     """Runs in a process of its own and prints one line per size."""
     from .vision import Detector, Distances
 
+    if job.get("distances"):
+        return _together(job)
     shots = pictures()
     if job["labels"] is None:  # a model for distances
         # All test pictures get the same form, the wide one of most cameras. A wide picture takes longer than a narrow one.
@@ -227,10 +334,13 @@ def _measure(job):
                 print(json.dumps(r), flush=True)
                 continue
             found += [d(p, bgr=False) for p in shots[1:]]
-            plain = None if job["backend"] == "cpu" else Detector(job["model"], job["labels"], threads=4, **sure)
+            plain, took = None if job["backend"] == "cpu" else Detector(job["model"], job["labels"], threads=job["threads"], **sure), []
             for p, f in zip(shots, found):
+                t = time.perf_counter()
                 same, total, extra = compare_(plain(p, bgr=False) if plain else f, f)
+                took.append(1000 * (time.perf_counter() - t))
                 r["same"], r["total"], r["extra"] = r.get("same", 0) + same, r.get("total", 0) + total, r.get("extra", 0) + extra
+            r["plain_ms"] = round(sorted(took)[len(took) // 2], 1) if plain else 0.0
             times, work, end = [], time.process_time(), time.perf_counter() + job["seconds"]
             while time.perf_counter() < end or len(times) < 5:
                 t = time.perf_counter()
@@ -250,6 +360,22 @@ def measure(model, labels, backend, sizes, *, threads=0, seconds=1.0, wait=120) 
 
     labels is None for a model for distances."""
     job = dict(model=str(model), labels=labels and list(labels), backend=backend, sizes=list(sizes), threads=threads, seconds=seconds)
+    out, error = _alone(job, wait)
+    results = [Result(**json.loads(line)) for line in out.splitlines() if line.startswith('{"backend"')]
+    done_sizes = {r.size for r in results}
+    return results + [Result(backend, s, error=error or "stopped") for s in sizes if s not in done_sizes]
+
+
+def together(model, labels, backend, size, distances, distances_on, *, threads=0, seconds=12.0, wait=120) -> dict | None:
+    """What both models need when they run together for some seconds: ms for the names, distance_ms, and p95 for a whole
+    picture. Twelve pictures a second are enough, so faster devices rest in between. None if that fails."""
+    job = dict(model=str(model), labels=list(labels), backend=backend, sizes=[size], distances=str(distances), distances_on=distances_on, threads=threads, seconds=seconds)
+    lines = [line for line in _alone(job, wait)[0].splitlines() if line.startswith('{"together"')]
+    return json.loads(lines[0])["together"] if lines else None
+
+
+def _alone(job, wait) -> tuple[str, str]:
+    """Runs a job in a process of its own. Returns what it has printed, and what went wrong."""
     out, error = "", ""
     try:
         done = subprocess.run(
@@ -264,9 +390,7 @@ def measure(model, labels, backend, sizes, *, threads=0, seconds=1.0, wait=120) 
             error = f"stopped with code {done.returncode}"
     except subprocess.TimeoutExpired as e:
         out, error = (e.stdout or b"").decode("utf8", "replace"), f"no answer after {wait} seconds"
-    results = [Result(**json.loads(line)) for line in out.splitlines() if line.startswith('{"backend"')]
-    done_sizes = {r.size for r in results}
-    return results + [Result(backend, s, error=error or "stopped") for s in sizes if s not in done_sizes]
+    return out, error
 
 
 def as_dict(r: Result) -> dict:

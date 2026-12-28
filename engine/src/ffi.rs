@@ -1,4 +1,6 @@
 //! C ABI. See include/sensation.h for result codes and buffer ownership.
+mod navigator;
+
 use crate::navigation::guide::{Guide, Look};
 use crate::navigation::map::Map;
 use crate::navigation::place::{Fix, Receiver};
@@ -204,11 +206,6 @@ fn cell(s: &str) -> String {
 
 // ---- the walking guide ----
 
-pub struct GuideHandle {
-    guide: Guide,
-    text: String,
-}
-
 /// # Safety
 /// path must point to len readable UTF-8 bytes. If room is positive, error must point to room writable bytes.
 #[unsafe(no_mangle)]
@@ -217,15 +214,12 @@ pub unsafe extern "C" fn sensation_guide_open(
     len: usize,
     error: *mut u8,
     room: usize,
-) -> *mut GuideHandle {
+) -> *mut Guide {
     let result = catch_unwind(|| {
         let path = unsafe { text(path, len) }
             .filter(|p| !p.is_empty())
             .ok_or("The path of the map is invalid.")?;
-        Map::open(Path::new(path)).map(|map| GuideHandle {
-            guide: Guide::new(map),
-            text: String::new(),
-        })
+        Map::open(Path::new(path)).map(Guide::new)
     })
     .unwrap_or_else(|_| Err("The map is damaged.".into()));
     match result {
@@ -239,7 +233,7 @@ pub unsafe extern "C" fn sensation_guide_open(
 /// # Safety
 /// Pass a live guide exactly once, or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_close(h: *mut GuideHandle) {
+pub unsafe extern "C" fn sensation_guide_close(h: *mut Guide) {
     if !h.is_null() {
         unsafe { drop(Box::from_raw(h)) }
     }
@@ -247,7 +241,7 @@ pub unsafe extern "C" fn sensation_guide_close(h: *mut GuideHandle) {
 /// # Safety
 /// Pass an exclusive live guide and a readable position.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_update(h: *mut GuideHandle, fix: *const Fix) -> i32 {
+pub unsafe extern "C" fn sensation_guide_update(h: *mut Guide, fix: *const Fix) -> i32 {
     checked(|| {
         let (Some(h), Some(fix)) = (unsafe { h.as_mut() }, unsafe { fix.as_ref() }) else {
             return -1;
@@ -259,7 +253,7 @@ pub unsafe extern "C" fn sensation_guide_update(h: *mut GuideHandle, fix: *const
         if !ok {
             return -1;
         }
-        let news = h.guide.update(*fix);
+        let news = h.update(*fix);
         h.text.clear();
         for n in &news {
             let metres = n.metres.map(|m| format!("{m:.1}")).unwrap_or_default();
@@ -287,38 +281,38 @@ pub unsafe extern "C" fn sensation_guide_update(h: *mut GuideHandle, fix: *const
 /// # Safety
 /// Pass an exclusive live guide or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_facing(h: *mut GuideHandle, degrees: f32) {
+pub unsafe extern "C" fn sensation_guide_facing(h: *mut Guide, degrees: f32) {
     if let Some(h) = unsafe { h.as_mut() } {
-        h.guide.facing(degrees)
+        h.facing(degrees)
     }
 }
 /// # Safety
 /// Pass an exclusive live guide.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_ask(h: *mut GuideHandle, question: u32) -> i32 {
+pub unsafe extern "C" fn sensation_guide_ask(h: *mut Guide, question: u32) -> i32 {
     checked(|| {
         let Some(h) = (unsafe { h.as_mut() }) else {
             return -1;
         };
         h.text = match question {
-            1 => h.guide.here(),
-            2 => h.guide.next(),
-            3 => h.guide.around(),
+            1 => h.here(),
+            2 => h.next(),
+            3 => h.around(),
             4 => {
-                let (region, date) = h.guide.about();
+                let (region, date) = h.about();
                 format!("{}\t{}", cell(region), cell(date))
             }
             5 => {
-                let (crossing, steps) = h.guide.expects();
+                let (crossing, steps) = h.expects();
                 format!("{}\t{}", crossing as u8, steps as u8)
             }
-            6 => h.guide.rest(),
-            7 => h.guide.trip().map_or(String::new(), |t| {
+            6 => h.rest(),
+            7 => h.trip().map_or(String::new(), |t| {
                 let all = t.route.points.iter();
                 let one = |p: &(i32, i32)| format!("{:.7},{:.7}", p.0 as f64 / 1e7, p.1 as f64 / 1e7);
                 all.map(one).collect::<Vec<_>>().join(" ")
             }),
-            8 => h.guide.trip().map_or(String::new(), |t| t.route.instructions()),
+            8 => h.trip().map_or(String::new(), |t| t.route.instructions()),
             _ => return -1,
         };
         0
@@ -328,7 +322,7 @@ pub unsafe extern "C" fn sensation_guide_ask(h: *mut GuideHandle, question: u32)
 /// Pass an exclusive live guide and len readable UTF-8 bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sensation_guide_find(
-    h: *mut GuideHandle,
+    h: *mut Guide,
     words: *const u8,
     len: usize,
     most: u32,
@@ -338,7 +332,7 @@ pub unsafe extern "C" fn sensation_guide_find(
             return -1;
         };
         h.text.clear();
-        match h.guide.find(words, most.min(50) as usize) {
+        match h.find(words, most.min(50) as usize) {
             Ok(found) => {
                 for (g, side) in &found {
                     let (lat, lon) = (g.at.0 as f64 / 1e7, g.at.1 as f64 / 1e7);
@@ -363,7 +357,7 @@ pub unsafe extern "C" fn sensation_guide_find(
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn sensation_guide_go(
-    h: *mut GuideHandle,
+    h: *mut Guide,
     lat: f64,
     lon: f64,
     name: *const u8,
@@ -392,7 +386,7 @@ pub unsafe extern "C" fn sensation_guide_go(
             door: flags & 2 != 0,
             exact: true,
         };
-        match h.guide.go(&goal, flags & 1 != 0) {
+        match h.go(&goal, flags & 1 != 0) {
             Ok(way) => {
                 h.text = way;
                 0
@@ -407,15 +401,15 @@ pub unsafe extern "C" fn sensation_guide_go(
 /// # Safety
 /// Pass an exclusive live guide or null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_leave(h: *mut GuideHandle) {
+pub unsafe extern "C" fn sensation_guide_leave(h: *mut Guide) {
     if let Some(h) = unsafe { h.as_mut() } {
-        h.guide.leave()
+        h.leave()
     }
 }
 /// # Safety
 /// Pass a live guide. The text stays valid until the next call with this guide.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_guide_text(h: *const GuideHandle, len: *mut usize) -> *const u8 {
+pub unsafe extern "C" fn sensation_guide_text(h: *const Guide, len: *mut usize) -> *const u8 {
     unsafe { lend(h.as_ref().map_or("", |h| &h.text), len) }
 }
 

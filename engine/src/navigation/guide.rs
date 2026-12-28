@@ -56,6 +56,8 @@ pub struct Guide {
     trip: Option<Trip>,
     no_steps: bool,
     planned: f64,
+    /// The last answer for the C interface.
+    pub(crate) text: String,
 }
 
 /// What was announced already.
@@ -150,7 +152,7 @@ fn steps(l: &Line, forward: bool) -> String {
 
 impl Guide {
     pub fn new(map: Map) -> Self {
-        Guide { map, fix: None, trail: VecDeque::new(), zero: (0.0, 0.0), heading: None, street: String::new(), rival: (String::new(), 0), told: vec![], weak: false, trip: None, no_steps: false, planned: 0.0 }
+        Guide { map, fix: None, trail: VecDeque::new(), zero: (0.0, 0.0), heading: None, street: String::new(), rival: (String::new(), 0), told: vec![], weak: false, trip: None, no_steps: false, planned: 0.0, text: String::new() }
     }
 
     /// Places for these words, the best first, each with its direction. The words are a kind, a name or an address.

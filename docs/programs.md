@@ -40,10 +40,14 @@ with Look(install.open_detector(config), install.open_distances(config)) as look
     for picture in my_camera():
         look(now_ms(), picture)
         if say := look.say(now_ms()):
-            print(say.level, say.text, look.scene.ahead)
+            print(say.level, say.text, look.ahead)
 ```
 
 For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly.
+
+The whole navigator is in this library. It has no clock, threads or devices of its own: your program passes the time, distances and boxes of the pictures, positions and questions, and gets back what to say and show. `sensation_ways` decides when it is time to run a model in another way, because the graphics processor has become slow or has failed.
+
+If you ask a model of your own about a picture, ask `sensation_cannot` first. It knows the questions that no camera may answer, such as whether the light is green, and what to say instead.
 
 ## Connect it to another program
 

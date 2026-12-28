@@ -1324,11 +1324,16 @@ dependencies = [
  "image",
  "libc",
  "nokhwa",
+ "sensation-engine",
  "serde_json",
  "sha2 0.10.9",
  "sherpa-onnx",
  "windows 0.101.0",
 ]
+
+[[package]]
+name = "sensation-engine"
+version = "2.1.0"
 
 [[package]]
 name = "serde"

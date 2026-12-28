@@ -21,10 +21,10 @@ sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, cli, desktop, doctor, import_map, install, maps, navigator, options, positions, thing, trial, vision
+from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, _native, cli, desktop, doctor, import_map, install, maps, options, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
-from sensation.runtime import Result
+from sensation.runtime import Result, Steady
 from sensation.scene import FRESH
 from sensation.system import Graphics, System, probe
 from sensation.voice import Voice, system_voice
@@ -389,7 +389,7 @@ class Looking(unittest.TestCase):
             world[(abs(x) * 4 < 0.25) & (y * 4 < 1.4) & (y * 4 > -0.3)] = 4
             with Look(self.Detector(), lambda picture: world) as look:
                 look(0, numpy.zeros((high * 4, wide * 4, 3), numpy.uint8), lambda: 5)
-                self.assertAlmostEqual(look.scene.ahead.metres, 4, delta=0.2)
+                self.assertAlmostEqual(look.ahead.metres, 4, delta=0.2)
 
 
 class Setup(unittest.TestCase):
@@ -587,6 +587,11 @@ class Setup(unittest.TestCase):
         self.assertIn("Nothing was installed", choose("a", "b", "c")[0])
         done, said, _ = choose(yes=True)
         self.assertEqual((done, [line for line in said if line.startswith("Option")]), ("full", []), "nobody is there who could choose")
+        heard = []
+        choose("", aloud=heard.append, wait=60)
+        self.assertEqual([h.split(".")[0] for h in heard], ["Welcome to SENSATION", "I recommend the option full", "Press Enter for full, or type core, edge or standard", "I set up the option full", "Everything is ready"])
+        self.assertRegex(heard[1], "I have to load up to [0-9]+ megabytes for it, only this time.")
+        self.assertIn("Without an answer I take full after 60 seconds.", heard[2])
         old = replace(self.PC, runtime="This system is too old.")
         done, said, _ = choose("", system=old)
         self.assertEqual((done, sum(line.startswith("Option") for line in said)), ("core", 1))
@@ -693,6 +698,130 @@ class Setup(unittest.TestCase):
             self.assertEqual(len(maps.find("brem", folder)), 2)
             self.assertEqual(maps.find("atlantis", folder), [])
         self.assertEqual(maps._plain("München-Süd"), "munchen sud")
+
+
+class Clock:
+    """Stands for the module time. A machine that is busy sleeps longer than it should, and that must not change a test."""
+
+    now = 1000.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def monotonic(self):
+        return self.now
+
+    perf_counter = monotonic
+
+
+class Ways(unittest.TestCase):
+    """Models that can run in more than one way on this computer."""
+
+    def setUp(self):
+        self.clock = Clock()
+        patch = mock.patch.object(sensation.runtime, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def make(self, does, ways=dict(nvidia=5, cpu=20, webgpu=90)):
+        """does says what a picture does to each way: milliseconds, or an error."""
+        self.told, self.opened = [], []
+
+        def open_(way):
+            self.opened.append(way)
+
+            def model(picture):
+                if isinstance(does[way], Exception):
+                    raise does[way]
+                self.clock.sleep(does[way] / 1000)
+                return way
+
+            model.names = ["person"]
+            return model
+
+        return Steady("The names", ways, open_, 30, tell=self.told.append)
+
+    def test_busy_graphics(self):
+        does = dict(nvidia=1, cpu=1, webgpu=1)
+        model = self.make(does)
+        self.assertEqual(({model(None) for _ in range(30)}, model.names, self.opened), ({"nvidia"}, ["person"], ["nvidia"]), "fast enough")
+        does["nvidia"] = 80
+        found = []
+        while len(found) < 500 and "cpu" not in found:
+            found.append(model(None))
+            time.sleep(0.002)  # the other one is opened on a thread
+        self.assertEqual((found[-1], self.opened), ("cpu", ["nvidia", "cpu"]), "it was opened while the other one went on")
+        self.assertGreaterEqual(len(found), 6, "a few slow pictures are nothing")
+        self.assertEqual(self.told, ["The names now come from the processor, because NVIDIA graphics became slow."])
+        does["cpu"] = OSError("no memory")
+        self.assertEqual((model(None), self.told[1:]), ("nvidia", ["The names now come from NVIDIA graphics, because the processor failed."]), "slow is better than the third one")
+
+    def test_a_broken_driver(self):
+        does = dict(nvidia=1, cpu=1, webgpu=1)
+        model = self.make(does)
+        model(None)
+        does |= dict(nvidia=RuntimeError("The device was removed."), cpu=RuntimeError("no memory"))
+        self.assertEqual(model(None), "webgpu", "the same picture gets its answer from the first way that works")
+        self.assertEqual([t.split("because ")[1] for t in self.told], ["NVIDIA graphics failed.", "the processor failed."])
+        does["webgpu"] = ValueError("The picture is too small.")
+        with self.assertRaisesRegex(ValueError, "too small"):
+            model(None)
+        self.assertEqual(len(self.told), 2, "a wrong picture is no reason to change anything")
+        does["webgpu"] = RuntimeError("The last one failed.")
+        with self.assertRaisesRegex(RuntimeError, "The last one failed."):
+            model(None)
+
+    def test_the_other_way_is_a_correct_one(self):
+        ok = lambda ms, **more: Result("", 512, **dict(ok=True, ms=ms) | more)
+        spare = lambda best, most=250, **ways: install.spare(ways, best, most)
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130)), ("cpu", 130), "all others are compared with it, so it is correct")
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130), webgpu=ok(40)), ("webgpu", 40))
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=130), webgpu=ok(40, ok=False)), ("cpu", 130), "wrong results are never used")
+        self.assertEqual(spare("nvidia", nvidia=ok(5, plain_ms=700)), ("", 0.0), "too slow to help anybody")
+        self.assertEqual((spare("cpu", cpu=ok(60)), spare("cpu", cpu=ok(60), openvino=ok(90))), (("", 0.0), ("openvino", 90)))
+        self.assertIsInstance(install._steady("It", {"nvidia": 5, "cpu": 90}, lambda way: way, 60), Steady)
+        self.assertEqual(install._steady("It", {"cpu": 5, "": 0}, lambda way: way, 60), "cpu")
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_both_models_together(self):
+        """The speed at the setup is the one of a device that has worked for some time."""
+        clock, begin = self.clock, self.clock.now
+
+        class Model:
+            def __init__(self, *args, **more):
+                pass
+
+            def __call__(self, picture, *, bgr=True):
+                clock.sleep((0.03 if clock.now - begin > 3 else 0.004) * (1 if picture.shape[1] == 280 else 2))
+
+        job = dict(model="", labels=["person"], backend="cpu", sizes=[512], threads=0, seconds=12, distances="far.onnx", distances_on="cpu")
+        with mock.patch.object(vision, "Detector", Model), mock.patch.object(vision, "Distances", Model), redirect_stdout(io.StringIO()) as out:
+            sensation.runtime._measure(job)
+        r = json.loads(out.getvalue())["together"]
+        self.assertEqual(r, dict(distance_ms=30.0, ms=60.0, p95=90.0))
+
+    def test_what_the_setup_keeps(self):
+        """The best way, another one that is correct too, and the time that both models need together."""
+
+        def setup(together):
+            said = []
+
+            def measure(model, labels, way, sizes, **more):
+                times = dict(webgpu=(9, 7), cpu=(120, 150))[way]
+                return [Result(way, size, ok=True, ms=times[labels is None], same=20, total=20, plain_ms=130 if way == "webgpu" else 0) for size in sizes]
+
+            model = Path(FOLDER.name) / "a.onnx"
+            fakes = dict(_distance_model=lambda *_: model, fetch=lambda *_: model, model_of=lambda *_: (model, ["person"]), open_detector=mock.DEFAULT, open_distances=lambda *_: None)
+            with mock.patch.multiple(install, **fakes), mock.patch.object(install.runtime, "installed", return_value=["cpu", "webgpu"]), mock.patch.object(install.runtime, "measure", measure), mock.patch.object(install.runtime, "together", return_value=together):
+                return install._camera(install.Config(option="standard"), options.OPTIONS["standard"], Setup.PC, Path(FOLDER.name), said.append, said.append), " ".join(said)
+
+        config, said = setup(dict(ms=12.0, distance_ms=10.0, p95=30.0))
+        self.assertEqual((config.backend, config.ms, config.distances, config.distance_ms, config.p95), ("webgpu", 12.0, "webgpu", 10.0, 30.0))
+        self.assertEqual((config.spare, config.spare_ms, config.distance_spare, config.distance_spare_ms), ("cpu", 130, "cpu", 130))
+        for together, why in ((dict(ms=100.0, distance_ms=200.0, p95=900.0), "often take 900 ms"), (dict(ms=300.0, distance_ms=250.0, p95=600.0), "take 550 ms"), (None, "do not run together")):
+            config, said = setup(together)
+            self.assertEqual((config.backend, config.distances), ("webgpu", ""))
+            self.assertRegex(said, f"{why}.*So the camera names things, but it does not warn you.")
 
 
 class Desktop(unittest.TestCase):
@@ -814,19 +943,20 @@ class Speaking(unittest.TestCase):
         e, new = self.Engine(), self.Engine()
         v = Voice(e)
         e.busy, e.close, e.again = ended, ended, lambda: new
-        self.assertEqual((v.speaking, v.problem), (0, ""))
-        self.assertTrue(v.say("Careful, person ahead!", 3))
-        self.assertEqual((new.said, v.speaking), (["Careful, person ahead!"], 3))
+        self.assertEqual((v.busy(), v.problem), (False, ""))
+        v.say("Careful, person ahead!")
+        self.assertEqual((new.said, v.busy()), (["Careful, person ahead!"], True))
         # If it cannot be started again, somebody has to know that, and it is tried again later.
         last = self.Engine()
         new.busy, new.again = ended, ended
-        self.assertEqual(v.speaking, 0)
+        self.assertIsNone(v.busy())
         self.assertIn("The pipe is closed", v.problem)
-        self.assertTrue(v.say("Careful, car ahead!", 3))
+        v.say("Careful, car ahead!")
         v._again, v._next = lambda: last, 0
-        self.assertTrue(v.say("Bus stop on the right.", 3))
+        v.say("Bus stop on the right.")
         self.assertEqual((last.said, v.problem), (["Bus stop on the right."], ""))
         v.close()
+        self.assertIsNone(Voice().busy())
 
     @unittest.skipIf(sys.platform != "win32", "needs Windows")
     def test_the_helper_of_the_voice_ends(self):
@@ -838,29 +968,25 @@ class Speaking(unittest.TestCase):
         first = v._engine
         first._p.kill()
         first._p.wait()
-        self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
-        self.assertEqual((v.problem, v._engine is first, v._engine.busy() in (True, False)), ("", False, True))
+        v.say("In 20 meters: 12 steps down.")
+        self.assertEqual((v.problem, v._engine is first, v.busy() in (True, False)), ("", False, True))
         v.close()
 
     def test_a_warning_comes_first(self):
+        """The engine decides, and the voice does it: a warning interrupts, and the rest waits."""
         e = self.Engine()
-        v = Voice(e)
-        v.say("Bus stop on the right.", 1)
-        v.say("Careful, person ahead!", 3)
-        self.assertEqual(e.said[-1], "Careful, person ahead!", "a warning interrupts")
-        self.assertEqual(v.speaking, 3)
-        self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
-        self.assertFalse(v.say("Bakery on the left.", 1), "less important than what waits")
-        self.assertFalse(v.say("I do not see the ground.", 3, wait=False), "it has to be tried again")
-        self.assertEqual(len(e.said), 2)
-        e.now = False
-        end = time.monotonic() + 2
-        while len(e.said) < 3 and time.monotonic() < end:
-            time.sleep(0.02)
-        self.assertEqual((e.said[-1], v.speaking), ("In 20 meters: 12 steps down.", 2))
-        e.now = False
-        self.assertEqual(v.speaking, 0)
-        v.close()
+        with Navigator(map=MAP, config=install.Config(), voice=Voice(e), places=Path(FOLDER.name) / "nothing.json") as nav:
+            for f in up_the_street(end=60):
+                nav.fix(f)
+            self.assertEqual(len(e.said), 1, "the first news of the map, and everything else waits")
+            nav._do(lambda h: _native.navigator_stopped(h, 0, b"It is broken.", 13, now_ms()))
+            self.assertEqual(e.said[1:], ["The part for the camera has stopped. It is broken."])
+            nav.ask("Where am I?")
+            e.now = False
+            end = time.monotonic() + 2
+            while len(e.said) < 3 and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertIn("Main Street", e.said[-1])
 
 
 class Going(unittest.TestCase):
@@ -1067,6 +1193,15 @@ class Together(unittest.TestCase):
             self.assertIn("recognize nothing", nav.ask("What is in front of me?").text)
             self.assertTrue(nav.state()["warns"], [e.text for e in self.events])
 
+    def test_a_model_that_hangs_is_heard(self):
+        picture, hangs = numpy.random.default_rng(6).integers(0, 255, (48, 64, 3), numpy.uint8), threading.Event()
+        with self.make(distances=lambda picture: street() if not self.events and hangs.wait(8) else street()) as nav:
+            self.pictures.put(picture, now_ms())
+            e = self.wait(lambda e: "does not answer" in e.text)
+            self.assertEqual((e.kind, e.level, nav.state()["warns"]), ("problem", 3, False))
+            hangs.set()
+            self.wait(lambda e: "camera works again" in e.text)
+
     def test_a_voice_that_ends_does_not_stop_the_camera(self):
         class Engine(Speaking.Engine):
             def busy(self):
@@ -1083,44 +1218,6 @@ class Together(unittest.TestCase):
             self.assertEqual((e.kind, e.level, len([e for e in self.events if "voice" in e.text])), ("problem", 3, 1))
             self.assertIn("no position" if nav.guide else "no map", nav.ask("Where am I?").text)
 
-    def test_an_old_picture_is_no_answer(self):
-        with self.make() as nav, mock.patch.object(navigator, "CURRENT", 0.3):
-            self.assertIn("no picture yet", nav.ask("What is in front of me?").text)
-            self.detector.boxes = [person(3)]
-            picture = numpy.random.default_rng(6).integers(0, 255, (48, 64, 3), numpy.uint8)
-            for _ in range(4):
-                self.pictures.put(picture, now_ms())
-                time.sleep(0.05)
-            self.assertIn("Person ahead", nav.ask("What is in front of me?").text)
-            time.sleep(0.4)
-            self.assertEqual(nav.ask("What is in front of me?").text, navigator.NO_PICTURE)
-            self.assertFalse(nav.state()["warns"])
-
-    def test_a_problem_waits_until_it_can_be_heard(self):
-        engine = Speaking.Engine()
-        nav, said, clock = Navigator(config=install.Config(), voice=Voice(engine), on_event=(events := []).append), engine.said, [100.0]
-        trouble = navigator._Trouble(nav, 4, "I cannot warn you.", "I can warn you again.")
-        with mock.patch.object(navigator.time, "monotonic", lambda: clock[0]):
-
-            def after(seconds, there=True):
-                clock[0] += seconds
-                trouble.look(there)
-                return len(said)
-
-            nav.voice._start("You can ask: ...", 2)
-            self.assertEqual([after(0), after(3.9), after(0.2), after(9)], [1, 1, 1, 1], "somebody listens to an answer")
-            engine.now = False
-            self.assertEqual([after(0.1), said[-1]], [2, "I cannot warn you."])
-            engine.now = False
-            self.assertEqual([after(29), after(2), after(0.1)], [2, 3, 3], "once more, because one sentence is easily missed")
-            engine.now = False
-            self.assertEqual([after(58), after(3)], [3, 4], "and then less often")
-            engine.now = False
-            self.assertEqual([after(1, False), said[-1], after(1, False)], [5, "I can warn you again.", 5])
-            self.assertEqual([after(0), after(3), after(0, False)], [5, 5, 5], "a short trouble is none")
-        self.assertEqual([e.kind for e in events], ["problem"] * 3 + ["status"])
-        nav.close()
-
     def test_a_computer_that_is_too_slow_says_so(self):
         """And not that it does not see the ground."""
         picture = numpy.random.default_rng(7).integers(0, 255, (48, 64, 3), numpy.uint8)
@@ -1131,16 +1228,11 @@ class Together(unittest.TestCase):
 
         with self.make(distances=slowly) as nav:
             end = time.monotonic() + 7
-            while time.monotonic() < end and nav.looked < 6:
+            while time.monotonic() < end and nav.state()["pictures"] < 6:
                 self.pictures.put(picture, now_ms())
                 time.sleep(0.05)
-            self.assertEqual([e.text for e in self.events if e.kind == "problem"], [navigator.TOO_SLOW])
+            self.assertEqual([e.text for e in self.events if e.kind == "problem"], ["This computer is too slow now, so I cannot warn you."])
             self.assertFalse(nav.state()["warns"])
-        # If only every second picture takes long, that is one message and not a new one every few seconds.
-        times = [700, 480] * 9
-        usual = [navigator._usual(times[i : i + 9]) for i in range(9)]
-        self.assertTrue(550 < min(usual) and max(usual) < 630, usual)
-        self.assertEqual(navigator._usual([100] * 8 + [5000]), 100)
 
     def test_silence_must_not_sound_like_safety(self):
         """Without distances, and if no ground is visible for some time, somebody has to know that no warnings come."""
@@ -1205,6 +1297,26 @@ class CommandLine(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "answer" and "Main Street" in e["text"] for e in events))
         self.assertEqual(events[-1]["kind"], "state")
 
+    def test_a_start_without_a_keyboard(self):
+        """Whoever does not answer gets the recommended option. A screen reader reads everything itself."""
+        reading, writing = os.pipe()
+        with os.fdopen(reading, encoding="utf8") as stream, os.fdopen(writing, "w", encoding="utf8") as hand, mock.patch.object(sys, "stdin", stream), redirect_stdout(io.StringIO()):
+            keyboard = cli.Keyboard()
+            self.assertEqual(keyboard.ask("Which one? ", 0.2), "")
+            hand.write("edge\nWhere am I?\n")
+            hand.flush()
+            self.assertEqual((keyboard.ask("Which one? ", 5), next(iter(keyboard))), ("edge\n", "Where am I?\n"))
+            hand.close()
+            for _ in range(2):
+                with self.assertRaises(EOFError):
+                    keyboard.ask("And now? ", 5)
+            self.assertEqual(list(keyboard), [])
+        for quiet, reader, speaks in ((False, False, True), (True, False, False), (False, True, False)):
+            with mock.patch.object(cli, "screen_reader", return_value=reader), mock.patch.object(cli, "Aloud") as voice, mock.patch.object(install, "setup") as setup:
+                cli._set_up("edge", quiet=quiet, wait=60)
+                self.assertEqual((setup.call_args.kwargs["aloud"], voice.called), (voice.return_value if speaks else None, speaks))
+        self.assertIn(sensation.system.screen_reader(), (True, False))
+
     def test_a_start_that_fails_is_heard(self):
         """Without a screen nobody reads an error. If the packages are gone, the setup of the same option runs again."""
 
@@ -1223,7 +1335,7 @@ class CommandLine(unittest.TestCase):
         install.Config(option="edge", detector="nano", machine="this one").save()
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), mock.patch("sensation.voice.system_voice", return_value=Engine()):
-            with mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
+            with mock.patch.object(cli, "screen_reader", return_value=False), mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
                 self.assertEqual((cli.main(["walk", "--quiet"]), Engine.heard), (1, []))
                 self.assertIn("because this Python does not have onnxruntime.", out.getvalue())
                 before = out.getvalue()
@@ -1266,6 +1378,14 @@ class CommandLine(unittest.TestCase):
         done = subprocess.run([sys.executable, "-c", code, str(MAP)], capture_output=True, encoding="utf8", timeout=60)
         starts = ["The voice assistant for the desktop starts."] if desktop.program(FOLDER.name) else []  # some packages bring it
         self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["The map of Test Village is from 2026-12-27.", *starts, "Everything works."]), done.stderr)
+
+    def test_no_model_is_asked_about_safety(self):
+        """Not with sensation look either, and not in another program that uses the model for questions alone."""
+        from sensation.questions import Eye
+
+        eye = Eye(FOLDER.name)
+        for question in ("Is the light green?", "Kann ich jetzt über die Straße gehen?", "Is a car coming?"):
+            self.assertTrue(eye.ask(None, question).startswith("I cannot tell"), question)
 
     def test_errors_are_sentences(self):
         for args in (("replay", "nowhere", "walk.gpx"), ("look", "none.jpg")):

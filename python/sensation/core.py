@@ -17,6 +17,10 @@ class Handle:
         self._handle = handle
         self._cleanup = weakref.finalize(self, close, handle)
 
+    def _borrow(self, handle, owner):
+        """The same for something that another one owns and closes."""
+        self._lock, self._handle, self._cleanup = owner._lock, handle, lambda: None
+
     def _active(self):
         if not self._handle:
             raise RuntimeError("Session is closed")

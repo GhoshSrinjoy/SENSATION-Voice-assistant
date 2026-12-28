@@ -5,6 +5,7 @@ Every line of output is one plain sentence, so a screen reader or a braille disp
 import argparse
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -12,8 +13,9 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__, desktop, install, maps, options
-from .system import probe
+from .system import probe, screen_reader
 
+WAIT = 60  # seconds. Whoever starts it without a keyboard gets the recommended option after that
 ABOUT = """Helps blind people to find their way on foot and to use a computer. Works offline, without any window.
 
   sensation                          sets up what is missing and starts to guide you
@@ -40,18 +42,78 @@ def _note(text):
     print(text, file=sys.stderr, flush=True)
 
 
-def _aloud(text, rate):
-    """Whoever starts this without a screen has to hear why it has ended."""
-    from .voice import system_voice
+class Aloud:
+    """Says one sentence after the other, for whoever starts this without a screen. Everything that it says is written too,
+    so without a voice nothing gets lost."""
 
-    try:
-        voice, start = system_voice(rate), time.monotonic()
-        voice.say(text)
-        while time.monotonic() - start < 1 or voice.busy() and time.monotonic() - start < 30:
-            time.sleep(0.1)
-        voice.close()
-    except OSError:
-        pass  # there is no voice, and the text is written already
+    def __init__(self, rate=2):
+        from .voice import system_voice
+
+        try:
+            self._voice, self._since = system_voice(rate), 0.0
+        except OSError:
+            self._voice = None
+
+    def __call__(self, text):
+        self.wait()
+        try:
+            if self._voice:
+                self._voice.say(text)
+                self._since = time.monotonic()
+        except OSError:
+            self._voice = None
+
+    def wait(self):
+        """Until the last sentence is over. The first moment does not count, because a voice needs some time to begin."""
+        try:
+            while self._voice and self._since and ((t := time.monotonic() - self._since) < 1 or t < 30 and self._voice.busy()):
+                time.sleep(0.1)
+        except OSError:
+            self._voice = None
+
+    def close(self):
+        self.wait()
+        if self._voice:
+            self._voice.close()
+
+
+class Keyboard:
+    """The lines that somebody types or another program sends. They are read on a thread, so nobody has to wait for them."""
+
+    def __init__(self):
+        self._lines, self._thread = queue.Queue(), None
+
+    def _read(self):
+        # Without a keyboard, for example as a service, the input ends at once.
+        for line in sys.stdin if sys.stdin and not sys.stdin.closed else ():
+            self._lines.put(line)
+        self._lines.put(None)
+
+    def _next(self, wait=None) -> str:
+        if self._thread is None:
+            self._thread = threading.Thread(target=self._read, name="input", daemon=True)
+            self._thread.start()
+        line = self._lines.get(timeout=wait)
+        if line is None:
+            self._lines.put(None)  # for whoever asks next
+            raise EOFError
+        return line
+
+    def ask(self, question, wait=None) -> str:
+        """An answer, or nothing after so many seconds. EOFError if there is nobody who could answer."""
+        print(question, end="", flush=True)
+        try:
+            return self._next(wait)
+        except queue.Empty:
+            _say("")
+            return ""
+
+    def __iter__(self):
+        while True:
+            try:
+                yield self._next()
+            except EOFError:
+                return
 
 
 def _alone() -> bool:
@@ -78,6 +140,16 @@ def check(args):
     _say(f"Installed: {there}, in {folder}." if there else "Nothing is set up yet. Start: sensation setup")
 
 
+def _set_up(*option, quiet, **how):
+    """The setup, and its short version aloud, unless a screen reader reads every line."""
+    voice = None if quiet or screen_reader() else Aloud()
+    try:
+        return install.setup(*option, aloud=voice, **how)
+    finally:
+        if voice:
+            voice.close()
+
+
 def setup(args):
     names = [n.lower() for n in args.what]
     chosen = [n for n in names if n != "desktop"]
@@ -85,7 +157,7 @@ def setup(args):
         raise install.SetupError(f"Please name only one of {', '.join(options.OPTIONS)}.")
     # The voice assistant alone changes nothing about the rest.
     if chosen or args.model or "desktop" not in names:
-        install.setup(*chosen, models=args.model or (), yes=args.yes or _alone(), say=_say)
+        _set_up(*chosen, quiet=args.quiet or args.yes or _alone(), models=args.model or (), yes=args.yes or _alone(), say=_say)
     if "desktop" in names:
         folder = install.home()
         desktop.setup(folder, probe(folder), _say)
@@ -110,16 +182,16 @@ def walk(args):
     from .navigator import Navigator
     from .voice import Voice, system_voice
 
-    config = install.Config.load()
+    config, keyboard = install.Config.load(), Keyboard()
     # Another program that reads the events cannot do anything with other lines, and it answers no questions.
-    how = dict(yes=args.json or _alone(), say=_note if args.json else _say)
+    how = dict(yes=args.json or _alone(), say=_note if args.json else _say, ask=lambda question: keyboard.ask(question, WAIT), wait=WAIT, quiet=args.quiet or args.json)
     if args.camera == "none" and not (config and config.ready):
         config = config or install.Config()  # the map alone needs no setup
     elif config is None or not config.ready:
-        config = install.setup(**how)
+        config = _set_up(**how)
     elif args.camera != "none" and (gone := install.lacks(config)):
         how["say"](f"The setup has to run again, because this Python does not have {install.names(gone)}.")
-        config = install.setup(config.option, **how)
+        config = _set_up(config.option, **how)
     elif config.option != "core" and config.machine != probe(install.home()).key():
         _note("This computer has changed since the setup. Please run: sensation setup")
     camera = None if args.camera == "none" or config.option == "core" and args.camera is None else args.camera or "0"
@@ -153,7 +225,7 @@ def walk(args):
 
     def listen():
         """Questions from the keyboard or from another program, one in each line."""
-        for line in sys.stdin:
+        for line in keyboard:
             line = line.strip()
             if line.lower() in ("quit", "exit", "q", "ende", "beenden"):
                 break
@@ -164,9 +236,8 @@ def walk(args):
         done.set()
 
     # Without a keyboard, for example as a service, the input ends at once and nothing may stop then.
-    talk = threading.Thread(target=listen, name="input", daemon=True)
     if sys.stdin and not sys.stdin.closed:
-        talk.start()
+        threading.Thread(target=listen, name="questions", daemon=True).start()
     with nav:
         try:
             while not (done.wait(0.2) and not args.stay):
@@ -220,10 +291,10 @@ def look(args):
     eyes = Look(install.open_detector(config), install.open_distances(config), view_degrees=args.view, camera_metres=args.height)
     try:
         seen = eyes(0, picture, lambda: 0)
-        ahead = eyes.scene.ahead
+        ahead = eyes.ahead
         if args.json:
             return _say(json.dumps(dict(seen=[asdict(s) for s in seen], ahead=ahead and asdict(ahead))))
-        _say(eyes.scene.describe())
+        _say(eyes.describe())
     finally:
         eyes.close()
 
@@ -422,6 +493,7 @@ def main(argv=None):
     q = add("setup", setup, "show the options and install one of them", as_json=False)
     q.add_argument("what", nargs="*", metavar="option", help=f"{', '.join(options.OPTIONS)}, or desktop for the voice assistant. Without it, you are asked")
     q.add_argument("--yes", action="store_true", help="do not ask. Without an option, this takes the recommended one")
+    q.add_argument("--quiet", action="store_true", help="do not speak. With a screen reader or --yes, only this output tells what happens")
     q.add_argument("--model", action="append", metavar="FILE", help="a detector of your own (ONNX), tried before the public ones. none removes it")
     q = add("map", map_, "load the offline map of a region, or list the maps", as_json=False)
     q.add_argument("name", nargs="*", help="a region such as bremen, or a file.osm.pbf")
@@ -478,5 +550,7 @@ def main(argv=None):
         text = f"The package {e.name} is missing. Please run: sensation setup" if isinstance(e, ModuleNotFoundError) else str(e)
         _note(text)
         if args.work is walk and not (args.quiet or args.json):
-            _aloud(text, args.rate)
+            voice = Aloud(args.rate)
+            voice(text)
+            voice.close()
         return 1

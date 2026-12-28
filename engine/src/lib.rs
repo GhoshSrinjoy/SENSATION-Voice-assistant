@@ -4,7 +4,7 @@ pub mod ffi;
 
 /// Where somebody is, what comes next and how to get to a place: positions, offline maps and ways on foot.
 pub mod navigation {
-    mod clock;
+    pub(crate) mod clock;
     pub mod guide;
     pub mod map;
     pub mod place;
@@ -13,16 +13,22 @@ pub mod navigation {
 }
 /// What the camera sees: pictures, tracks, distances and the one sentence that is worth saying.
 pub mod vision {
+    pub mod detect;
     pub mod fusion;
+    pub mod look;
     pub mod prepare;
     pub mod scene;
     pub mod sight;
+    pub mod things;
     pub mod tracking;
     pub mod way;
+    pub mod ways;
 }
+pub mod navigator;
 /// What somebody wants, in English or German.
 pub mod language {
     pub(crate) mod router;
+    pub mod safety;
     mod slots;
     pub mod wish;
 }

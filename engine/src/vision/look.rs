@@ -1,0 +1,191 @@
+//! What happens with one picture after the other: distances, names, tracks, and the one sentence that is worth saying.
+//! The models run outside. For every picture: `begin`, `distances`, `names` if `wants_names`, `update`, then `say`.
+
+use crate::vision::scene::{Ahead, Class, Say, Scene, Seen};
+use crate::vision::things::thing;
+use crate::vision::tracking::{Detection, MAX_BOXES, Track, Tracker};
+use std::collections::VecDeque;
+
+pub struct Look {
+    classes: Vec<Class>,
+    street: f32,
+    view: f32,
+    camera: f32,
+    /// Do distances come? Only they give warnings.
+    measures: bool,
+    tracker: Tracker,
+    scene: Option<Scene>,
+    form: (usize, usize),
+    tracks: Vec<Track>,
+    /// The next picture that gets names.
+    due: f64,
+    wanted: Option<String>,
+    newest: Option<u64>,
+    steps: VecDeque<f64>,
+    last: Option<u64>,
+    count: u32,
+    /// Pictures whose names came too late to say anything about now.
+    pub dropped: u32,
+    pub(crate) text: String,
+}
+
+impl Look {
+    /// `labels` are the names of the detector in the order of its numbers. `view_degrees` is what the camera sees along the
+    /// longer side of its pictures, so it stays the same if somebody turns the camera upright. For `camera_metres` and
+    /// `street` see `Scene::new`. None if one of the numbers cannot be right.
+    pub fn new<S: AsRef<str>>(labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, street: f32) -> Option<Look> {
+        Scene::new(view_degrees, 0.75, camera_metres, street)?;
+        Some(Look {
+            classes: labels.iter().map(|l| thing(l.as_ref())).collect(),
+            street,
+            view: view_degrees,
+            camera: camera_metres,
+            measures,
+            tracker: Tracker::default(),
+            scene: None,
+            form: (0, 0),
+            tracks: vec![],
+            due: 0.0,
+            wanted: None,
+            newest: None,
+            steps: VecDeque::new(),
+            last: None,
+            count: 0,
+            dropped: 0,
+            text: String::new(),
+        })
+    }
+
+    /// A new picture and its time in milliseconds. Returns the time to use for the rest of it, or None for a picture that is
+    /// older than the last one and is left out. After a much older one everything begins again, because then it is
+    /// another clock.
+    pub fn begin(&mut self, mut captured: u64, width: usize, height: usize) -> Option<u64> {
+        match self.newest {
+            Some(n) if n > captured && n - captured < 1000 => return None,
+            Some(n) if n > captured => self.form = (0, 0),
+            Some(n) if n == captured => captured += 1, // some clocks stand still for some milliseconds
+            _ => {}
+        }
+        self.newest = Some(captured);
+        if self.form != (width, height) {
+            let turned = |v: f32| 2.0 * ((v.to_radians() / 2.0).tan() * width as f32 / height as f32).atan().to_degrees();
+            let view = if width >= height { self.view } else { turned(self.view) };
+            let mut scene = Scene::new(view, height as f32 / width as f32, self.camera, self.street)?;
+            for (i, c) in self.classes.iter().enumerate() {
+                scene.class(i as u32, c.clone());
+            }
+            self.scene = Some(scene);
+            self.look_for(self.wanted.clone().as_deref());
+            self.form = (width, height);
+            self.tracks.clear();
+            self.due = 0.0;
+            self.tracker.reset();
+        }
+        Some(captured)
+    }
+
+    /// The distances of this picture. False if they do not fit, see `Scene::depth`.
+    pub fn distances(&mut self, captured: u64, depth: &[f32], width: usize, height: usize) -> bool {
+        self.scene.as_mut().is_some_and(|s| s.depth(captured, depth, width, height))
+    }
+
+    /// Distances matter more than names. So names get at most a third of the time.
+    pub fn wants_names(&self, captured: u64) -> bool {
+        captured as f64 >= self.due
+    }
+
+    /// The boxes of this picture, and when the detector began and ended.
+    pub fn names(&mut self, captured: u64, begin: f64, end: f64, boxes: &[Detection]) {
+        let now = end.max(captured as f64);
+        self.due = if self.measures { captured as f64 + 3.0 * (now - begin) } else { 0.0 };
+        match self.tracker.update(now as u64, captured, &inside(boxes)) {
+            Ok(tracks) => self.tracks = tracks.to_vec(),
+            Err(_) => {
+                self.tracks.clear();
+                self.dropped += 1;
+            }
+        }
+        self.keep_pace(captured, now);
+    }
+
+    /// Slow computers get longer limits for the age of a picture, instead of throwing all of them away.
+    fn keep_pace(&mut self, captured: u64, now: f64) {
+        if self.steps.len() == 30 {
+            self.steps.pop_front();
+        }
+        self.steps.push_back((now - captured as f64).max(captured as f64 - self.last.unwrap_or(captured) as f64));
+        self.last = Some(captured);
+        self.count += 1;
+        if matches!(self.count, 1 | 2 | 5 | 20) || self.count.is_multiple_of(50) {
+            let mut s: Vec<f64> = self.steps.iter().copied().collect();
+            s.sort_by(f64::total_cmp);
+            let middle = (s[(s.len() - 1) / 2] + s[s.len() / 2]) / 2.0;
+            self.tracker.pace((middle.max(0.0) as u64).min(60_000));
+        }
+    }
+
+    /// Everything about this picture is there: what is in it now?
+    pub fn update(&mut self, now: u64) -> &[Seen] {
+        match &mut self.scene {
+            Some(s) => s.update(now, &self.tracks),
+            None => &[],
+        }
+    }
+
+    pub fn seen(&self) -> &[Seen] {
+        self.scene.as_ref().map_or(&[], |s| s.seen())
+    }
+
+    /// The one sentence that is worth saying now, see `Scene::say`.
+    pub fn say(&mut self, now: u64, speaking: u32) -> Option<Say> {
+        self.scene.as_mut()?.say(now, speaking)
+    }
+
+    pub fn describe(&self) -> Option<String> {
+        self.scene.as_ref().map(|s| s.describe())
+    }
+
+    /// The most urgent thing in the way. None if there was no picture, `known` is 0 if nobody knows.
+    pub fn ahead(&self) -> Option<Ahead> {
+        self.scene.as_ref().map(|s| s.ahead())
+    }
+
+    /// Is there an answer to what is ahead? Not without distances, not if they are too old, and not if no ground is visible.
+    pub fn knows_the_way(&self) -> bool {
+        self.ahead().is_some_and(|a| a.known != 0)
+    }
+
+    pub fn name(&self, class_id: u32) -> Option<&str> {
+        self.classes.get(class_id as usize).map(|c| c.name.as_str())
+    }
+
+    /// Can the camera find something with this name?
+    pub fn finds(&self, name: &str) -> bool {
+        self.classes.iter().any(|c| c.name == name)
+    }
+
+    /// Leads to a thing: its direction is said whenever it changes. None ends it. False if nobody knows the name.
+    pub fn look_for(&mut self, name: Option<&str>) -> bool {
+        self.wanted = name.map(String::from);
+        let class = name.map(thing).and_then(|t| self.classes.iter().position(|c| c.name == t.name)).map(|i| i as u32);
+        if let Some(s) = &mut self.scene {
+            s.look_for(class);
+        }
+        name.is_none() || class.is_some()
+    }
+}
+
+/// Many detectors draw a little over the edge of the picture, and that must not cost the names of everything else.
+fn inside(boxes: &[Detection]) -> Vec<Detection> {
+    let mut out: Vec<Detection> = boxes
+        .iter()
+        .filter(|b| b.confidence >= 0.0)
+        .map(|b| Detection { class_id: b.class_id, confidence: b.confidence.min(1.0), xyxy: b.xyxy.map(|v| v.clamp(0.0, 1.0)) })
+        .filter(|b| b.xyxy[2] > b.xyxy[0] && b.xyxy[3] > b.xyxy[1])
+        .collect();
+    if out.len() > MAX_BOXES {
+        out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+        out.truncate(MAX_BOXES);
+    }
+    out
+}

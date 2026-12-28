@@ -31,9 +31,9 @@ sensation
 There is one package and one command. The first start does the rest:
 
 1. It checks the processor, the memory, the graphics processor and the system.
-2. It shows the options and recommends the best one for this computer. Enter takes it.
+2. It shows the options and recommends the best one for this computer. Enter takes it. It also speaks, unless a screen reader reads everything already, and says how much it has to load. Without a keyboard nothing is lost: after a minute it takes the recommended one.
 3. It installs what this option needs. Every file has a fixed version and is compared with its checksum.
-4. It measures how fast this computer really is. It tries every way to run the models, compares the results with those of the main processor, and keeps the best one that is fast enough. A way that is fast but wrong is not used.
+4. It measures how fast this computer really is, also when it has worked for some seconds and gets warm. It tries every way to run the models, compares the results with those of the main processor, and keeps the best one that is fast enough. A way that is fast but wrong is not used.
 5. It starts. From then on it needs no connection, and it never sends pictures, positions or questions anywhere.
 
 | Option | What it can do | Loads about |
@@ -143,7 +143,7 @@ flowchart LR
 
 * **What is in the way** is decided by measured distances. So a wall or a post counts even if no model has a name for it, and then it is called "something".
 * **The map** is a file on your computer. Positions, pictures and questions stay there.
-* **Every computer is different.** The setup tries the graphics processor and the main processor, compares their results and keeps the fastest one that is right.
+* **Every computer is different.** The setup tries the graphics processor and the main processor, compares their results and keeps the fastest one that is right. If that one gets slow or fails on the way, the other one goes on.
 
 On recorded walks that it had never seen, it announced 14 of 18 things in time that came closer than 2.5 meters in the way. What is lower than about 25 centimeters, such as a kerb or a hole, gives no warning at all, and a fast car is announced less than a second before. [How well and how fast](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md) has all numbers, how they were measured, and what does not work well.
 
@@ -152,7 +152,7 @@ On recorded walks that it had never seen, it announced 14 of 18 things in time t
 | Folder | What is in it |
 |---|---|
 | [python](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/python/sensation) | the package and the command: checks the computer, sets it up, runs the models |
-| [engine](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/engine) | the shared engine in Rust: navigation, vision and language. It needs no Python and has a C interface |
+| [engine](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/engine) | the shared engine in Rust: navigation, vision, language, and the navigator that decides what to say. It needs no Python and has a C interface |
 | [assistant](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/assistant) | the voice assistant for the desktop, in Rust |
 | [training](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/training) | the sentences and the program that trains the language part |
 | [tests](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/tests) | the tests of the whole package |

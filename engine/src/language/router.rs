@@ -27,7 +27,7 @@ pub struct Router {
     scratch: Vec<bool>,
     seen: Vec<usize>,
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Decision {
     pub tool: String,
     pub argument: String,
