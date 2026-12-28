@@ -100,6 +100,9 @@ const DRIVES: f32 = 2.5;
 const CLOSE_DRIVING: f32 = 10.0;
 /// Everybody whose box alone certainly comes closer faster than this runs or rides, whatever the detector calls it.
 const RUNS: f32 = 3.0;
+/// A wall or a shop window is easily taken for a bus, a train or a lorry. A vehicle that is so many metres high needs this
+/// certainty for its name in a warning, unless it drives.
+const WALL: (f32, f32) = (2.5, 0.7);
 /// What is closer than this and comes closer is a warning in any case.
 const TOUCH: f32 = 1.1;
 /// Something that has just appeared this close is a warning or an early word, before anybody can know its speed.
@@ -131,6 +134,7 @@ pub struct Scene {
     aspect: f32,
     seen: Vec<Seen>,
     boxes: Vec<[f32; 4]>,
+    certain: Vec<f32>,
     said: Vec<Said>,
     spoke: Option<u64>,
     wanted: Option<(u32, Option<i32>, u64)>,
@@ -203,6 +207,7 @@ impl Scene {
             aspect,
             seen: vec![],
             boxes: vec![],
+            certain: vec![],
             said: vec![],
             spoke: None,
             wanted: None,
@@ -223,6 +228,7 @@ impl Scene {
     pub fn reset(&mut self) {
         self.seen.clear();
         self.boxes.clear();
+        self.certain.clear();
         self.said.clear();
         self.way.reset();
         self.ahead = NOBODY_KNOWS;
@@ -254,6 +260,7 @@ impl Scene {
     pub fn update(&mut self, now_ms: u64, tracks: &[Track]) -> &[Seen] {
         self.seen.clear();
         self.boxes.clear();
+        self.certain.clear();
         let (time, street) = self.way.state();
         let age = time.map_or(u64::MAX, |t| now_ms.saturating_sub(t));
         let measured = street && age <= FRESH_MS;
@@ -277,6 +284,7 @@ impl Scene {
             };
             self.seen.push(Seen { id: t.id, class_id: t.observation.class_id, level, degrees, metres, seconds: f32::NAN });
             self.boxes.push(b);
+            self.certain.push(t.observation.confidence);
         }
         self.ahead = NOBODY_KNOWS;
         self.things.clear();
@@ -333,9 +341,12 @@ impl Scene {
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|o| o.1);
             let group = owner.map_or(Group::Quiet, |i| self.group(self.seen[i].class_id));
-            let moves = group == Group::Vehicle || owner.is_some_and(|i| self.runs(self.seen[i].id));
+            let high = |i: usize| self.classes.get(&self.seen[i].class_id).is_some_and(|c| c.height >= WALL.0);
+            let doubt = group == Group::Vehicle && owner.is_some_and(|i| self.certain[i] < WALL.1 && high(i));
+            let moves = group == Group::Vehicle && !doubt || owner.is_some_and(|i| self.runs(self.seen[i].id));
             let drives = moves && thing.certain > DRIVES && thing.count >= 5 && thing.since >= 400;
             let (fastest, close, coming) = if drives { (FASTEST.1, CLOSE_DRIVING, CLOSE_DRIVING) } else { (FASTEST.0, CLOSE.1, COMING.1) };
+            let owner = owner.filter(|_| drives || !doubt);
             // What seems to come closer faster than it can is something else each time, for example along a wall while the
             // camera turns. So it counts like something that has just appeared.
             let changes = thing.speed >= 1.3 * fastest;
@@ -511,6 +522,8 @@ mod tests {
         let mut class = |id, name: &str, group, width, height| s.class(id, Class { name: name.into(), group, width, height });
         class(0, "person", Group::Person, 0.5, 1.7);
         class(2, "car", Group::Vehicle, 1.8, 1.5);
+        class(3, "bus", Group::Vehicle, 2.5, 3.0); // the detector is not sure about this one, see track()
+        class(4, "bus", Group::Vehicle, 2.5, 3.0);
         class(5, "pole", Group::Obstacle, 0.15, 3.0);
         class(7, "bag", Group::Worn, 0.0, 0.0);
         class(9, "door", Group::Landmark, 0.9, 2.0);
@@ -518,7 +531,7 @@ mod tests {
     }
 
     fn track(id: u64, class_id: u32, xyxy: [f32; 4]) -> Track {
-        Track { id, observation: Detection { class_id, confidence: 0.9, xyxy }, velocity: [0.0; 2], observations: 9 }
+        Track { id, observation: Detection { class_id, confidence: if class_id == 3 { 0.6 } else { 0.9 }, xyxy }, velocity: [0.0; 2], observations: 9 }
     }
 
     /// Something comes closer in a street. Returns every sentence with the distance that was left.
@@ -564,6 +577,19 @@ mod tests {
         let said = approach(&[2], |m| [(-0.9, 0.9), (0.0, 1.5), (m, m + 4.0)], 40.0, 8.0, true);
         let warning = said.iter().find(|w| w.1 == 3).expect("a warning");
         assert!(warning.0 > 5.0 && warning.2 == "Careful, car ahead!", "{said:?}");
+    }
+
+    #[test]
+    fn a_shop_window_is_no_bus() {
+        let warning = |class: u32, from: f32, speed: f32| {
+            let said = approach(&[class], |m| [(-1.25, 1.25), (0.0, 3.0), (m, m + 4.0)], from, speed, true);
+            said.into_iter().find(|w| w.1 == 3).expect("a warning")
+        };
+        assert_eq!(warning(3, 9.0, 1.4).2, "Careful, something ahead!");
+        assert_eq!(warning(4, 9.0, 1.4).2, "Careful, bus ahead!");
+        // What drives is no wall, even if the detector is not sure.
+        let bus = warning(3, 40.0, 8.0);
+        assert!(bus.0 > 5.0 && bus.2 == "Careful, bus ahead!", "{bus:?}");
     }
 
     #[test]

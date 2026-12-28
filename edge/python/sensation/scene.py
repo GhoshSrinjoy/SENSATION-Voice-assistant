@@ -3,6 +3,8 @@
 import ctypes as c
 import math
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
 
 from . import _native as n
 from .core import Handle, Track
@@ -85,6 +87,11 @@ backpack             | worn 0 0
 mask                 | worn 0 0
 headphones           | worn 0 0           | head phone, earphone
 """
+# What else can stand in the way and keeps its name in a warning.
+_LARGE = """air conditioner, awning, basket, bathtub, billiards, blackboard/whiteboard, boat, cabinet/shelf, carriage, cat, crane,
+deer, dishwasher, donkey, duck, fan, fire extinguisher, flag, gas stove, goose, lamp, lantern, mirror, nightstand, oven, piano,
+pig, printer, radiator, refrigerator, slide, speaker, speed limit sign, swan, swing, tent, traffic sign, tripod, umbrella,
+washing machine/drying machine"""
 
 
 @dataclass(frozen=True)
@@ -108,10 +115,22 @@ def _table():
 THINGS = _table()
 
 
+def _plain(label: str) -> str:
+    return " ".join(label.lower().replace("_", " ").split())
+
+
+@cache
+def _never() -> set[str]:
+    """The other 250 names that the public models know, from apple to zebra. Nobody walks into one of these. If one seems
+    to be in the way, it is something else that looks like it, and then "something" confuses less than "donut"."""
+    files = Path(__file__).with_name("labels").glob("*.txt")
+    return {_plain(name) for f in files for name in f.read_text("utf8").splitlines()} - set(THINGS) - set(_plain(_LARGE).split(", "))
+
+
 def thing(label: str) -> Thing:
     """What the label of a detector means. Unknown labels are quiet and keep their name."""
-    key = " ".join(label.lower().replace("_", " ").split())
-    return THINGS.get(key) or Thing(key.split("/")[0])
+    key = _plain(label)
+    return THINGS.get(key) or Thing(key.split("/")[0], height=0.1 if key in _never() else 0.0)
 
 
 FRESH = 700  # milliseconds. Older distances say nothing about now, so they give no warnings

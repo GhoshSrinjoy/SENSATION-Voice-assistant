@@ -113,7 +113,8 @@ void sensation_scene_close(SensationScene *);
 void sensation_scene_reset(SensationScene *); /* after a change of the camera or the clock */
 /* group: 0 quiet, 1 obstacle, 2 person or animal, 3 vehicle, 4 landmark,
  * 5 worn by people and only said when somebody looks for it. Usual size in metres, 0 if it differs. What is lower than
- * 0.25, such as a crosswalk with 0.01, is never the name of something in the way. */
+ * 0.25, such as a crosswalk with 0.01, is never the name of something in the way. Walls look like a bus or a train, so a
+ * vehicle of 2.5 or more needs a confidence of 0.7 for its name in a warning, unless it drives. */
 int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t *name, size_t len,
                               uint32_t group, float width_m, float height_m);
 /* A picture of distances for the newest picture: width * height numbers, line by line, about in metres, from a model or a

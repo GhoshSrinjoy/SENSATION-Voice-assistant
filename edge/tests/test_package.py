@@ -258,6 +258,13 @@ class Seeing(unittest.TestCase):
         self.assertIn("Careful, something ahead!", [s.text for _, s, _ in said])
         self.assertEqual(self.drive(6, 0.8, named=False, side=1.5), [], "beside the way")
 
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_nobody_walks_into_a_donut(self):
+        """What is in the way and looks like food or like an animal of the zoo is something else. A detector of your own
+        may have names that nobody here knows, and they stay."""
+        for name, word in (("Donut", "something"), ("Elephant", "something"), ("Cabinet/shelf", "cabinet"), ("Scaffolding", "scaffolding")):
+            self.assertIn(f"Careful, {word} ahead!", [s.text for _, s, _ in self.drive(8, 1, names=(name,))], name)
+
     def test_nothing_urgent(self):
         """Neither without distances, because a growing box alone proves nothing, nor if nothing comes closer."""
         self.assertEqual(max(s.level for _, s, _ in self.drive(8, 1, measured=False)), 1)
