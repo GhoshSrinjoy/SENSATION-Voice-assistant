@@ -278,11 +278,19 @@ class Seeing(unittest.TestCase):
                 scene.update(1, [])
                 self.assertIsNone(scene.ahead, "without a street nobody knows what is ahead")
                 self.assertTrue(scene.describe().endswith("I do not see the ground."))
+            for nothing, known in ((0, False), (numpy.nan, False), (numpy.inf, True)):
+                scene.reset()
+                scene.depth(1, street())
+                door = street()  # a sensor sees no glass, but the street on both sides of the door
+                door[:, 70:98] = nothing
+                scene.depth(2, door)
+                scene.update(2, [])
+                self.assertEqual(scene.ahead is not None, known, "what was not measured is not free")
             for wrong in (street()[None], street()[:4, :4]):
                 with self.assertRaises(ValueError):
-                    scene.depth(2, wrong)
+                    scene.depth(3, wrong)
             with self.assertRaises(ValueError):
-                scene.depth(1, street())
+                scene.depth(2, street())
 
     @unittest.skipIf(numpy is None, "needs numpy")
     def test_old_distances_say_nothing(self):

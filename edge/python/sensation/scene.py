@@ -222,8 +222,9 @@ class Scene(Handle):
         """Takes a picture of distances: numbers in the form (height, width), about in metres, from a model or a sensor.
 
         The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far. But
-        divide the millimetres of a depth camera by 1000. Belongs before update() for the same picture. Only distances give
-        warnings. Without them, say() names things and never gets beyond level 1. See vision.Distances for a model."""
+        divide the millimetres of a depth camera by 1000. 0 or nan means not measured, and if that is a third of the view
+        ahead, nobody knows what is there. inf means that it is farther away than the sensor can see.
+        Belongs before update() for the same picture. Only distances give warnings. Without them, say() names things and never gets beyond level 1. See vision.Distances for a model."""
         import numpy
 
         a = numpy.ascontiguousarray(distances, numpy.float32)

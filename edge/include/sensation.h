@@ -118,7 +118,8 @@ int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t
                               uint32_t group, float width_m, float height_m);
 /* A picture of distances for the newest picture: width * height numbers, line by line, about in metres, from a model or a
    sensor. The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far,
-   but divide millimetres by 1000. Belongs before sensation_scene_update for the same picture. Only distances give
+   but divide millimetres by 1000. 0 or not a number means not measured, and if that is a third of the view ahead, nobody knows
+   what is there. Infinite means that it is farther away than the sensor can see. Belongs before sensation_scene_update for the same picture. Only distances give
    warnings: without them, sensation_scene_say names things and never gets beyond level 1. */
 int32_t sensation_scene_depth(SensationScene *, uint64_t captured_ms, const float *depth, size_t len,
                               uint32_t width, uint32_t height);

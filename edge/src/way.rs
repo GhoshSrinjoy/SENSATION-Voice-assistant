@@ -14,13 +14,17 @@ const HALF: f32 = 0.35;
 pub const LOW: f32 = 0.25;
 const LOW_FAR: f32 = 0.03;
 const HIGH: f32 = 1.9;
-/// Things count from this distance to the next, in steps of six percent.
+/// Steps of six percent for the distance begin here. What is nearer belongs to the first one.
 const FROM: f32 = 0.4;
 const REACH: f32 = 12.0;
 const STEP: f32 = 0.058;
 const BINS: usize = 59;
 /// How many steps belong to one thing.
 const DEEP: usize = 3;
+/// Sensors measure nothing at glass, at something black or closer than they can. If that is more than this part of the view
+/// of the next two metres, then nobody knows what is there.
+const BLIND: f32 = 1.0 / 3.0;
+const NEXT: f32 = 2.0;
 /// A thing shows at least so many square metres. Less is noise at the edges of other things.
 const AREA: f32 = 0.03;
 /// How long the street is remembered when something hides it. Nobody turns a camera on the chest upside down in that time.
@@ -214,7 +218,8 @@ impl Way {
     }
 
     /// Takes the distances of the next picture, line by line. They are about metres: all of them may be up to three times too
-    /// near or ten times too far, because the street gives the exact scale. False if the sizes do not fit.
+    /// near or ten times too far, because the street gives the exact scale. 0 and what is not a number were not measured, and
+    /// infinite is farther away than a sensor can see. False if the sizes do not fit.
     pub fn picture(&mut self, t: u64, depth: &[f32], width: usize, height: usize) -> bool {
         if width < 32 || height < 32 || width.checked_mul(height) != Some(depth.len()) || self.time.is_some_and(|l| t <= l) {
             return false;
@@ -231,9 +236,12 @@ impl Way {
         self.look_down(t, &across, &down);
         self.things.clear();
         let Some((_, street)) = self.street.filter(|_| self.known) else { return true };
-        let mut found = self.look_ahead(street, &across, &down);
-        self.follow(t, gap, &mut found);
-        self.things = found;
+        let found = self.look_ahead(street, &across, &down);
+        self.known = found.is_some();
+        if let Some(mut found) = found {
+            self.follow(t, gap, &mut found);
+            self.things = found;
+        }
         true
     }
 
@@ -282,8 +290,8 @@ impl Way {
         behind as f32 / all.max(1) as f32
     }
 
-    /// Collects what stands in the strip ahead, at most four things.
-    fn look_ahead(&mut self, street: Street, across: &[f32], down: &[f32]) -> Vec<Thing> {
+    /// Collects what stands in the strip ahead, at most four things. None if too much of it was not measured.
+    fn look_ahead(&mut self, street: Street, across: &[f32], down: &[f32]) -> Option<Vec<Thing>> {
         let (w, h) = self.size;
         let (l, s) = (street.length(), self.scale);
         // The camera may be tilted. Up is up from the street, ahead is where the camera looks, along the street.
@@ -296,25 +304,35 @@ impl Way {
         let mut sums = [[0f32; 4]; BINS + DEEP]; // square metres, and with them logarithm of the distance, x and y
         self.bins.clear();
         self.bins.resize(w * h, u8::MAX);
+        let (mut view, mut blind) = (0u32, 0u32);
         for y in 0..h {
             let v = down[y];
             for x in 0..w {
                 let (u, z) = (across[x], self.depth[y * w + x]);
-                let place = |d: &[f32; 3]| (d[0] * u + d[1] * v + d[2]) * z * s;
-                if !(place(&right).abs() < HALF) {
+                let part = |d: &[f32; 3]| d[0] * u + d[1] * v + d[2];
+                let (side, front) = (part(&right), part(&ahead));
+                let measured = z > 0.0; // false for what is not a number as well
+                if side.abs() * NEXT < HALF * front && (LOW..HIGH).contains(&(part(&up) / front * NEXT + bottom)) {
+                    view += 1;
+                    blind += u32::from(!measured);
+                }
+                if !measured || side.abs() * z * s >= HALF {
                     continue;
                 }
-                let (far, tall) = (place(&ahead), place(&up) + bottom);
-                if !(FROM..REACH).contains(&far) || tall > HIGH || tall < LOW + LOW_FAR * (far - 3.0).max(0.0) {
+                let (far, tall) = (front * z * s, part(&up) * z * s + bottom);
+                if !(f32::EPSILON..REACH).contains(&far) || tall > HIGH || tall < LOW + LOW_FAR * (far - 3.0).max(0.0) {
                     continue;
                 }
-                let bin = (((far / FROM).ln() / STEP) as usize).min(BINS - 1);
+                let bin = (((far / FROM).ln().max(0.0) / STEP) as usize).min(BINS - 1);
                 let area = z * z * point;
                 self.bins[y * w + x] = bin as u8;
                 for (sum, v) in sums[bin].iter_mut().zip([1.0, far.ln(), x as f32, y as f32]) {
                     *sum += v * area;
                 }
             }
+        }
+        if blind as f32 > BLIND * view as f32 {
+            return None;
         }
         let mut found: Vec<Thing> = vec![];
         let mut k = 0;
@@ -328,7 +346,7 @@ impl Way {
             found.push(Thing { id: 0, metres: (sum[1] / sum[0]).exp(), speed: 0.0, certain: 0.0, steady: false, count: 1, since: 0, x: (sum[2] / sum[0] + 0.5) / w as f32, y: (sum[3] / sum[0] + 0.5) / h as f32, bins: (k, k + DEEP) });
             k += DEEP;
         }
-        found
+        Some(found)
     }
 
     /// Finds out which of the things were there before, and how fast they come closer.
@@ -454,6 +472,10 @@ pub(crate) mod tests {
         out
     }
 
+    fn body(metres: f32) -> Block {
+        [(-0.25, 0.25), (0.0, 1.75), (metres, metres + 0.3)]
+    }
+
     pub(crate) fn post(metres: f32) -> Block {
         [(-0.05, 0.05), (0.0, 2.5), (metres, metres + 0.1)]
     }
@@ -574,6 +596,33 @@ pub(crate) mod tests {
         w.picture(6000, &wall, SIZE.0, SIZE.1);
         assert!(!w.state().1 && w.things().is_empty());
         assert!(w.distance([0.4, 0.4, 0.6, 0.6]).is_nan());
+    }
+
+    #[test]
+    fn what_was_not_measured_is_not_free() {
+        let known = |blocks: &[Block], hole: f32, value: f32| {
+            let mut w = way();
+            assert!(w.picture(1000, &world(&[], 1.0), SIZE.0, SIZE.1) && w.state().1);
+            // Nothing is measured in the middle of the picture, for example because a glass door is there.
+            let mut d = world(blocks, 1.0);
+            for (i, v) in d.iter_mut().enumerate() {
+                let x = (i % SIZE.0) as f32 / SIZE.0 as f32 - 0.5;
+                *v = if x.abs() < 0.5 * hole { value } else { *v };
+            }
+            assert!(w.picture(1100, &d, SIZE.0, SIZE.1));
+            w.state().1.then(|| w.things().first().map_or(f32::NAN, |t| t.metres))
+        };
+        for value in [0.0, f32::NAN, -1.0] {
+            assert!(known(&[], 0.7, value).is_none() && known(&[], 0.12, value).is_none(), "{value}: as wide as somebody");
+            assert!((known(&[body(3.0)], 0.03, value).unwrap() - 3.0).abs() < 0.2, "{value}: a small hole");
+        }
+        // Whoever knows that nothing is there says so.
+        assert!(known(&[], 0.12, f32::INFINITY).unwrap().is_nan());
+        // Something very close is close, and not nothing.
+        let wall = |metres: f32| [(-9.0, 9.0), (0.0, 9.0), (metres, metres + 0.1)];
+        for metres in [0.2, 0.38, 0.45] {
+            assert!((known(&[wall(metres)], 0.0, 0.0).unwrap() - metres).abs() < 0.05, "{metres}");
+        }
     }
 
     #[test]
