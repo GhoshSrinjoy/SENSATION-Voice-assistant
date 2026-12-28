@@ -6,7 +6,7 @@
 [![Works offline](https://img.shields.io/badge/works-offline-15803d)](#how-it-works)
 [![Understands English and German](https://img.shields.io/badge/understands-English_%7C_German-7c3aed)](#the-navigator)
 [![Early version, no safety device](https://img.shields.io/badge/status-early%2C_no_safety_device-b45309)](edge/README.md#how-well-and-how-fast)
-[![Last change](https://img.shields.io/github/last-commit/GhoshSrinjoy/SENSATION-Voice-assistant/master?label=last%20change)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/commits/master)
+[![Last change](https://img.shields.io/github/last-commit/GhoshSrinjoy/SENSATION-Voice-assistant/main?label=last%20change)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/commits/main)
 
 SENSATION helps blind people to find their way on foot and to use a computer. It works offline.
 

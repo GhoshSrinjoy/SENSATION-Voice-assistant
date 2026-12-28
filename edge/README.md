@@ -9,7 +9,7 @@
 
 Offline navigation for blind people. It is a program without any window, and a Python package for your own programs.
 
-<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/master/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
 
 <sub>The boxes, distances and sentences are what the program measured and said at that moment. Video: [Walking in Bramwell, West Virginia](https://commons.wikimedia.org/wiki/File:Walking_in_Bramwell,_West_Virginia-CGdK9mVUfQw.webm) by James East, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened and drawn on.</sub>
 
@@ -98,7 +98,7 @@ An answer sounds like this:
 
 > The way to station Bremen Hauptbahnhof: 1100 meters, about 18 minutes. First 90 meters along Am Markt, then turn right into Sögestraße.
 
-<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/master/docs/images/way.png" width="854" alt="Map of the way from the market square in Bremen to the main station, with eight numbered places and what is said there. 1: Now turn right into Sögestraße. 2: In 20 meters: crossing with traffic light, with sound signal, tactile paving. 3: Now turn left into Herdentor. 4: In 15 meters: tram stop Herdentor on the left. 5: Now turn right into Herdentorsteinweg. 6: In 15 meters: bollard. 7: In 20 meters: steps, with handrail. 8: You are near station Bremen Hauptbahnhof. It should be about 5 meters to your right.">
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/way.png" width="854" alt="Map of the way from the market square in Bremen to the main station, with eight numbered places and what is said there. 1: Now turn right into Sögestraße. 2: In 20 meters: crossing with traffic light, with sound signal, tactile paving. 3: Now turn left into Herdentor. 4: In 15 meters: tram stop Herdentor on the left. 5: Now turn right into Herdentorsteinweg. 6: In 15 meters: bollard. 7: In 20 meters: steps, with handrail. 8: You are near station Bremen Hauptbahnhof. It should be about 5 meters to your right.">
 
 <sub>The sentences come from a test with simulated positions along this way. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.</sub>
 

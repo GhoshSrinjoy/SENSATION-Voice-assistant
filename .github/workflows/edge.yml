@@ -4,7 +4,7 @@ name: Navigation package
 # Nothing is published. The wheels are kept with each run.
 on:
   push:
-    branches: [rebuild, master]
+    branches: [main]
     paths: ["edge/**", ".github/workflows/edge.yml"]
   pull_request:
     paths: ["edge/**", ".github/workflows/edge.yml"]
