@@ -4,6 +4,7 @@ use super::{Event, Kind, Navigator, Question, place};
 use crate::language::safety::cannot;
 use crate::navigation::clock;
 use crate::navigation::map::{fixed, offset};
+use crate::navigation::place::Fix;
 use crate::navigation::places::Goal;
 use crate::navigation::route::round;
 use crate::vision::scene::capital;
@@ -14,7 +15,7 @@ const HELP: &str = "You can ask: What is in front of me? What comes next? Where 
     Remember this place as home. I live at Main Street 7. Take me home. Take me back. \
     Find a chair. Stop looking. Read the text. What time is it? Repeat. Be quiet.";
 const NO_POSITION: &str = "I have no position yet.";
-const NO_POSITION_INSIDE: &str = "I have no position yet. Inside of a building that can take a while. It helps to go to a window and to switch on Wi-Fi.";
+pub(super) const NO_POSITION_INSIDE: &str = "I have no position yet. Inside of a building that can take a while. It helps to go to a window and to switch on Wi-Fi.";
 const NO_PICTURE: &str = "I have no picture now, so I do not know what is in front of you.";
 
 impl Navigator {
@@ -120,20 +121,33 @@ impl Navigator {
         {
             return answer(why);
         }
+        let last = self.last(now);
         match (&mut self.guide, tool) {
-            (Some(g), "ahead" | "next") => answer(g.coming()),
-            (Some(g), "around") if !see => answer(g.around()),
+            (Some(g), "ahead" | "next") => answer(match last {
+                Some((_, age)) if age <= 30_000 => g.coming(),
+                Some(_) => "I have no position now, so I do not know what comes next.".into(),
+                None => NO_POSITION_INSIDE.into(),
+            }),
+            (Some(g), "around") if !see => {
+                let Some((fix, age)) = last else { return answer(NO_POSITION_INSIDE) };
+                g.was_at(fix);
+                answer(ago(age) + &g.around())
+            }
             (Some(_), "where") => self.where_am_i(now),
             _ if self.set.camera && tool != "where" => answer(self.what_is_there(now)),
             _ => answer(self.set.words.no_map),
         }
     }
 
+    /// The last position and how many milliseconds ago that was. It can be from before the walk.
+    fn last(&self, now: u64) -> Option<(Fix, u64)> {
+        let since = |t: u64| now.saturating_sub(t);
+        self.fix.zip(self.fixed_at).map(|(f, t)| (f, since(t))).or(self.before.map(|(f, t, age)| (f, since(t) + age)))
+    }
+
     /// Also inside of a house, where the last position may be some minutes old.
     fn where_am_i(&mut self, now: u64) -> Event {
-        let since = |t: u64| now.saturating_sub(t);
-        let last = self.fix.zip(self.fixed_at).map(|(f, t)| (f, since(t))).or(self.before.map(|(f, t, age)| (f, since(t) + age)));
-        let (Some((fix, age)), Some(guide)) = (last, &mut self.guide) else { return answer(NO_POSITION_INSIDE) };
+        let (Some((fix, age)), Some(guide)) = (self.last(now), &mut self.guide) else { return answer(NO_POSITION_INSIDE) };
         guide.was_at(fix);
         let mut text = guide.here();
         let here = fixed(fix.lat, fix.lon);
@@ -145,15 +159,7 @@ impl Navigator {
         if let Some((_, name)) = near {
             text = format!("You are near {name}. {text}");
         }
-        if age > 15_000 {
-            let time = match (age + 30_000) / 60_000 {
-                0 | 1 => "a minute".to_string(),
-                m if m < 90 => format!("{m} minutes"),
-                m => format!("{} hours", (m + 30) / 60),
-            };
-            text = format!("I have no position now, but I had one {time} ago. {text}");
-        }
-        answer(text)
+        answer(ago(age) + &text)
     }
 
     fn what_is_there(&self, now: u64) -> String {
@@ -191,6 +197,7 @@ impl Navigator {
         if known.is_some() {
             self.look_for(known.as_deref());
         }
+        let ago = self.last(now).map_or(String::new(), |l| ago(l.1));
         if let Some((first, _)) = places.first() {
             self.found = Some(as_said(first));
             let all: Vec<String> = places.iter().map(|(g, side)| format!("{}, {} {}", g.title(), about(g.metres), toward(side))).collect();
@@ -198,7 +205,7 @@ impl Navigator {
             let text = format!("{}. {more}To go to {}, say: take me there.", all[0], if all.len() > 1 { "the first one" } else { "it" });
             let text = if first.exact { capital(&text) } else { format!("I find nothing with the name {words}, but this: {text}") };
             let too = known.map_or(String::new(), |k| format!(" The camera looks for a {k} too."));
-            return Event { detail: "places".into(), ..answer(text + &too) };
+            return Event { detail: "places".into(), ..answer(ago + &text + &too) };
         }
         if let Some(k) = known {
             return answer(format!("I am looking for the {k}. Turn slowly. Say stop looking to end this."));
@@ -252,7 +259,8 @@ impl Navigator {
         if !place.exact && !plain.is_empty() {
             return route(format!("I find nothing with the name {plain}. Do you mean {}, {} away? Then say: take me there.", place.title(), about(place.metres)));
         }
-        route(guide.go(&place, self.set.no_steps || plain != words).unwrap_or_else(|why| why))
+        let text = guide.go(&place, self.set.no_steps || plain != words).unwrap_or_else(|why| why);
+        route(self.last(now).map_or(String::new(), |l| ago(l.1)) + &text)
     }
 
     fn leave(&mut self) -> Event {
@@ -285,15 +293,28 @@ impl Navigator {
     fn live(&mut self, words: &str) -> Event {
         let places = |t: String| Event { detail: "places".into(), ..answer(t) };
         let Some(guide) = &mut self.guide else { return answer(self.set.words.no_map) };
-        match guide.address(words) {
+        // Only a house is a home. A shop can have the name of the town, and a street can be long.
+        match guide.address(words).filter(|g| !g.street.is_empty() && g.name != g.street) {
             Some(g) if g.exact => {
                 self.place("home", Some((g.at.0 as f64 / 1e7, g.at.1 as f64 / 1e7)));
                 places(format!("I remember {} as your home. When you are outside, say: take me home.", g.title()))
             }
             Some(g) => places(format!("I find nothing with the name {words}. Do you mean {}? Then say: I live at {}.", g.title(), g.title())),
-            None => places(format!("I find nothing with the name {words} on the map.")),
+            None if words.contains(|c: char| c.is_ascii_digit()) => places(format!("I find nothing with the name {words} on the map.")),
+            None => places("For that I need the street and the number of the house. Say for example: I live at Main Street 7.".into()),
         }
     }
+}
+
+/// Nobody can hear that a position is old. So an answer that belongs to an old one begins with this.
+fn ago(age: u64) -> String {
+    let time = match (age + 30_000) / 60_000 {
+        _ if age <= 15_000 => return String::new(),
+        0 | 1 => "a minute".to_string(),
+        m if m < 90 => format!("{m} minutes"),
+        m => format!("{} hours", (m + 30) / 60),
+    };
+    format!("I have no position now, but I had one {time} ago. ")
 }
 
 fn answer(text: impl Into<String>) -> Event {

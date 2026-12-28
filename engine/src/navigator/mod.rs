@@ -816,7 +816,8 @@ mod tests {
     #[test]
     fn at_home() {
         use crate::navigation::map::{Way, town::{Town, at, line, spot}};
-        let town = Town::new("home", &[line(Way::Road, 0, "Mill Lane", &[(0.0, 0.0), (0.0, 300.0)])], &[spot(crate::navigation::map::Kind::House, 0, "Mill Lane", "7", 10.0, 100.0)]);
+        let spots = [spot(crate::navigation::map::Kind::House, 0, "Mill Lane", "7", 10.0, 100.0), spot(crate::navigation::map::Kind::Place, 0, "Milltown Bank", "bank", 20.0, 100.0)];
+        let town = Town::new("home", &[line(Way::Road, 0, "Mill Lane", &[(0.0, 0.0), (0.0, 300.0)])], &spots);
         let fix = |east: f32, north: f32, accuracy: f32| {
             let (lat, lon) = at(east, north);
             Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy, time: 0.0 }
@@ -828,14 +829,27 @@ mod tests {
         // Without any position an address is still exact.
         assert_eq!(nav.ask("I live at Mill Lane 7.", 0, 0).text, "I remember Mill Lane 7 as your home. When you are outside, say: take me home.");
         assert_eq!(nav.ask("I live at Hill Road 99", 0, 0).text, "I find nothing with the name hill road 99 on the map.");
+        // A town and a street are no house, and the home stays what it was.
+        for text in ["I live in Milltown", "I live in Mill Lane"] {
+            assert_eq!(nav.ask(text, 0, 0).text, "For that I need the street and the number of the house. Say for example: I live at Main Street 7.");
+        }
+        assert_eq!((nav.changes, nav.ask("What comes next?", 0, 0).text), (1, super::answers::NO_POSITION_INSIDE.to_string()));
         // The phone knew a position three minutes before the walk.
         nav.was_at(fix(0.0, 100.0, 20.0), 170_000, 1000);
         let old = nav.ask("Where am I?", 0, 11_000).text;
         assert_eq!(old, "I have no position now, but I had one 3 minutes ago. You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 20 meters.");
+        assert_eq!(nav.ask("What is around me?", 0, 11_000).text, "I have no position now, but I had one 3 minutes ago. Milltown Bank, 20 meters east.");
+        assert_eq!(nav.ask("What comes next?", 0, 11_000).text, "I have no position now, so I do not know what comes next.");
         assert!(nav.fix(fix(0.0, 100.0, 45.0), 12_000));
         assert_eq!(nav.ask("Where am I?", 0, 13_000).text, "You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 45 meters.");
         assert_eq!(nav.ask("Remember this place as my chair", 0, 13_000).text, "I remember this place as chair. It can be wrong by 45 meters. Outside it gets better, so you can say this again there.");
         assert!(nav.fix(fix(0.0, 100.0, 95.0), 14_000) && nav.ask("Remember this place as my chair", 0, 14_000).text.starts_with("The position is too inaccurate now."));
+        // In a house the last position gets old.
+        let bank = nav.ask("Where is the nearest bank?", 0, 14_000).text;
+        assert!(bank.starts_with("Milltown Bank, 20 meters"), "{bank}");
+        assert_eq!(nav.ask("Where is the nearest bank?", 0, 314_000).text, format!("I have no position now, but I had one 5 minutes ago. {bank}"));
+        assert!(nav.ask("Take me there", 0, 314_000).text.starts_with("I have no position now, but I had one 5 minutes ago. The way to Milltown Bank: "));
+        assert_eq!(nav.ask("What comes next?", 0, 314_000).text, "I have no position now, so I do not know what comes next.");
         // Three kilometres from home nobody says that.
         assert!(nav.fix(fix(0.0, 3000.0, 9.0), 15_000) && !nav.ask("Where am I?", 0, 15_000).text.contains("home"));
     }

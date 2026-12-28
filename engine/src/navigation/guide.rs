@@ -291,6 +291,8 @@ impl Guide {
             self.trail.clear();
             self.heading = None;
             self.zero = (f.lat, f.lon);
+            self.street.clear();
+            self.rival.1 = 0;
         }
         self.fix = Some(f);
         let mut news = vec![];
@@ -534,13 +536,15 @@ impl Guide {
             let p = self.metric(s.at);
             (p.0 - me.0).hypot(p.1 - me.1)
         };
-        let nearest = |own: bool| tiles.iter().flat_map(|t| &t.spots).filter(|s| s.kind == Kind::House && (!own || s.name == self.street)).map(|s| (far(&s), s)).filter(|s| s.0 < 45.0).min_by(|a, b| a.0.total_cmp(&b.0));
+        // Positions that are worse do not say which street it is, so the last one can be from another part of the town.
+        let street = if f.accuracy <= 35.0 { self.street.as_str() } else { "" };
+        let nearest = |own: bool| tiles.iter().flat_map(|t| &t.spots).filter(|s| s.kind == Kind::House && (!own || s.name == street)).map(|s| (far(&s), s)).filter(|s| s.0 < 45.0).min_by(|a, b| a.0.total_cmp(&b.0));
         let house = if f.accuracy <= 60.0 { nearest(true).or_else(|| nearest(false)) } else { None };
         // In a house nobody walks along a street, so the nearest one has to do.
         let roads = tiles.iter().flat_map(|t| &t.lines).filter(|l| !l.name.is_empty() && l.way != Way::Steps);
         let beside = |l: &Line| l.points.windows(2).map(|w| distance(me, self.metric(w[0]), self.metric(w[1])).0).fold(f32::MAX, f32::min);
         let road = || roads.map(|l| (beside(l), l)).filter(|l| l.0 < f.accuracy.max(60.0)).min_by(|a, b| a.0.total_cmp(&b.0)).map(|l| &l.1.name);
-        let mut t = match (self.street.as_str(), house) {
+        let mut t = match (street, house) {
             _ if f.accuracy > 150.0 => "I know only roughly where you are".to_string(),
             ("", None) => road().map_or("I know no street here".to_string(), |r| format!("Near {r}")),
             ("", Some((_, h))) => format!("Near {} {}", h.name, h.more).replace("  ", " "),
@@ -713,6 +717,17 @@ mod tests {
         assert_eq!(here(0.0, 90.0, 120.0), "Near Mill Lane, near Milltown. The position can be wrong by 150 meters.");
         assert_eq!(here(0.0, 9.0, 900.0), "I know only roughly where you are, near Milltown. The position can be wrong by 900 meters.");
         assert_eq!(here(0.0, 9.0, 1000.0), "I know only roughly where you are, near Milltown. The position can be wrong by one kilometer.");
+        // Whoever comes out of the subway is not in the street of before.
+        let mut g = Guide::new(town.map());
+        let mut go = |east: f32, north: f32, accuracy: f32, time: f64| {
+            let (lat, lon) = at(east, north);
+            g.update(Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy, time });
+            g.here()
+        };
+        let all: Vec<String> = (0..8).map(|i| go(-10.0 + 2.0 * i as f32, 1.0, 5.0, i as f64)).collect();
+        assert!(all[7].starts_with("Mill Lane, near number 7, near Milltown. You walk east."), "{all:?}");
+        assert_eq!(go(60.0, 100.0, 40.0, 9.0), "Near Mill Lane 7, near Milltown. You walk east. The position can be wrong by 40 meters.".replace("Near Mill Lane 7", "I know no street here"));
+        assert!(go(200.0, 80.0, 30.0, 900.0).starts_with("I know no street here"));
         // Somebody without a position can still say where they live.
         assert_eq!(Guide::new(town.map()).address("mill lane 7").map(|g| (g.title(), g.exact)), Some(("Mill Lane 7".into(), true)));
     }
