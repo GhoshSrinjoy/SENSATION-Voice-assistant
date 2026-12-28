@@ -20,7 +20,7 @@ pip install "sensation-edge @ git+https://github.com/GhoshSrinjoy/SENSATION-Voic
 sensation-edge
 ```
 
-`pip` cannot look at a computer while it installs something. So the first start of `sensation-edge` does that:
+If your `pip` belongs to another Python, write `python -m pip` instead. `pip` cannot look at a computer while it installs something. So the first start of `sensation-edge` does that:
 
 1. It checks the processor, the memory, the graphics processor and the Python version.
 2. It recommends one of four levels and says why.
@@ -35,6 +35,8 @@ sensation-edge
 | full | the best model, reads text and answers questions about a picture | 1.2 GB |
 
 `sensation-edge check` only shows the recommendation. `sensation-edge setup --level light` installs another level.
+
+Models and maps are kept in `%LOCALAPPDATA%\Sensation` on Windows and in `~/.local/share/sensation` on Linux. To keep them somewhere else, for example on a bigger drive, set the environment variable `SENSATION_HOME` to that folder.
 
 ## Use it
 
