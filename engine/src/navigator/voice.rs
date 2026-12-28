@@ -12,6 +12,8 @@ pub enum Order {
     Say(String),
 }
 
+const PACE: f32 = 90.0;
+
 #[derive(Default)]
 pub struct Voice {
     /// Does the voice of the device speak right now? None if there is none. A sentence then takes as long as reading it
@@ -21,10 +23,10 @@ pub struct Voice {
     level: u32,
     /// What is being spoken, and since when.
     current: Option<(Sentence, u64)>,
-    /// Milliseconds for a letter, as the sentences until now have shown. Before that, 90 is assumed. Most voices need about 65.
+    /// Milliseconds for a letter, as the sentences until now have shown. Before that, `PACE` is assumed. Most voices need about 65.
     pace: Option<f32>,
-    /// How many times it was cut off without getting any further.
-    again: usize,
+    /// What was cut off without getting any further, and how many times.
+    stuck: (String, usize),
     waiting: Option<Sentence>,
     /// What is left of an answer, until when it is worth something, and is its first part being spoken right now?
     answer: VecDeque<String>,
@@ -150,6 +152,7 @@ impl Voice {
             self.current = None;
         }
         self.answering = false;
+        self.stuck = Default::default();
         self.answer = parts(text);
         self.keep = now + keep;
         self.tick(now);
@@ -163,7 +166,8 @@ impl Voice {
             && length(&s.text) >= 20
         {
             let pace = (now.saturating_sub(begin) as f32 / length(&s.text) as f32).clamp(25.0, 200.0);
-            self.pace = Some(self.pace.map_or(pace, |p| pace.max(0.9 * p))); // too slow only means to hear some words twice
+            // Too slow only means to hear some words twice. Too fast would leave words out, so nothing makes it fast at once.
+            self.pace = Some(pace.max(0.9 * self.pace.unwrap_or(PACE)));
         }
         if std::mem::take(&mut self.answering) {
             self.answer.pop_front();
@@ -174,9 +178,10 @@ impl Voice {
     fn cut(&mut self, now: u64) {
         let Some((s, begin)) = self.current.take() else { return };
         // That is careful, so more was heard than this. If the same words are cut off again and again, it goes on after them.
-        let heard = (now.saturating_sub(begin + 300) as f32 / (1.1 * self.pace.unwrap_or(90.0))) as usize;
-        let text = rest(&s.text, heard + 5 * self.again).to_string();
-        self.again = if text.len() < s.text.len() { 0 } else { self.again + usize::from(heard >= 5) };
+        let heard = (now.saturating_sub(begin + 300) as f32 / (1.1 * self.pace.unwrap_or(PACE))) as usize;
+        let times = if self.stuck.0 == s.text { self.stuck.1 } else { 0 };
+        let text = rest(&s.text, heard + 5 * times).to_string();
+        self.stuck = if text.len() < s.text.len() { Default::default() } else { (text.clone(), times + usize::from(heard >= 5)) };
         if self.answering {
             self.answer.pop_front();
             if !text.is_empty() {
@@ -336,13 +341,39 @@ mod tests {
             (70_000, times)
         };
         // Nobody interrupts, then warnings that leave less and less time in between. With 95 milliseconds the voice is slow.
-        for (every, limits) in [(100_000, [8, 11, 16]), (7000, [11, 14, 26]), (5000, [12, 20, 30]), (4000, [20, 28, 43]), (3000, [39, 51, 54])] {
+        for (every, limits) in [(100_000, [8, 11, 16]), (7000, [11, 14, 26]), (5000, [12, 20, 30]), (4000, [24, 32, 43]), (3000, [45, 51, 54])] {
             for (letter, limit) in [45, 65, 95].into_iter().zip(limits) {
                 let (time, times) = speak(every, letter);
                 assert!(time <= 1000 * limit, "{letter} ms for a letter, a warning every {every} ms: it takes {time} ms");
                 assert!(every < 100_000 || times == 2, "nobody interrupts, but it begins {times} times");
             }
         }
+    }
+
+    #[test]
+    fn nothing_is_left_out_because_of_what_was_before() {
+        let way = "The way to the pharmacy at the market: 880 meters, about 15 minutes.";
+        let cut = |v: &mut Voice, now: u64| {
+            v.busy = Some(true);
+            assert!(say(v, "Careful, person ahead!", 3, true, now));
+            v.busy = Some(false);
+            v.tick(now + 1500);
+            v.orders.drain(..).next_back()
+        };
+        let mut v = Voice { busy: Some(false), ..Voice::default() };
+        for t in [0, 5000, 10_000] {
+            assert!(v.say("Something ahead, about 5 meters.", 2, true, false, t));
+            assert_eq!(cut(&mut v, t + 900), Some(Order::Say("Careful, person ahead!".into())), "nobody hears the rest of it");
+        }
+        v.answer(way, 30_000, 20_000);
+        assert_eq!(cut(&mut v, 20_900), Some(Order::Say("way to the pharmacy at the market: 880 meters, about 15 minutes.".into())), "six letters were heard");
+
+        // A voice that does not work yet is silent at once. That does not mean that it is fast.
+        let mut v = Voice { busy: Some(false), ..Voice::default() };
+        assert!(v.say("You are near the market. It is on your right.", 2, true, true, 0));
+        v.busy = Some(false);
+        v.answer(way, 30_000, 100);
+        assert_eq!(cut(&mut v, 2100), Some(Order::Say("pharmacy at the market: 880 meters, about 15 minutes.".into())), "it was at most 20 letters");
     }
 
     #[test]
