@@ -1,4 +1,131 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app">SENSATION</string>
+
+    <!-- The first start. Everything here is spoken too. -->
+    <string name="next">Continue</string>
+    <string name="next_words">continue|next|yes|ok|okay|weiter|ja</string>
+    <string name="or">", or: "</string>
+    <string name="say_or_touch">Say or touch: %1$s.</string>
+    <string name="touch">Touch the bottom of the screen for: %1$s.</string>
+    <string name="touch_above">" Above that is: %1$s."</string>
+    <string name="repeat_words">repeat|again|say it again|noch einmal|nochmal|wiederholen</string>
+    <string name="not_understood">I did not understand. You can say: %1$s. Or say: repeat.</string>
+    <string name="allow">Allow it</string>
+    <string name="allow_words">allow|allow it|yes|ok|okay|continue|next|erlauben|ja|weiter</string>
+    <string name="without">Go on without it</string>
+    <string name="without_words">without|without it|go on without it|no|ohne|nein</string>
+    <string name="retry">Try again</string>
+    <string name="retry_words">try again|again|retry|yes|noch einmal|ja</string>
+
+    <string name="welcome">Welcome to SENSATION</string>
+    <string name="welcome_text">I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone.\n\nI make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog.</string>
+
+    <string name="microphone">You can talk to me</string>
+    <string name="microphone_text">Ask me, for example: Where am I? Or: Take me to the nearest pharmacy. For that I need the microphone. I only listen after you have asked me to.</string>
+    <string name="microphone_here">What you say stays on this phone.</string>
+    <string name="microphone_loads">What you say stays on this phone. It still has to load its speech recognition for your language, and it may ask you for that.</string>
+    <string name="microphone_network">The speech recognition of this phone may send what you say to its maker.</string>
+    <string name="ear_missing">This phone has no speech recognition. You can use the buttons, and I speak to you.</string>
+    <string name="ear_forbidden">I am not allowed to use the microphone. You can change that in the settings of this phone.</string>
+    <string name="ear_nothing">I heard nothing.</string>
+    <string name="ear_network">The speech recognition of this phone needs the network now.</string>
+    <string name="ear_language">The speech recognition of this phone still has to load your language. Please try it again later.</string>
+    <string name="ear_error">The speech recognition of this phone does not work now. It says error %1$d.</string>
+    <string name="voice_missing">This phone has no voice. Touch here to choose one.</string>
+    <string name="voice_language">The voice of this phone cannot speak English yet. Touch here to load that.</string>
+    <string name="voice_error">The voice of this phone does not work. Touch here to choose another one.</string>
+
+    <string name="phone">Your phone</string>
+    <string name="phone_good">It has %1$d processor cores and %2$.0f gigabytes of memory. I recommend the camera together with the map. For the camera I load %3$d megabytes, and then I measure how fast this phone is.</string>
+    <string name="phone_small">It has %1$d processor cores and %2$.0f gigabytes of memory. That is probably too little for the camera, so I recommend the map alone. You can try the camera anyway. For that I load %3$d megabytes.</string>
+    <string name="metered">" You are not using Wi-Fi now, so this can cost money."</string>
+    <string name="camera_and_map">Camera and map</string>
+    <string name="camera_and_map_words">camera and map|camera|with the camera|yes|ok|okay|continue|next|kamera und karte|kamera|ja|weiter</string>
+    <string name="only_map">Only the map</string>
+    <string name="only_map_words">only the map|only map|map|without the camera|without camera|nur die karte|nur karte|ohne kamera|karte</string>
+
+    <string name="camera">The camera</string>
+    <string name="camera_text">It looks for things in your way. Its pictures are never kept, and they never leave this phone.</string>
+    <string name="place">Your position</string>
+    <string name="place_text">With it I can tell you where you are and lead you to a place. The next question comes from your phone. Please choose the precise position there. It never leaves this phone.</string>
+    <string name="note">A notification</string>
+    <string name="note_text">While I am with you, your phone shows a notification. There you can ask me something or end the walk, also when the screen is locked.</string>
+
+    <string name="place_forbidden">I am not allowed to know your position. You can change that in the settings of this phone.</string>
+    <string name="place_switched_off">The position is switched off on this phone.</string>
+    <string name="open_settings">Settings of this phone</string>
+    <string name="map">The map</string>
+    <string name="map_search">I look for the map of the place where you are. That works best outside or next to a window.</string>
+    <string name="map_found">You are in %1$s. I load a file with %2$d megabytes and make a map of everything within %3$d kilometers around you. After that the map needs no network.</string>
+    <string name="map_failed">I could not find the map. %1$s</string>
+    <string name="map_load">Load this map</string>
+    <string name="map_load_words">load|load this map|load it|yes|ok|okay|continue|laden|ja|weiter</string>
+    <string name="no_map">Without a map for now</string>
+    <string name="no_map_words">without|without a map|no|later|ohne karte|ohne|nein|später</string>
+
+    <string name="loading">I prepare everything</string>
+    <string name="loading_text">This takes a few minutes. Please leave the app open until it is done.</string>
+    <string name="loading_models">I load what the camera needs</string>
+    <string name="loading_map">I load the map of %1$s</string>
+    <string name="making_map">Now I make the map from it. That takes less than a minute.</string>
+    <string name="measuring">Now I measure how fast this phone is. That takes about a minute.</string>
+    <string name="percent">%1$s: %2$d percent.</string>
+    <string name="failed">Something went wrong.</string>
+    <string name="without_camera">Go on without the camera</string>
+    <string name="done">Everything is ready</string>
+    <string name="done_map">I work without the camera. You can change that in the settings at any time.</string>
+
+    <string name="carry">How to carry the phone</string>
+    <string name="carry_text">Hang it around your neck or put it into a chest pocket, upright, so that the camera on its back looks straight ahead and nothing covers it. Use headphones that leave your ears open, because you have to hear the traffic.</string>
+
+    <!-- The walk. -->
+    <string name="home">Ready to go</string>
+    <string name="home_text">Start, lock the screen and hang the phone in its place. You can ask me something at any time, with the button of your headphones or with the one on the screen. Say help to hear what I know.</string>
+    <string name="home_no_camera">The camera is off, so I cannot warn you.</string>
+    <string name="home_no_map">You have no map yet. You can load one in the settings.</string>
+    <string name="home_nothing">I need your permission</string>
+    <string name="home_nothing_text">Without the camera and without your position I cannot do anything for you.</string>
+    <string name="start">Start</string>
+    <string name="start_words">start|go|begin|yes|los|starten|ja</string>
+    <string name="over">The walk is over.</string>
+    <string name="died">SENSATION has stopped. Nothing warns you now. Please open it and start again.</string>
+    <string name="starts_again">I start it again.</string>
+    <string name="stop">Stop</string>
+    <string name="ask">Ask me something</string>
+    <string name="listening">I am listening</string>
+    <string name="walk">Walk</string>
+    <string name="walking">I am with you</string>
+    <string name="walking_text">I speak when something matters. You can lock the screen now.</string>
+    <string name="state">%1$s %2$s</string>
+    <string name="camera_missing">The camera of this phone cannot be used.</string>
+    <string name="camera_in_use">Another app uses the camera.</string>
+    <string name="camera_switched_off">The camera is switched off on this phone.</string>
+    <string name="camera_not_disturbed">The camera does not work while the phone must not be disturbed.</string>
+    <string name="camera_tries_again">The camera has a problem and tries again.</string>
+    <string name="camera_error">The camera has a problem. Please start this phone again.</string>
+    <string name="camera_off">The camera is off.</string>
+    <string name="camera_starts">The camera starts.</string>
+    <string name="camera_names">The camera does not see the ground, so it cannot warn you now.</string>
+    <string name="camera_warns">The camera can warn you now.</string>
+    <string name="place_off">I do not know your position.</string>
+    <string name="place_searched">I look for your position.</string>
+    <string name="place_known">I know your position.</string>
+
+    <!-- The settings. -->
+    <string name="settings">Settings</string>
+    <string name="settings_words">settings|einstellungen</string>
+    <string name="settings_text">Changes count from the next walk on.</string>
+    <string name="on">%1$s: on</string>
+    <string name="off">%1$s: off</string>
+    <string name="calm">Only important sentences</string>
+    <string name="no_steps">Ways without steps</string>
+    <string name="new_map">Map for where I am now</string>
+    <string name="new_map_words">new map|map|neue karte|karte</string>
+    <string name="again">Set everything up again</string>
+    <string name="again_words">set everything up again|set up again|alles neu einrichten|neu einrichten</string>
+    <string name="back">Back</string>
+    <string name="back_words">back|go back|zurück</string>
+    <string name="about">About this app</string>
+    <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0.\n\nhttps://github.com/GhoshSrinjoy/SENSATION-Voice-assistant</string>
 </resources>

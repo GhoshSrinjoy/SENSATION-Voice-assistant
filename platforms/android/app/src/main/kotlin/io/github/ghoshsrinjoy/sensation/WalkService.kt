@@ -1,0 +1,418 @@
+package io.github.ghoshsrinjoy.sensation
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
+import android.location.Location
+import android.media.AudioAttributes
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.util.Log
+import android.view.KeyEvent
+import androidx.camera.core.ImageProxy
+import androidx.lifecycle.LifecycleService
+import java.io.File
+import java.util.TimeZone
+import java.util.concurrent.Executors
+import kotlin.concurrent.thread
+
+/** Something that the engine wants to show: a warning, news of the map, an answer or a problem. */
+class Event(val kind: Int, val level: Int, val pattern: LongArray, val text: String) {
+    companion object {
+        fun read(line: String): Event {
+            val (kind, level, _, pattern, _, text) = line.split('\u001f', limit = 6)
+            return Event(kind.toInt(), level.toInt(), pattern.split(' ').filter(String::isNotEmpty).map(String::toLong).toLongArray(), text)
+        }
+
+        private operator fun <T> List<T>.component6() = this[5]
+    }
+}
+
+/**
+ * One walk. It goes on while the screen is off and the phone hangs around somebody's neck. The engine decides what is said.
+ * This passes on what the camera, the satellites, the compass and the microphone give, and lets the voice speak.
+ */
+class WalkService : LifecycleService() {
+    private val main = Handler(Looper.getMainLooper())
+    private val models = Executors.newSingleThreadExecutor { Thread(it, "camera") }
+    private val storage by lazy { Storage(this) }
+    private val ear by lazy { Ear(this) }
+    private val vibrator by lazy { getSystemService(Vibrator::class.java) }
+    private var walk = 0L
+    private var speaker: Speaker? = null
+    private var camera: Eye? = null
+    private var place: Place? = null
+    private var compass: Compass? = null
+    private var awake: PowerManager.WakeLock? = null
+    private var button: MediaSession? = null
+    private var fix: Location? = null
+    private var places = 0
+
+    /** A warning has interrupted somebody who asked something. It listens again after that, but not forever. */
+    private var interrupted = false
+    private var attempts = 0
+    private var half = 0L
+
+    @Volatile private var open = false
+    @Volatile private var busy = false
+    @Volatile private var broken = ""
+    @Volatile private var looked = 0L
+    private var failures = 0
+    private var pictures = 0
+
+    val listens: Boolean get() = ear.listens
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        when {
+            intent == null -> died()
+            intent.action == STOP -> end()
+            intent.action == ASK -> listen()
+            walk == 0L -> begin()
+        }
+        return START_STICKY
+    }
+
+    /**
+     * Android starts this again if the app has crashed or was thrown out of the memory during a walk. The camera may not
+     * start in the background, but somebody has to know that no warnings come any more.
+     */
+    private fun died() {
+        vibrate(VibrationEffect.createWaveform(longArrayOf(0, 600, 200, 600), -1))
+        speaker = Speaker(this) {}.also { it.say(getString(R.string.died)) { stopSelf() } }
+        main.postDelayed(::stopSelf, 20_000)
+    }
+
+    private fun begin() {
+        val sees = storage.sees && granted(this, Manifest.permission.CAMERA)
+        val finds = Place.allowed(this)
+        if (!show(sees, finds)) return stopSelf()
+        now = this
+        walk = Native.open(sees, storage.calm, storage.noSteps)
+        speaker = Speaker(this) { if (walk != 0L) Native.voice(walk, it) }
+        speaker?.beep()
+        for (line in storage.places.lines()) {
+            val (lat, lon, name) = line.split(' ', limit = 3).takeIf { it.size == 3 } ?: continue
+            Native.place(walk, name, lat.toDouble(), lon.toDouble())
+        }
+        places = Native.changes(walk)
+        awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sensation:walk").apply { acquire(12 * 3600 * 1000L) }
+        openMap()
+        if (sees) {
+            camera = Eye(this, this, models, ::see).also { c -> c.start { models.execute(::openEyes) } }
+        }
+        if (finds) {
+            compass = Compass(this) { if (walk != 0L) Native.facing(walk, it) }.also(Compass::start)
+            place = Place(this) { fix = it; compass?.at(it) }.also { it.start() }
+        }
+        button = MediaSession(this, "sensation").apply {
+            setCallback(object : MediaSession.Callback() {
+                override fun onMediaButtonEvent(intent: Intent): Boolean {
+                    @Suppress("DEPRECATION") // the new one needs a newer version of Android
+                    val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                    if (key?.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) listen()
+                    return true
+                }
+            })
+            setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE).setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+            isActive = true
+        }
+        main.post(tick)
+        changed()
+    }
+
+    /** Opens the map that somebody has chosen. */
+    fun openMap() {
+        val (number, file) = walk to storage.map.takeIf(String::isNotEmpty)?.let { File(storage.maps, it) }
+        thread(name = "map") {
+            try {
+                Native.map(number, file?.takeIf(File::isFile)?.path.orEmpty())
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "map: ${e.message}")
+            }
+        }
+    }
+
+    // ---- the camera, on a thread of its own ----
+
+    private fun openEyes() {
+        if (pictures < SURE) {
+            if (storage.opening.exists()) storage.careful()
+            storage.opening.writeText("")
+        }
+        val name = storage.of("names")
+        val detector = storage.detectors.firstOrNull { it.name == name }
+        try {
+            val file = detector?.let { File(storage.folder, it.file.to).path }.orEmpty()
+            Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: 67f)
+            broken = ""
+            looked = SystemClock.elapsedRealtime()
+            open = true
+        } catch (e: RuntimeException) {
+            fails(e)
+        }
+    }
+
+    private fun see(picture: ImageProxy, captured: Long) {
+        if (!open || SystemClock.elapsedRealtime() - looked < 1000 / PICTURES) return
+        val plane = picture.planes[0]
+        busy = true
+        try {
+            looked = SystemClock.elapsedRealtime()
+            Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, captured, looked)
+            failures = 0
+            if (++pictures == SURE) storage.opening.delete()
+        } catch (e: RuntimeException) {
+            fails(e)
+        }
+        busy = false
+    }
+
+    /** Somebody hears that the camera has stopped, and it is started again, first soon and then less and less often. */
+    private fun fails(e: RuntimeException) {
+        Log.w(TAG, "camera: ${e.message}")
+        open = false
+        broken = getString(R.string.starts_again)
+        storage.opening.delete() // that was a mistake and not a crash
+        main.postDelayed({ if (walk != 0L) models.execute(::openEyes) }, 2000L shl failures.coerceAtMost(5))
+        failures++
+    }
+
+    // ---- ten times in every second ----
+
+    private val tick: Runnable = object : Runnable {
+        override fun run() {
+            if (walk == 0L) return
+            val now = SystemClock.elapsedRealtime()
+            Native.tick(walk, speaker?.speaks == true, ear.listens, now)
+            if (now >= half) {
+                half = now + 500
+                sometimes(now)
+            }
+            pass()
+            if (interrupted && speaker?.speaks != true) hear()
+            main.removeCallbacks(this)
+            main.postDelayed(this, 100)
+        }
+    }
+
+    /** Positions and the state of the camera, twice in every second. */
+    private fun sometimes(now: Long) {
+        place?.let { p ->
+            val l = fix
+            fix = null
+            Native.received(walk, l != null, l?.latitude ?: 0.0, l?.longitude ?: 0.0, l?.accuracy ?: 0f, (l?.elapsedRealtimeNanos ?: 0) / 1e9, if (l == null) p.problem else "", now)
+        }
+        val c = camera ?: return
+        if (broken.isNotEmpty()) {
+            Native.stopped(walk, true, broken, now)
+        } else if (open && !busy) {
+            Native.watch(walk, now)
+            if (now - looked > 500) Native.blind(walk, c.problem, now)
+        }
+    }
+
+    /** Lets the voice, the screen and the vibration carry out what the engine wants. */
+    private fun pass() {
+        for (order in generateSequence { Native.order(walk) }) {
+            if (ear.listens) { // only a warning comes now, and it matters more
+                ear.stop()
+                interrupted = attempts++ < 2
+            }
+            if (order == "stop") speaker?.stop() else speaker?.say(order.substring(4)) { main.post(tick) }
+        }
+        for (e in generateSequence { Native.event(walk) }.map(Event::read)) {
+            if (e.pattern.isNotEmpty()) vibrate(VibrationEffect.createWaveform(longArrayOf(0) + e.pattern, -1))
+            if (e.level > 0 && e.text.isNotEmpty()) last = e.text
+            note("${e.kind} ${e.level} ${e.text}")
+            if (e.kind == 0 && e.level == 3) Clips.make(this, listOf(e.text)) // the next time it is a sound too
+            changed()
+        }
+        val changes = Native.changes(walk)
+        if (changes != places) {
+            places = changes
+            storage.places = Native.places(walk)
+        }
+    }
+
+    // ---- questions ----
+
+    /** Listens for one question, or stops listening. */
+    fun listen() {
+        if (walk == 0L) return
+        attempts = 0
+        if (ear.listens) {
+            ear.stop()
+            changed()
+        } else {
+            hear()
+        }
+    }
+
+    private fun hear() {
+        interrupted = false
+        speaker?.stop()
+        if (ear.ready) {
+            speaker?.beep()
+            vibrate(VibrationEffect.createOneShot(60, VibrationEffect.DEFAULT_AMPLITUDE))
+        }
+        note("listens")
+        ear.listen(::unheard) { words -> if (words.isEmpty()) unheard(getString(R.string.ear_nothing)) else ask(words.first()) }
+        changed()
+    }
+
+    /** Why there is no question, although somebody wanted to ask one. */
+    private fun unheard(why: String) {
+        Native.unheard(walk, why, SystemClock.elapsedRealtime())
+        pass()
+        changed()
+    }
+
+    fun ask(text: String) {
+        if (walk == 0L) return
+        val clock = System.currentTimeMillis()
+        Native.ask(walk, text, (clock + TimeZone.getDefault().getOffset(clock)) / 1000, SystemClock.elapsedRealtime())
+        pass()
+        changed()
+    }
+
+    /** Pictures, does it warn now, usual milliseconds from a picture to its sentence, the most in 95 of 100, position, route. */
+    fun numbers(): String = if (walk == 0L) "" else Native.state(walk, SystemClock.elapsedRealtime())
+
+    /** How it is going, in a few words for the screen. */
+    fun state(): String {
+        if (walk == 0L) return ""
+        val s = numbers().split(' ')
+        return getString(
+            R.string.state,
+            getString(if (camera == null) R.string.camera_off else if (s[1] == "1") R.string.camera_warns else if (open) R.string.camera_names else R.string.camera_starts),
+            getString(if (place == null) R.string.place_off else if (s[4] == "1") R.string.place_known else R.string.place_searched),
+        )
+    }
+
+    // ---- the notification, without which Android would end the walk ----
+
+    private fun show(sees: Boolean, finds: Boolean): Boolean {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(NotificationChannel("walk", getString(R.string.walk), NotificationManager.IMPORTANCE_LOW))
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val to = { action: String, code: Int -> PendingIntent.getService(this, code, Intent(this, WalkService::class.java).setAction(action), flags) }
+        val icon = { id: Int -> Icon.createWithResource(this, id) }
+        val note = Notification.Builder(this, "walk")
+            .setSmallIcon(R.drawable.ic_note)
+            .setContentTitle(getString(R.string.walking))
+            .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), flags))
+            .addAction(Notification.Action.Builder(icon(R.drawable.ic_note), getString(R.string.ask), to(ASK, 1)).build())
+            .addAction(Notification.Action.Builder(icon(R.drawable.ic_note), getString(R.string.stop), to(STOP, 2)).build())
+            .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC) // the buttons have to work while the phone is locked
+            .build()
+        var type = 0
+        if (Build.VERSION.SDK_INT >= 30) {
+            if (sees) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            if (ear.allowed) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+        }
+        if (finds && Build.VERSION.SDK_INT >= 29) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, type) else startForeground(1, note)
+            true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "start: ${e.message}")
+            false
+        }
+    }
+
+    /** Feels the same in every state of the phone, also if it makes no sounds. */
+    @Suppress("DEPRECATION") // the new one needs a newer version of Android
+    private fun vibrate(effect: VibrationEffect) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY))
+        } else {
+            vibrator?.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).build())
+        }
+    }
+
+    // ---- the end ----
+
+    /** Ends the walk and says so, because silence could mean everything. */
+    fun end() {
+        if (walk == 0L) return stopSelf()
+        close()
+        speaker?.say(getString(R.string.over)) { stopSelf() }
+        main.postDelayed(::stopSelf, 5000)
+    }
+
+    private fun close() {
+        main.removeCallbacksAndMessages(null)
+        ear.stop()
+        camera?.stop()
+        place?.stop()
+        compass?.stop()
+        button?.release()
+        if (awake?.isHeld == true) awake?.release()
+        models.shutdown()
+        if (walk != 0L) {
+            Native.close(walk)
+            storage.opening.delete()
+        }
+        walk = 0
+    }
+
+    override fun onDestroy() {
+        close()
+        speaker?.close()
+        now = null
+        last = ""
+        changed()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val TAG = "sensation"
+        const val STOP = "stop"
+        const val ASK = "ask"
+
+        /** Pictures in a second at most. More would only cost battery. */
+        private const val PICTURES = 12
+
+        /** After so many of them the models do not crash any more. */
+        private const val SURE = 50
+
+        /** The walk that is going on. */
+        var now: WalkService? = null
+            private set
+
+        /** The last sentence. */
+        var last = ""
+            private set
+
+        /** Gets a call whenever something has changed. */
+        var watcher: (() -> Unit)? = null
+
+        private fun changed() {
+            watcher?.invoke()
+        }
+
+        /** Writes something down, but only for tests: adb shell setprop log.tag.sensation DEBUG */
+        fun note(text: String) {
+            if (Log.isLoggable(TAG, Log.DEBUG)) Log.d(TAG, text)
+        }
+
+        fun granted(context: Context, permission: String) = context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+    }
+}

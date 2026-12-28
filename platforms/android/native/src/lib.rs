@@ -4,21 +4,22 @@
 //! the camera, the positions and the voice of a phone end on threads of their own. Times are milliseconds of one clock.
 
 use jni::errors::ErrorPolicy;
-use jni::objects::{JByteBuffer, JClass, JString};
+use jni::objects::{JByteArray, JByteBuffer, JClass, JString};
 use jni::sys::{jboolean, jdouble, jfloat, jint, jlong};
 use jni::{Env, EnvUnowned};
-use sensation_engine::models::{Detector, Distances, Eyes, Runtime, Way};
-use sensation_engine::navigation::map::{self, Map};
+use sensation_engine::models::trial::{Names, Plan, Shots, Trial, plan, threads};
+use sensation_engine::models::{Eyes, Runtime};
+use sensation_engine::navigation::map::{self, Around, Map};
 use sensation_engine::navigation::{guide::Guide, place::Fix};
-use sensation_engine::navigator::{Navigator, Order, Part, Settings, Words};
-use sensation_engine::vision::{detect::STREET, prepare::Picture, things::labels};
+use sensation_engine::navigator::{Navigator, Order, Part, Settings, Words, warnings};
+use sensation_engine::vision::{detect::STREET, prepare::Picture, things};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
 
 const APP: Words = Words {
-    no_map: "I have no map. You can choose one in the app, under maps.",
+    no_map: "I have no map. You can load one in the settings of this app.",
     no_warnings: "The camera names things, but it does not warn you, because this phone cannot measure distances fast enough.",
     no_text: "I cannot read text yet.",
     too_slow: "This phone is too slow now, so I cannot warn you.",
@@ -40,6 +41,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn walk(number: jlong) -> Result<Arc<Walk>, Fault> {
     lock(&WALKS).get(&number).cloned().ok_or_else(|| Fault("This walk is over.".into()))
+}
+
+fn labels_of(list: &str) -> Vec<&'static str> {
+    things::labels(list).unwrap_or_default()
 }
 
 fn runtime() -> Result<&'static Runtime, Fault> {
@@ -114,22 +119,44 @@ native! {
 }
 
 native! {
-    /// Opens the models. An empty name for the distances leaves them out, and then nobody is warned.
+    /// Finds out how this phone runs the models, see `plan` in the engine. `crossing` is the picture for it. Every line of
+    /// `models` has a name, a list of names, a file and the sizes, with tabs between them. Returns the plan, or "load" and
+    /// the name of a model that is not there yet. Belongs into a process of its own, because a driver can crash.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_plan(
+        env, crossing: JByteArray<'l>, distances: JString<'l>, models: JString<'l>, log: JString<'l>, seconds: jfloat
+    ) -> JString<'l> {
+        let shots = Shots::new(&env.convert_byte_array(&crossing)?)?;
+        let (distances, log, lines) = (distances.try_to_string(env)?, log.try_to_string(env)?, models.try_to_string(env)?);
+        let mut models = vec![];
+        for line in lines.lines() {
+            let [name, labels, file, sizes] = line.split('\t').collect::<Vec<_>>()[..] else { return Err("A model has four parts.".into()) };
+            let sizes = sizes.split(' ').filter_map(|s| s.parse().ok()).collect();
+            models.push(Names { name: name.into(), labels: labels.into(), file: file.into(), sizes });
+        }
+        let runtime = runtime()?;
+        let trial = Trial { runtime, shots: &shots, file: Path::new(&distances), seconds };
+        let found = plan(&models, &runtime.ways(), threads(), Path::new(&log), &mut |step| trial.run(step))?;
+        Ok(env.new_string(found.map_or_else(|name| format!("load {name}"), |p| p.write()))?)
+    }
+}
+
+native! {
+    /// Opens the models that the plan has chosen. `names` is the file of the model for names, and `labels` the list that it
+    /// knows. `view` is what the camera sees along the longer side of its pictures, in degrees.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_eyes(
-        env, number: jlong, detector: JString<'l>, names: JString<'l>, size: jint, way: JString<'l>, distances: JString<'l>,
-        distance_way: JString<'l>, view: jfloat, usual: jdouble
+        env, number: jlong, plan: JString<'l>, names: JString<'l>, labels: JString<'l>, distances: JString<'l>, view: jfloat
     ) {
         let walk = walk(number)?;
-        let text = |s: &JString| s.try_to_string(env);
-        let named = |s: &JString| text(s).map_err(Fault::from).and_then(|n| Way::named(&n).ok_or_else(|| Fault(format!("I do not know {n}."))));
-        let list = labels(&text(&names)?).ok_or("I do not know these names.")?;
-        let far = text(&distances)?;
-        let detector = Detector::open(runtime()?, Path::new(&text(&detector)?), &list, named(&way)?, size as usize, 0, 0.5)?;
-        let distances = if far.is_empty() { None } else { Some(Distances::new(runtime()?, Path::new(&far), named(&distance_way)?, 0)) };
-        if !lock(&walk.navigator).camera(&list, distances.is_some(), view, 1.4, STREET, usual) {
+        let (plan, labels) = (Plan::read(&plan.try_to_string(env)?), labels.try_to_string(env)?);
+        let (names, distances) = (names.try_to_string(env)?, distances.try_to_string(env)?);
+        *lock(&walk.eyes) = None; // two of them would need twice the memory
+        let eyes = Eyes::open(runtime()?, &plan, (Path::new(&names), &labels), Path::new(&distances))?;
+        let list = if plan.names.is_empty() { vec![] } else { labels_of(&labels) };
+        let usual = plan.ways.first().map_or(0.0, |w| w.1) + plan.distances.first().map_or(0.0, |d| d.1);
+        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.4, STREET, usual as f64) {
             return Err("The camera of this phone sees an angle that cannot be right.".into());
         }
-        *lock(&walk.eyes) = Some(Eyes { detector, distances });
+        *lock(&walk.eyes) = Some(eyes);
         Ok(())
     }
 }
@@ -176,11 +203,23 @@ native! {
 }
 
 native! {
-    /// Does the voice speak right now? Belongs before everything that can lead to a sentence. Then a waiting one gets its turn.
-    fn Java_io_github_ghoshsrinjoy_sensation_Native_tick(_env, number: jlong, speaks: jboolean, now: jlong) {
+    /// The usual warnings, one in every line, so that the app can prepare them.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_warnings(env) -> JString<'l> {
+        Ok(env.new_string(warnings().join("\n"))?)
+    }
+}
+
+native! {
+    /// Does the voice speak right now, or does the phone listen to somebody? Belongs many times in every second. A sentence
+    /// that waits gets its turn.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_tick(_env, number: jlong, speaks: jboolean, listens: jboolean, now: jlong) {
         let walk = walk(number)?;
         let mut n = lock(&walk.navigator);
-        n.speaks(Some(speaks));
+        if listens {
+            n.listens();
+        } else {
+            n.speaks(Some(speaks));
+        }
         n.tick(now as u64);
         Ok(())
     }
@@ -285,6 +324,15 @@ native! {
 }
 
 native! {
+    /// Why there is no question, although somebody wanted to ask one. That is an answer too.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_unheard(env, number: jlong, why: JString<'l>, now: jlong) {
+        let why = why.try_to_string(env)?;
+        lock(&walk(number)?.navigator).answered(Err(&why), now as u64);
+        Ok(())
+    }
+}
+
+native! {
     /// How it is going: pictures, does it warn now, usual milliseconds from a picture to its sentence, the most in 95 of
     /// 100, is there a position, does it lead somewhere.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_state(env, number: jlong, now: jlong) -> JString<'l> {
@@ -294,10 +342,12 @@ native! {
 }
 
 native! {
-    /// Turns a file of OpenStreetMap into a map and returns what is in it.
-    fn Java_io_github_ghoshsrinjoy_sensation_Native_import(env, from: JString<'l>, to: JString<'l>, region: JString<'l>) -> JString<'l> {
+    /// Turns a file of OpenStreetMap into a map of the part around a point, and returns what is in it.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_import(
+        env, from: JString<'l>, to: JString<'l>, region: JString<'l>, lat: jdouble, lon: jdouble, km: jdouble
+    ) -> JString<'l> {
         let (from, to, region) = (from.try_to_string(env)?, to.try_to_string(env)?, region.try_to_string(env)?);
-        let about = map::import(Path::new(&from), Path::new(&to), &region, &mut |_| {})?;
+        let about = map::import(Path::new(&from), Path::new(&to), &region, Some(Around { lat, lon, km }), &mut |_| {})?;
         Ok(env.new_string(about)?)
     }
 }

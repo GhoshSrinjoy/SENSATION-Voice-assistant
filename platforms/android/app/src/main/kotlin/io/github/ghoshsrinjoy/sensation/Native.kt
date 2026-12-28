@@ -15,15 +15,14 @@ internal object Native {
     @JvmStatic external fun state(walk: Long, now: Long): String
 
     // The voice.
-    @JvmStatic external fun tick(walk: Long, speaks: Boolean, now: Long)
+    @JvmStatic external fun tick(walk: Long, speaks: Boolean, listens: Boolean, now: Long)
     @JvmStatic external fun order(walk: Long): String?
+    @JvmStatic external fun warnings(): String
     @JvmStatic external fun voice(walk: Long, problem: String)
 
     // The camera.
-    @JvmStatic external fun eyes(
-        walk: Long, detector: String, names: String, size: Int, way: String,
-        distances: String, distanceWay: String, view: Float, usual: Double,
-    )
+    @JvmStatic external fun plan(crossing: ByteArray, distances: String, models: String, log: String, seconds: Float): String
+    @JvmStatic external fun eyes(walk: Long, plan: String, names: String, labels: String, distances: String, view: Float)
     @JvmStatic external fun watch(walk: Long, now: Long)
     @JvmStatic external fun look(walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, captured: Long, now: Long): Int
     @JvmStatic external fun blind(walk: Long, problem: String, now: Long)
@@ -38,6 +37,7 @@ internal object Native {
     @JvmStatic external fun places(walk: Long): String
     @JvmStatic external fun changes(walk: Long): Int
     @JvmStatic external fun ask(walk: Long, text: String, local: Long, now: Long)
+    @JvmStatic external fun unheard(walk: Long, why: String, now: Long)
     @JvmStatic external fun stopped(walk: Long, camera: Boolean, why: String, now: Long)
-    @JvmStatic external fun `import`(from: String, to: String, region: String): String
+    @JvmStatic external fun `import`(from: String, to: String, region: String, lat: Double, lon: Double, km: Double): String
 }

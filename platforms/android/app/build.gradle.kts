@@ -72,10 +72,29 @@ val engine = tasks.register<Engine>("engine") {
     sources.from(fileTree(File(rootDir, "native")) { exclude("target/**") }, fileTree(File(repo, "engine")) { exclude("target/**") })
 }
 
-androidComponents.onVariants { it.sources.jniLibs?.addGeneratedSourceDirectory(engine, Engine::libraries) }
+/** What the app shares with the Python package: the list of models, how to calculate distances, and the picture for the trial. */
+abstract class Shared : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val files: ConfigurableFileCollection
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() = files.forEach { it.copyTo(assets.file(it.name).get().asFile, overwrite = true) }
+}
+
+val shared = tasks.register<Shared>("shared") {
+    files.from(listOf("models.json", "distance.onnx", "crossing.bin").map { File(repo, "python/sensation/$it") })
+}
+
+androidComponents.onVariants {
+    it.sources.jniLibs?.addGeneratedSourceDirectory(engine, Engine::libraries)
+    it.sources.assets?.addGeneratedSourceDirectory(shared, Shared::assets)
+}
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.lifecycle:lifecycle-service:2.11.1")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
