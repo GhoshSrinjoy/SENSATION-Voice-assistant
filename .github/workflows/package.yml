@@ -1,7 +1,8 @@
 name: Build and test
 
 # Builds the package for every system, installs it into a fresh Python and lets it find, name and say things there.
-# Nothing is published. The packages are kept with each run.
+# Builds the app for phones and starts it on an old and on a new virtual one.
+# Nothing is published. The packages and the app are kept with each run.
 on:
   push:
     branches: [main]
@@ -126,3 +127,44 @@ jobs:
         with:
           name: Source
           path: dist
+
+  app:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Newest Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Test everything of the engine that the app needs
+        run: cargo test --locked --manifest-path engine/Cargo.toml --features import,location,models
+      - name: Build the app
+        run: cd platforms/android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - name: Start it on the oldest version of the system that it supports, and on a new one
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sudo chmod a+rw /dev/kvm
+          for version in 26 36; do
+            image="system-images;android-$version;google_apis;x86_64"
+            (yes || true) | sdkmanager --install emulator "$image" > /dev/null
+            echo no | avdmanager create avd -n "phone$version" -k "$image"
+            emulator -avd "phone$version" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -camera-back emulated &
+            timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ]; do sleep 2; done'
+            adb install platforms/android/app/build/outputs/apk/debug/app-debug.apk
+            adb install platforms/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w io.github.ghoshsrinjoy.sensation.test/androidx.test.runner.AndroidJUnitRunner | tee result.txt
+            grep -q "^OK (" result.txt || { adb logcat -d -s sensation AndroidRuntime DEBUG | tail -60; exit 1; }
+            adb emu kill
+            wait
+          done
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: Android app
+          path: platforms/android/app/build/outputs/apk/debug/app-debug.apk
