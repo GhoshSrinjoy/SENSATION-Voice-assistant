@@ -4,7 +4,7 @@ Offline navigation for blind people. It is a program without any window, and a P
 
 * **Position and map:** a GPS receiver and an offline map announce crossings, traffic lights, steps, rails, bollards, stops and streets before you reach them.
 * **Destinations:** say "Take me to the nearest pharmacy" or "Take me to Main Street 7". It plans the way on foot and announces every turn.
-* **Camera:** it names people, vehicles and obstacles with their direction and distance, and warns when something comes closer.
+* **Camera:** it measures how far away everything is and warns when something is in the way, whether or not it has a name for it. It names people, vehicles and common obstacles with their direction and distance.
 * **Language:** ask in English or German, for example "Where am I?", "What comes next?", "What is in front of me?" or "Find a chair".
 
 Everything runs on your computer. After the setup it needs no connection, and it never sends pictures, positions or questions anywhere.
@@ -25,14 +25,14 @@ sensation-edge
 1. It checks the processor, the memory, the graphics processor and the Python version.
 2. It recommends one of four levels and says why.
 3. It installs what this level needs. Every file has a fixed version and is compared with its checksum.
-4. It tries the possible ways to run the model, compares their results with those of the main processor and keeps the best one that is fast enough. A way that is fast but finds nothing is not used.
+4. It tries the possible ways to run the models, compares their results with those of the main processor and keeps the best one that is fast enough. A way that is fast but wrong is not used. If the computer is too slow for warnings, it says so.
 
 | Level | What it can do | Loads about |
 |---|---|---:|
 | core | walking guide with offline maps, commands in English and German, tracks for a detector of your own | nothing |
-| light | also names people, vehicles and common obstacles | 190 MB |
-| standard | a better model that knows 365 kinds of things | 420 MB |
-| full | the best model, reads text and answers questions about a picture | 1.1 GB |
+| light | also warns about what is in the way, and names people, vehicles and common obstacles | 290 MB |
+| standard | a better model that knows 365 kinds of things | 510 MB |
+| full | the best model, reads text and answers questions about a picture | 1.2 GB |
 
 `sensation-edge check` only shows the recommendation. `sensation-edge setup --level light` installs another level.
 
@@ -59,6 +59,15 @@ Then type a question and press Enter. An empty line asks what is in front of you
 | `sensation-edge validate walk.mp4 marks.csv` | how many dangers in a recorded walk were announced in time? |
 | `sensation-edge bench` | how fast is this setup? |
 
+### Carry the camera
+
+The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it how far away everything else is. If it does not see it for some seconds, it says that it cannot warn you.
+
+* `--height 1.2` is how many meters the camera is above the ground. Without it, 1.4 is assumed.
+* `--view 78` is how many degrees the camera sees from left to right. Without it, 65 is assumed, which fits most laptops and phones. If distances are always too long or too short, one of these two is wrong.
+
+An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would reach it within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters."
+
 ### Go to a place
 
 Ask in English or German. Everything happens on the map in your computer, so nobody learns where you want to go.
@@ -82,7 +91,7 @@ This is what the map suggests. It does not know building sites, parked cars or l
 
 ### When something is missing
 
-It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures, or a computer that has become too slow.
+It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow.
 
 ### Connect it to another program
 
@@ -107,7 +116,7 @@ Record a walk with somebody who can see, and write down the moments when the wal
 1:07.5, bicycle
 ```
 
-`sensation-edge validate walk.mp4 marks.csv` plays the video as if it was live and says how many of them were announced, how many seconds before, and how many warnings came without a reason. `--latency 150` shows the same for a slower device that needs 150 milliseconds for a picture.
+`sensation-edge validate walk.mp4 marks.csv` plays the video as if it was live and says how many of them were announced, how many seconds before, and how many warnings came without a reason. `--latency 300` shows the same for a slower device that needs 300 milliseconds for a picture.
 
 ### Use a detector of your own
 
@@ -141,13 +150,43 @@ with Guide("bremen.map") as guide:
 
 * `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
 * `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
-* `Scene` turns these tracks into sentences: direction, distance, time until contact.
+* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
 * `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
-* `sensation.vision.Detector` runs a model with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
+* `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
+* `Look` puts the last three together for one picture after the other:
+
+```python
+from sensation import Look, install
+from sensation.camera import now_ms
+
+config = install.Config.load()  # what the setup has found out
+with Look(install.open_detector(config), install.open_distances(config)) as look:
+    for picture in my_camera():
+        look(now_ms(), picture)
+        if say := look.say(now_ms()):
+            print(say.level, say.text, look.scene.ahead)
+```
 
 For phones and devices without Python, `cargo build --release --lib` makes a native library with the interface in [sensation.h](include/sensation.h). Rust programs can use the crate directly.
 
 ## How well and how fast
+
+**Warning of what is in the way.** This was checked with recorded walks from eight towns, because nobody should try it with their own head first. 23 minutes of them were left untouched until all rules were fixed.
+
+| Something came closer than 2.5 meters in the way | 18 times | At random moments it would be |
+|---|---:|---:|
+| said in time, usually 2.3 seconds before | 14 (78%) | 9 |
+| with an urgent warning | 11 (61%) | 6 |
+
+There were 5 urgent warnings in a minute in these busy streets. About 84% of them were about something that really was in the way, and 9% about nothing. The rest was unclear, mostly people who walk ahead at the same speed. All of this was judged with a second, finer measurement of distances and by looking at the pictures, not by somebody who walked there. So this is a first check and no proof of safety.
+
+A slow computer misses more. These are all 47 encounters in 56 minutes:
+
+| Time for a picture | 60 ms | 200 ms | 330 ms | 500 ms |
+|---|---:|---:|---:|---:|
+| Said in time | 89% | 89% | 79% | 66% |
+
+It does not work well indoors, where it warned 25 times in a minute, nor at night with a shaking camera. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
 **Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.
 
@@ -179,7 +218,7 @@ On top of that, 249 everyday sentences such as "Where am I?" always work, becaus
 | processor, 4 threads (OpenVINO) | small, 512 | 78 ms | 93 ms |
 | processor, 2 threads | nano, 416 | 65 ms | 93 ms |
 
-The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone. On recorded walks through busy streets the camera still warns far too often, up to 67 times in a minute, mostly about people who only pass by. Until that is better, `--calm` and the map are the useful parts there.
+The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
 
 ## Build and test
 

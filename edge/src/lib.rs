@@ -14,6 +14,7 @@ pub mod scene;
 pub mod sight;
 mod slots;
 pub mod tracking;
+pub mod way;
 pub mod wish;
 pub use cli::cli;
 pub use router::{Decision, Router, free_mib};

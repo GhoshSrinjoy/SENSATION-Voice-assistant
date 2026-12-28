@@ -7,8 +7,8 @@ import statistics
 import time
 from dataclasses import dataclass
 
-from .core import Sensation
-from .scene import Scene, thing
+from .look import Look
+from .scene import thing
 
 EARLY = 6.0  # seconds before the contact in which a sentence still belongs to it
 
@@ -73,56 +73,46 @@ def video(path):
         v.release()
 
 
-def replay(pictures, detector, *, fps=12, view_degrees=65.0, latency=None):
+def replay(pictures, detector, distances=None, *, fps=12, view_degrees=65.0, camera_metres=1.4, latency=None):
     """Goes through a video as if it was live. Returns the sentences and what a picture took in milliseconds.
 
     pictures gives (milliseconds, picture). The time for a picture counts: its sentence comes so much later, and
     pictures that arrive in the meantime are left out. latency replaces the time of this computer, to see how it
     would be on a slower one."""
-    heard, took, scene, form, free, speaks = [], [], None, None, 0.0, 0.0
-    with Sensation() as session:
+    heard, took, free, speaks, level = [], [], 0.0, 0.0, 0
+    look = Look(detector, distances, view_degrees=view_degrees, camera_metres=camera_metres)
+    try:
         for captured, picture in pictures:
             if captured < free:
                 continue
-            height, width = picture.shape[:2]
-            if form != (height, width):
-                if scene:
-                    scene.close()
-                scene, form = Scene(detector.names, view_degrees=view_degrees, aspect=height / width), (height, width)
-                session.reset()
             begin = time.perf_counter()
-            view = scene.picture(captured, picture)
-            boxes = detector(picture)
-            took.append(latency or (time.perf_counter() - begin) * 1000)
-            now, free = captured + max(1, round(took[-1])), captured + max(took[-1], 1000 / fps)
-            if len(took) in (1, 5, 20) or len(took) % 50 == 0:
-                session.pace(int(max(statistics.median(took[-50:]), 1000 / fps)))
-            try:
-                tracks = session.track(now, captured, boxes)
-            except ValueError:  # this one took too long, so it says nothing about now
-                continue
-            seen = scene.update(now, captured, tracks, shift=view.shift[0] if view.shift else 0.0)
-            if say := scene.say(now, speaking=now < speaks):
+            clock = lambda: captured + max(1.0, latency or (time.perf_counter() - begin) * 1000)
+            seen = look(captured, picture, clock)
+            now = clock()
+            took.append(now - captured)
+            free = captured + max(took[-1], 1000 / fps)
+            if say := look.say(int(now), speaking=level if now < speaks else 0):
+                level = say.level
                 speaks = now + 300 + 70 * len(say.text)  # a fast voice says about 14 letters in a second
-                about = next((s.name for s in sorted(seen, key=lambda s: -s.level) if s.name in say.text.lower()), "")
-                heard.append(Heard(now / 1000, say.level, say.text, about))
-    if scene:
-        scene.close()
+                names = [s.name for s in sorted(seen, key=lambda s: -s.level)]
+                heard.append(Heard(now / 1000, say.level, say.text, next((n for n in names if n in say.text.lower()), "")))
+    finally:
+        look.close()
     return heard, took
 
 
 def compare(marks: list[Mark], heard: list[Heard], minutes: float) -> dict:
     """What was said about each mark in the six seconds before it.
 
-    announced: a sentence named the thing, or a warning came if the mark has no name. other: there was only a warning
-    about something else. chance: how many marks would count as announced if they lay at random moments of the video.
+    announced: a sentence named the thing or spoke of something without a name, or a warning came if the mark has no
+    name. other: there was only a warning about something else. chance: how many marks would count as announced if they lay at random moments of the video.
     A program that warns all the time announces everything, but no more than chance."""
     warnings = [h for h in heard if h.level == 3]
     out = dict(minutes=minutes, marks=len(marks), announced=0, warned=0, other=0, chance=0.0, lead=[], missed=[], warnings=len(warnings))
     right = set()
     for m in marks:
         name = thing(m.name).name if m.name else ""
-        fits = [h for h in heard if (h.name == name and h.level > 0 if name else h.level == 3)]
+        fits = [h for h in heard if (h.name == name or not h.name and h.level > 1 if name else h.level == 3)]
         out["chance"] += _covered(fits, minutes * 60)
         near = [h for h in fits if m.seconds - EARLY <= h.seconds <= m.seconds]
         others = [h for h in warnings if m.seconds - EARLY <= h.seconds <= m.seconds]

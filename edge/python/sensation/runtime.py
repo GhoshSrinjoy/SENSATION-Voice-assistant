@@ -169,11 +169,34 @@ def compare(reference, found) -> tuple[int, int, int]:
     return same, len(sure), extra
 
 
+def compare_distances(reference, found) -> tuple[int, int, int]:
+    """The same for distances: at how many of 100 places are they within three percent of each other?"""
+    import numpy as np
+
+    if reference.shape != found.shape or not np.isfinite(found).all():
+        return 0, 100, 0
+    # The same factor everywhere does no harm, because the street gives the scale. So it is not counted as a mistake.
+    ratio = found / np.maximum(reference, 1e-6)
+    middle = float(np.median(ratio))
+    return int(100 * np.mean(np.abs(ratio - middle) < 0.03 * abs(middle))) if middle > 0 else 0, 100, 0
+
+
 def _measure(job):
     """Runs in a process of its own and prints one line per size."""
-    from .vision import Detector
+    from .vision import Detector, Distances
 
     shots = pictures()
+    if job["labels"] is None:  # a model for distances
+        # All test pictures get the same form, as with a camera.
+        shots = [s[:210, :280] for s in shots]
+
+        class Detector(Distances):
+            def __init__(self, model, labels, *, backend="cpu", size=0, threads=0, minimum=0):
+                super().__init__(model, backend=backend, threads=threads)
+
+        compare_ = compare_distances
+    else:
+        compare_ = compare
     for size in job["sizes"]:
         r = {"backend": job["backend"], "size": size}
         try:
@@ -183,7 +206,7 @@ def _measure(job):
             r["load_s"] = round(time.perf_counter() - t, 2)
             plain = d if job["backend"] == "cpu" else Detector(job["model"], job["labels"], size=size, threads=4, minimum=0.4)
             for p, f in zip(shots, found):
-                same, total, extra = compare(plain(p, bgr=False), f)
+                same, total, extra = compare_(plain(p, bgr=False), f)
                 r["same"], r["total"], r["extra"] = r.get("same", 0) + same, r.get("total", 0) + total, r.get("extra", 0) + extra
             times, work, end = [], time.process_time(), time.perf_counter() + job["seconds"]
             while time.perf_counter() < end or len(times) < 5:
@@ -200,8 +223,10 @@ def _measure(job):
 
 
 def measure(model, labels, backend, sizes, *, threads=0, seconds=1.0, wait=120) -> list[Result]:
-    """Speed and correctness of one backend, in a process of its own, so that a crash of a driver does no harm."""
-    job = dict(model=str(model), labels=list(labels), backend=backend, sizes=list(sizes), threads=threads, seconds=seconds)
+    """Speed and correctness of one backend, in a process of its own, so that a crash of a driver does no harm.
+
+    labels is None for a model for distances."""
+    job = dict(model=str(model), labels=labels and list(labels), backend=backend, sizes=list(sizes), threads=threads, seconds=seconds)
     out, error = "", ""
     try:
         done = subprocess.run(

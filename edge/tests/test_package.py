@@ -55,6 +55,26 @@ def up_the_street(start=-50, end=300, speed=1.3, accuracy=4.0):
         yield Fix(*position(2, start + speed * t), accuracy, float(t))
 
 
+FOCAL = 0.785  # of a camera that sees 65 degrees, in widths of the picture
+
+
+def person(metres, middle=0.5):
+    """The box around somebody so many metres away."""
+    high, wide = FOCAL * 1.7 / metres / 0.75, FOCAL * 0.5 / metres
+    return (0, 0.9, max(0.0, middle - wide / 2), max(0.0, 0.55 - high / 2), min(1.0, middle + wide / 2), min(1.0, 0.55 + high / 2))
+
+
+def street(metres=None, side=0.0, wide=0.5, high=1.7, camera=1.4):
+    """What a camera measures in an empty street, or with something so many metres ahead. Calculated, not drawn."""
+    y = ((numpy.arange(126) + 0.5) / 126 * 0.75 - 0.375)[:, None] / FOCAL
+    x = ((numpy.arange(168) + 0.5) / 168 - 0.5)[None, :] / FOCAL
+    out = numpy.where(y > 0, camera / numpy.maximum(y, 1e-6), 80.0).clip(0, 80) + 0 * x
+    if metres:
+        thing_ = (abs(x * metres - side) < wide / 2) & (camera - y * metres > 0) & (camera - y * metres < high)
+        out[thing_] = metres
+    return out.astype(numpy.float32)
+
+
 class Commands(unittest.TestCase):
     def test_everyday_sentences_always_work(self):
         lines = (HERE / "sentences.tsv").read_text("utf8").splitlines()
@@ -207,38 +227,75 @@ class Walking(unittest.TestCase):
 
 
 class Seeing(unittest.TestCase):
-    def drive(self, scene, session, name, start, end, seconds=4.0, fps=20):
-        """A thing 1.7 m high comes from `start` to `end` metres away."""
-        class_id, said = [t.name for t in scene.things].index(name), []
-        for i in range(int(seconds * fps)):
-            t = 1000 + i * 1000 // fps
-            metres = start + (end - start) * i / (seconds * fps)
-            high, wide = scene.focal * 1.7 / metres / 0.75, scene.focal * 0.5 / metres
-            box = (class_id, 0.9, max(0, 0.5 - wide / 2), max(0, 0.55 - high / 2), min(1, 0.5 + wide / 2), min(1, 0.55 + high / 2))
-            scene.update(t, t, session.track(t, t, [box]))
-            if say := scene.say(t):
-                said.append((metres, say))
+    def drive(self, start, end, *, names=("person",), measured=True, named=True, seconds=4.0, fps=15, **where):
+        """Something comes from `start` to `end` metres away. Returns what was said, and how far away it was then."""
+        said = []
+        with Sensation() as session, Scene(names) as scene:
+            for i in range(int(seconds * fps)):
+                t, metres = 1000 + i * 1000 // fps, start + (end - start) * i / (seconds * fps)
+                if measured:
+                    scene.depth(t, street(metres, **where))
+                scene.update(t, session.track(t, t, [person(metres)] if named else []))
+                if say := scene.say(t):
+                    said.append((metres, say, scene.ahead))
         return said
 
+    @unittest.skipIf(numpy is None, "needs numpy")
     def test_somebody_comes_closer(self):
-        with Sensation() as session, Scene(["person"]) as scene:
-            said = self.drive(scene, session, "person", 10, 1.0)
-            self.assertEqual(max(s.level for _, s in said), 3)
-            self.assertIn("Careful, person ahead!", [s.text for _, s in said])
+        said = self.drive(8, 1)
+        metres, _, ahead = next(x for x in said if x[1].text == "Careful, person ahead!")
+        self.assertAlmostEqual(ahead.metres, metres, delta=0.15 * metres)
+        self.assertAlmostEqual(ahead.seconds, (metres - 0.3) / 1.75, delta=0.8)
+        self.assertEqual((ahead.level, round(ahead.degrees)), (3, 0))
+        self.assertGreater(metres, 2, "early enough to stop")
 
-    def test_nothing_urgent_when_everything_stays(self):
-        with Sensation() as session, Scene(["person"]) as scene:
-            self.assertLess(max([s.level for _, s in self.drive(scene, session, "person", 6, 6)] or [0]), 2)
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_things_without_a_name(self):
+        """A pole is in the way, whether or not somebody has taught the camera what a pole is."""
+        said = self.drive(6, 0.8, named=False, wide=0.15, high=2.5)
+        self.assertIn("Careful, something ahead!", [s.text for _, s, _ in said])
+        self.assertEqual(self.drive(6, 0.8, named=False, side=1.5), [], "beside the way")
+
+    def test_nothing_urgent(self):
+        """Neither without distances, because a growing box alone proves nothing, nor if nothing comes closer."""
+        self.assertEqual(max(s.level for _, s, _ in self.drive(8, 1, measured=False)), 1)
+        if numpy:
+            self.assertLess(max((s.level for _, s, _ in self.drive(4, 4)), default=0), 2)
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_nobody_knows(self):
+        with Scene() as scene:
+            self.assertIsNone(scene.ahead)
+            scene.depth(0, street())
+            scene.update(0, [])
+            self.assertEqual((scene.ahead.level, scene.ahead.metres), (0, None))
+            self.assertNotIn("ground", scene.describe())
+            for wall in (numpy.full((126, 168), 1.2), numpy.zeros((126, 168)), numpy.full((126, 168), numpy.nan)):
+                scene.reset()
+                scene.depth(1, wall)
+                scene.update(1, [])
+                self.assertIsNone(scene.ahead, "without a street nobody knows what is ahead")
+                self.assertTrue(scene.describe().endswith("I do not see the ground."))
+            for wrong in (street()[None], street()[:4, :4]):
+                with self.assertRaises(ValueError):
+                    scene.depth(2, wrong)
+            with self.assertRaises(ValueError):
+                scene.depth(1, street())
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_view(self):
+        self.assertFalse(sensation.view(numpy.random.default_rng(2).integers(0, 255, (48, 64, 3), numpy.uint8)).blind)
+        self.assertTrue(sensation.view(numpy.zeros((48, 64, 3), numpy.uint8)).blind)
 
     def test_a_street_is_full_of_doors(self):
         """A door is said when it is in the way or looked for, stairs always, and a curb only when somebody asks."""
 
         def told(name, middle, metres, wanted=None):
             with Sensation() as session, Scene([name]) as scene:
-                high, wide, said = scene.focal * 2.0 / metres / 0.75, scene.focal * 0.9 / metres, []
+                high, wide, said = FOCAL * 2.0 / metres / 0.75, FOCAL * 0.9 / metres, []
                 self.assertTrue(scene.look_for(wanted))
                 for t in range(0, 3000, 50):
-                    scene.update(t, t, session.track(t, t, [(0, 0.9, middle - wide / 2, 0.5 - high / 2, middle + wide / 2, 0.5 + high / 2)]))
+                    scene.update(t, session.track(t, t, [(0, 0.9, middle - wide / 2, 0.5 - high / 2, middle + wide / 2, 0.5 + high / 2)]))
                     said.append(scene.say(t))
                 return next((s.text for s in said if s), None), scene.describe()
 
@@ -251,12 +308,12 @@ class Seeing(unittest.TestCase):
     def test_words(self):
         self.assertEqual([thing(x).name for x in ("Sports Car", "Dinning Table", "traffic_light", "Leather Shoes", "Zebra")], ["car", "table", "traffic light", "shoes", "zebra"])
         with Sensation() as session, Scene(["Sneakers", "Person"]) as scene:
-            scene.update(1, 0, session.track(1, 0, [(0, 0.9, 0.4, 0.8, 0.5, 0.9), (1, 0.9, 0.3, 0.2, 0.6, 0.9)]))
+            scene.update(1, session.track(1, 0, [(0, 0.9, 0.4, 0.8, 0.5, 0.9), (1, 0.9, 0.3, 0.2, 0.6, 0.9)]))
             self.assertNotIn("shoe", scene.describe())
             self.assertTrue(scene.look_for("shoes"))
             self.assertIn("Shoes", scene.describe())
             self.assertFalse(scene.look_for("unicorn"))
-            scene.update(20, 10, session.track(20, 10, []))
+            scene.update(20, session.track(20, 10, []))
             self.assertIn("does not mean that the way is free", scene.describe())
 
 
@@ -308,6 +365,39 @@ class Setup(unittest.TestCase):
         slow = {k: (v[0] * 5, 20) for k, v in fast.items()} | {("nano", w, s): (s / 8, 20) for w in ("openvino", "cpu") for s in (640, 512, 416)}
         got = install.choose([small, nano], fake(slow), ["openvino", "cpu"], say=lambda t: None)
         self.assertEqual((got.detector, got.size), ("nano", 416))
+
+    def test_the_way_of_measuring_distances(self):
+        def choose(**ms):
+            asked, said = [], []
+
+            def measure(way):
+                asked.append(way)
+                t = ms[way]
+                return Result(way, 252, error="no driver") if t is None else Result(way, 252, ok=t > 0, ms=abs(t), same=100 if t > 0 else 3, total=100)
+
+            best = install.fastest(measure, list(ms), said.append)
+            return best and best.backend, asked, " ".join(said)
+
+        self.assertEqual(choose(nvidia=6, webgpu=5)[:2], ("nvidia", ["nvidia"]), "fast enough, so nothing else is tried")
+        found, asked, said = choose(nvidia=None, webgpu=-4, openvino=80, cpu=70)
+        self.assertEqual((found, len(asked)), ("cpu", 4))
+        self.assertIn("webgpu: wrong results at 97 of 100 places. Not used.", said)
+        self.assertIsNone(choose(webgpu=-4)[0])
+
+    def test_the_model_for_distances_fits_its_weights(self):
+        raw = Path(install.__file__).with_name("distance.onnx").read_bytes()
+        self.assertGreater(raw.count(Path(install.DISTANCES.to).name.encode()), 100)
+        self.assertIsNone(install.open_distances(install.Config()))
+        with self.assertRaisesRegex(install.SetupError, "sensation-edge setup"):
+            install.open_distances(install.Config(distances="cpu"), FOLDER.name)
+
+    @unittest.skipIf(numpy is None, "needs numpy")
+    def test_correct_distances(self):
+        a, noise = street(5), numpy.random.default_rng(3).normal(1, 0.004, (126, 168))
+        good = lambda b: sensation.runtime.compare_distances(a, b)[0]
+        self.assertEqual((good(a), good(1.2 * a * noise)), (100, 100))
+        self.assertLess(max(good(numpy.full_like(a, 5)), good(a[::-1]), good(a * numpy.nan), good(-a), good(a[:50])), 60)
+        self.assertEqual([vision.Distances.size(*wh) for wh in ((640, 480), (1280, 720), (480, 640), (3000, 200))], [(252, 336), (252, 448), (336, 252), (252, 784)])
 
     def test_downloads(self):
         data = os.urandom(700_000)
@@ -451,6 +541,7 @@ class Speaking(unittest.TestCase):
         v.say("Bus stop on the right.", 1)
         v.say("Careful, person ahead!", 3)
         self.assertEqual(e.said[-1], "Careful, person ahead!", "a warning interrupts")
+        self.assertEqual(v.speaking, 3)
         self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
         self.assertFalse(v.say("Bakery on the left.", 1), "less important than what waits")
         self.assertEqual(len(e.said), 2)
@@ -458,7 +549,9 @@ class Speaking(unittest.TestCase):
         end = time.monotonic() + 2
         while len(e.said) < 3 and time.monotonic() < end:
             time.sleep(0.02)
-        self.assertEqual(e.said[-1], "In 20 meters: 12 steps down.")
+        self.assertEqual((e.said[-1], v.speaking), ("In 20 meters: 12 steps down.", 2))
+        e.now = False
+        self.assertEqual(v.speaking, 0)
         v.close()
 
 
@@ -516,9 +609,11 @@ class Trial(unittest.TestCase):
 
         def __call__(self, picture):
             """The first pixel says how many decimeters away somebody is."""
-            metres = picture[0, 0, 0] / 10
-            high, wide = 0.785 * 1.7 / metres / 0.75, 0.785 * 0.5 / metres
-            return [(0, 0.9, 0.5 - wide / 2, max(0.0, 0.55 - high / 2), 0.5 + wide / 2, min(1.0, 0.55 + high / 2))] if metres < 9 else []
+            return [person(picture[0, 0, 0] / 10)] if picture[0, 0, 0] < 90 else []
+
+    @staticmethod
+    def measure(picture):
+        return street(picture[0, 0, 0] / 10 if picture[0, 0, 0] < 90 else None)
 
     def walk(self):
         """Somebody comes from 8 m to 1 m, between second 2 and second 6."""
@@ -529,7 +624,7 @@ class Trial(unittest.TestCase):
             yield t, picture
 
     def test_marks_and_warnings(self):
-        heard, took = trial.replay(self.walk(), self.Detector(), latency=40)
+        heard, took = trial.replay(self.walk(), self.Detector(), self.measure, latency=40)
         self.assertEqual(set(took), {40})
         warnings = [h for h in heard if h.level == 3]
         self.assertTrue(warnings and all(h.name == "person" and 3 < h.seconds < 6.2 for h in warnings), heard)
@@ -540,9 +635,13 @@ class Trial(unittest.TestCase):
         bad = trial.compare([trial.Mark(1.5, "pole"), trial.Mark(6.0, "pole")], heard, 0.2)
         self.assertEqual((bad["announced"], bad["other"], [m.seconds for m in bad["missed"]], len(bad["wrong"])), (0, 1, [1.5], len(warnings) - 1))
         self.assertIn("Missed: 0:01.5 pole.", trial.sentences(bad))
-        # A computer that needs half a second for a picture warns later.
-        slow = trial.compare([trial.Mark(6.0, "person")], trial.replay(self.walk(), self.Detector(), latency=500)[0], 0.2)
+        # A computer that needs half a second for a picture warns later, and one that measures no distances never warns.
+        slow = trial.compare([trial.Mark(6.0, "person")], trial.replay(self.walk(), self.Detector(), self.measure, latency=500)[0], 0.2)
         self.assertLess(slow["lead"][0] if slow["lead"] else 0, good["lead"][0])
+        self.assertLess(max(h.level for h in trial.replay(self.walk(), self.Detector(), latency=40)[0]), 2)
+        # It was in the way, but nobody had a name for it.
+        nameless = trial.compare([trial.Mark(5.0, "pole")], [trial.Heard(4.0, 3, "Careful, something ahead!", "")], 0.2)
+        self.assertEqual((nameless["announced"], nameless["warned"]), (1, 1))
 
     def test_warning_all_the_time_is_no_success(self):
         heard = [trial.Heard(t, 3, "Careful, person ahead!", "person") for t in range(1, 60)]
@@ -577,8 +676,9 @@ class Together(unittest.TestCase):
             return self.boxes
 
     def make(self, **more):
-        self.events, self.detector, self.pictures = [], self.Detector(), Pictures()
-        return Navigator(camera=self.pictures, detector=self.detector, config=install.Config(), on_event=self.events.append, fps=30, **more)
+        self.events, self.detector, self.pictures, self.measured = [], self.Detector(), Pictures(), street()
+        more = dict(detector=self.detector, distances=lambda picture: self.measured) | more
+        return Navigator(camera=self.pictures, config=install.Config(), on_event=self.events.append, fps=30, **more)
 
     def wait(self, test, seconds=6.0):
         end = time.monotonic() + seconds
@@ -591,22 +691,22 @@ class Together(unittest.TestCase):
 
     def test_warning_answers_and_problems(self):
         rng = numpy.random.default_rng(1)
-        street = numpy.kron(rng.integers(0, 255, (24, 32, 3), numpy.uint8), numpy.ones((20, 20, 1), numpy.uint8))
+        picture = numpy.kron(rng.integers(0, 255, (24, 32, 3), numpy.uint8), numpy.ones((20, 20, 1), numpy.uint8))
         with self.make(map=MAP) as nav:
             for i in range(70):  # somebody comes from 8 m to 1 m in 2.3 seconds
                 metres = 8 - 7 * i / 70
-                high, wide = 0.785 * 1.7 / metres / 0.75, 0.785 * 0.5 / metres
-                self.detector.boxes = [(0, 0.9, 0.5 - wide / 2, max(0.0, 0.55 - high / 2), 0.5 + wide / 2, min(1.0, 0.55 + high / 2))]
-                self.pictures.put(street, now_ms())
+                self.detector.boxes, self.measured = [person(metres)], street(metres)
+                self.pictures.put(picture, now_ms())
                 time.sleep(0.033)
             warning = self.wait(lambda e: e.level == 3)
             self.assertEqual((warning.kind, warning.text), ("camera", "Careful, person ahead!"))
             self.assertTrue(warning.pattern)
+            self.assertAlmostEqual(warning.degrees, 0, delta=3)
             self.assertLess(nav.state()["latency_p95_ms"], 150)
 
-            self.detector.boxes = [(1, 0.9, 0.7, 0.2, 0.9, 0.9)]
+            self.detector.boxes, self.measured = [(1, 0.9, 0.7, 0.2, 0.9, 0.9)], street()
             for _ in range(4):
-                self.pictures.put(street, now_ms())
+                self.pictures.put(picture, now_ms())
                 time.sleep(0.05)
             self.assertIn("Door", nav.ask("What is in front of me?").text)
             self.assertIn("looking for the door", nav.ask("Finde die Tür").text)
@@ -614,13 +714,13 @@ class Together(unittest.TestCase):
             self.assertIn("no position", nav.ask("Take me to the bakery").text)
 
             for _ in range(60):  # a hand on the lens is not an empty street
-                self.pictures.put(numpy.zeros_like(street), now_ms())
+                self.pictures.put(numpy.zeros_like(picture), now_ms())
                 time.sleep(0.04)
             self.wait(lambda e: "dark or covered" in e.text)
-            self.pictures.put(street, now_ms())
+            self.pictures.put(picture, now_ms())
             self.wait(lambda e: "sees again" in e.text)
             self.wait(lambda e: e.kind == "problem" and "no pictures" in e.text)
-            self.pictures.put(street, now_ms())
+            self.pictures.put(picture, now_ms())
             self.wait(lambda e: "works again" in e.text)
 
             for f in up_the_street(end=85):
@@ -633,22 +733,31 @@ class Together(unittest.TestCase):
             self.assertEqual((off.text, off.proposal.tool, off.proposal.status), ("", "shutdown", "confirm"))
 
     def test_a_broken_part_is_heard(self):
-        with self.make() as nav:
-            nav._detector = lambda picture: 1 / 0
-            nav._detector.names = ["person"]
-            self.pictures.put(numpy.full((480, 640, 3), 128, numpy.uint8))
-            e = self.wait(lambda e: "camera has stopped" in e.text)
-            self.assertEqual((e.kind, e.level), ("problem", 3))
+        broken = lambda picture: 1 / 0
+        broken.names = ["person"]
+        for part in (dict(detector=broken), dict(distances=broken)):
+            with self.make(**part):
+                self.pictures.put(numpy.full((480, 640, 3), 128, numpy.uint8))
+                e = self.wait(lambda e: "camera has stopped" in e.text)
+                self.assertEqual((e.kind, e.level), ("problem", 3))
 
-    def test_view(self):
-        rng = numpy.random.default_rng(2)
-        wide = numpy.kron(rng.integers(0, 255, (24, 40, 3), numpy.uint8), numpy.ones((20, 20, 1), numpy.uint8))
-        with Scene(["person"]) as scene:
-            scene.picture(0, wide[:, 0:640])
-            view = scene.picture(100, wide[:, 20:660])
-            self.assertFalse(view.blind)
-            self.assertAlmostEqual(view.shift[0], -20 / 640 / 0.1, delta=0.05)
-            self.assertTrue(scene.picture(200, numpy.zeros((480, 640, 3), numpy.uint8)).blind)
+    def test_silence_must_not_sound_like_safety(self):
+        """Without distances, and if no ground is visible for some time, somebody has to know that no warnings come."""
+        picture = numpy.random.default_rng(4).integers(0, 255, (48, 64, 3), numpy.uint8)
+        with self.make(distances=False) as nav:
+            e = self.wait(lambda e: "does not warn you" in e.text)
+            self.assertEqual((e.kind, e.level, nav.state()["warns"]), ("status", 2, False))
+        with self.make() as nav:
+            self.measured = numpy.full((126, 168), 1.5)  # a wall, or the sky
+            end = time.monotonic() + 6
+            while time.monotonic() < end and not any("cannot warn you" in e.text for e in self.events):
+                self.pictures.put(picture, now_ms())
+                time.sleep(0.04)
+            self.assertEqual(self.wait(lambda e: "do not see the ground" in e.text).level, 2)
+            self.measured = street()
+            self.pictures.put(picture, now_ms())
+            self.wait(lambda e: "see the ground again" in e.text)
+            self.assertEqual((nav.state()["warns"], len([e for e in self.events if "ground" in e.text])), (True, 2))
 
 
 def run(*args, text=None):

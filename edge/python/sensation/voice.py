@@ -136,9 +136,12 @@ class Voice:
         self._thread.start()
 
     @property
-    def speaking(self) -> bool:
+    def speaking(self) -> int:
+        """The level of the sentence that is being spoken or comes next, 0 for silence."""
         with self._lock:
-            return self._engine.busy()
+            if not self._engine.busy():
+                return 0
+            return max(self._level, self._waiting[1] if self._waiting else 0)
 
     def say(self, text: str, level=1) -> bool:
         """Speaks now, or as soon as the current sentence is over. False if something more important is waiting already."""

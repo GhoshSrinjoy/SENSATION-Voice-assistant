@@ -40,4 +40,4 @@ packages = ["sensation"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-sensation = ["labels/*.txt", "crossing.bin", "py.typed"]
+sensation = ["labels/*.txt", "crossing.bin", "distance.onnx", "py.typed"]

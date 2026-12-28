@@ -4,8 +4,8 @@ use crate::map::Map;
 use crate::place::{Fix, Receiver};
 use crate::places::Goal;
 use crate::prepare::{Picture, Prepare};
-use crate::scene::{Class, Group, Scene, Seen};
-use crate::sight::{Sight, View};
+use crate::scene::{Ahead, Class, Group, Scene, Seen};
+use crate::sight::View;
 use crate::{Detection, FrameError, MAX_BOXES, Session, Track};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -559,16 +559,14 @@ pub unsafe extern "C" fn sensation_gpx(
 
 pub struct SceneHandle {
     scene: Scene,
-    sight: Sight,
     text: String,
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sensation_scene_open(view_degrees: f32, aspect: f32) -> *mut SceneHandle {
-    Scene::new(view_degrees, aspect).map_or(ptr::null_mut(), |scene| {
+pub extern "C" fn sensation_scene_open(view_degrees: f32, aspect: f32, camera_m: f32, street: f32) -> *mut SceneHandle {
+    Scene::new(view_degrees, aspect, camera_m, street).map_or(ptr::null_mut(), |scene| {
         Box::into_raw(Box::new(SceneHandle {
             scene,
-            sight: Sight::default(),
             text: String::new(),
         }))
     })
@@ -587,7 +585,6 @@ pub unsafe extern "C" fn sensation_scene_close(h: *mut SceneHandle) {
 pub unsafe extern "C" fn sensation_scene_reset(h: *mut SceneHandle) {
     if let Some(h) = unsafe { h.as_mut() } {
         h.scene.reset();
-        h.sight.reset();
     }
 }
 /// # Safety
@@ -627,12 +624,9 @@ pub unsafe extern "C" fn sensation_scene_class(
     })
 }
 /// # Safety
-/// Pass an exclusive live scene, len readable bytes and one writable view.
+/// Pass len readable bytes and one writable view.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn sensation_scene_picture(
-    h: *mut SceneHandle,
-    captured_ms: u64,
+pub unsafe extern "C" fn sensation_view(
     pixels: *const u8,
     len: usize,
     width: u32,
@@ -642,23 +636,12 @@ pub unsafe extern "C" fn sensation_scene_picture(
     out: *mut View,
 ) -> i32 {
     checked(|| {
-        let Some(h) = (unsafe { h.as_mut() }) else {
-            return -1;
-        };
         if pixels.is_null() || out.is_null() {
             return -1;
         }
         let pixels = unsafe { slice::from_raw_parts(pixels, len) };
         let size = |v: u32| v as usize;
-        let view = h.sight.picture(
-            captured_ms,
-            pixels,
-            size(width),
-            size(height),
-            size(stride),
-            size(channels),
-        );
-        match view {
+        match View::of(pixels, size(width), size(height), size(stride), size(channels)) {
             Some(v) => {
                 unsafe { out.write(v) };
                 0
@@ -668,15 +651,50 @@ pub unsafe extern "C" fn sensation_scene_picture(
     })
 }
 /// # Safety
+/// Pass an exclusive live scene and len readable numbers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_scene_depth(
+    h: *mut SceneHandle,
+    captured_ms: u64,
+    depth: *const f32,
+    len: usize,
+    width: u32,
+    height: u32,
+) -> i32 {
+    checked(|| {
+        let Some(h) = (unsafe { h.as_mut() }) else {
+            return -1;
+        };
+        if depth.is_null() || len > 1 << 24 {
+            return -1;
+        }
+        let depth = unsafe { slice::from_raw_parts(depth, len) };
+        if h.scene.depth(captured_ms, depth, width as usize, height as usize) { 0 } else { -1 }
+    })
+}
+/// # Safety
+/// Pass a live scene and one writable result.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_scene_ahead(h: *const SceneHandle, out: *mut Ahead) -> i32 {
+    checked(|| {
+        let Some(h) = (unsafe { h.as_ref() }) else {
+            return -1;
+        };
+        if out.is_null() {
+            return -1;
+        }
+        unsafe { out.write(h.scene.ahead()) };
+        0
+    })
+}
+/// # Safety
 /// Pass an exclusive live scene, len readable tracks and a separate output with room for len entries.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sensation_scene_update(
     h: *mut SceneHandle,
     now: u64,
-    captured: u64,
     tracks: *const Track,
     len: usize,
-    shift: f32,
     out: *mut Seen,
 ) -> i32 {
     checked(|| {
@@ -691,7 +709,7 @@ pub unsafe extern "C" fn sensation_scene_update(
         } else {
             unsafe { slice::from_raw_parts(tracks, len) }
         };
-        let seen = h.scene.update(now, captured, tracks, shift);
+        let seen = h.scene.update(now, tracks);
         if !seen.is_empty() {
             unsafe { ptr::copy_nonoverlapping(seen.as_ptr(), out, seen.len()) }
         }
@@ -718,7 +736,7 @@ pub unsafe extern "C" fn sensation_scene_say(
         let Some(h) = (unsafe { h.as_mut() }) else {
             return -1;
         };
-        match h.scene.say(now, speaking != 0) {
+        match h.scene.say(now, speaking.max(0) as u32) {
             Some(s) => {
                 h.text = s.text;
                 s.level as i32

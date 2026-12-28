@@ -98,7 +98,7 @@ def run(args):
             elif e.level or e.kind == "problem":
                 _say(e.text)
 
-    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, calm=args.calm, no_steps=args.no_steps)
+    nav = Navigator(camera=camera, gps=gps, map=path, config=config, voice=voice, on_event=show, fps=args.fps, view_degrees=args.view, camera_metres=args.height, calm=args.calm, no_steps=args.no_steps)
     if path:
         _note(f"Map: {nav.guide.region}, {nav.guide.date}. {maps.CREDIT}")
     else:
@@ -145,8 +145,6 @@ def _command(nav, line, as_json):
             nav.fix(Fix(*map(float, data["fix"])))
         if "facing" in data:
             nav.facing(float(data["facing"]))
-        if "turning" in data:
-            nav.turning(float(data["turning"]))
         return
     nav.ask(line or "What is in front of me?")
 
@@ -159,8 +157,8 @@ def look(args):
     import cv2
     import numpy
 
+    from .look import Look
     from .questions import Eye
-    from .scene import Scene
 
     try:
         picture = cv2.imdecode(numpy.fromfile(args.picture, numpy.uint8), cv2.IMREAD_COLOR)
@@ -174,16 +172,15 @@ def look(args):
             return _say(eye.ask(picture, args.question, read=args.read))
         finally:
             eye.close()
-    from .core import Sensation
-
-    detector = install.open_detector(config)
-    height, width = picture.shape[:2]
-    with Sensation() as session, Scene(detector.names, view_degrees=args.view, aspect=height / width) as scene:
-        found = detector(picture)
-        seen = scene.update(1, 0, session.track(1, 0, found))
+    eyes = Look(install.open_detector(config), install.open_distances(config), view_degrees=args.view, camera_metres=args.height)
+    try:
+        seen = eyes(0, picture, lambda: 0)
+        ahead = eyes.scene.ahead
         if args.json:
-            return _say(json.dumps([dict(asdict(s), box=f[2:], confidence=round(f[1], 3)) for s, f in zip(seen, found)]))
-        _say(scene.describe())
+            return _say(json.dumps(dict(seen=[asdict(s) for s in seen], ahead=ahead and asdict(ahead))))
+        _say(eyes.scene.describe())
+    finally:
+        eyes.close()
 
 
 def walk(args):
@@ -279,19 +276,24 @@ def ask(args):
 
 def bench(args):
     """How fast is this setup, from the picture to its boxes?"""
-    from . import runtime
+    from . import runtime, vision
 
     config = install.Config.load()
     there = install.model_of(config.detector) if config and config.detector else None
     if there is None:
         raise install.SetupError("The camera is not set up. Please run: sensation-edge setup")
-    for r in runtime.measure(*there, config.backend, [config.size], threads=config.threads, seconds=args.seconds):
+    jobs = [(config.detector, *there, config.backend, config.size, "things found")]
+    if config.distances:
+        model = (install.home() / install.DISTANCES.to).with_name("distance.onnx")
+        jobs.append(("distances", model, None, config.distances, vision.Distances.SHORT, "places measured"))
+    for name, model, labels, backend, size, what in jobs:
+        r = runtime.measure(model, labels, backend, [size], threads=config.threads, seconds=args.seconds)[0]
         if args.json:
-            _say(json.dumps(runtime.as_dict(r)))
+            _say(json.dumps(dict(model=name, **runtime.as_dict(r))))
         elif r.error:
-            _say(r.error)
+            _say(f"{name}: {r.error}")
         else:
-            _say(f"{config.detector} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} things found as they should be.")
+            _say(f"{name} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} {what} as they should be.")
 
 
 def validate(args):
@@ -314,7 +316,8 @@ def validate(args):
         for end, picture in trial.video(args.video):
             yield end, picture
 
-    heard, took = trial.replay(pictures(), install.open_detector(config), fps=args.fps, view_degrees=args.view, latency=args.latency)
+    models = install.open_detector(config), install.open_distances(config)
+    heard, took = trial.replay(pictures(), *models, fps=args.fps, view_degrees=args.view, camera_metres=args.height, latency=args.latency)
     if not took:
         raise install.SetupError(f"I cannot read pictures from {args.video}.")
     result = trial.compare(marks, heard, end / 60_000)
@@ -334,6 +337,10 @@ def main(argv=None):
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="command", metavar="command")
 
+    def carried(q):
+        q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+        q.add_argument("--height", type=float, default=1.4, metavar="M", help="how many metres the camera is above the ground, 1.4 on the chest")
+
     def add(name, work, text, *, as_json=True):
         q = sub.add_parser(name, help=text, description=text)
         q.set_defaults(work=work)
@@ -349,7 +356,7 @@ def main(argv=None):
     q.add_argument("--rate", type=int, default=2, help="speed of the voice from -10 to 10")
     q.add_argument("--calm", action="store_true", help="the camera only says what is important")
     q.add_argument("--fps", type=int, default=12, help="most pictures in a second")
-    q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+    carried(q)
     q.add_argument("--no-steps", action="store_true", help="plan ways without steps if there are any")
     q.add_argument("--stay", action="store_true", help="go on when the input ends, for example as a service")
     add("check", check, "what is this computer, and which level fits? Changes nothing")
@@ -365,7 +372,7 @@ def main(argv=None):
     q.add_argument("picture")
     q.add_argument("question", nargs="?", help="a question about it, needs the level full")
     q.add_argument("--read", action="store_true", help="read its text, needs the level full")
-    q.add_argument("--view", type=float, default=65.0, help="how many degrees the picture shows from left to right")
+    carried(q)
     q = add("walk", walk, "what would the map have said on a recorded walk?")
     q.add_argument("map")
     q.add_argument("walk", help="recording.gpx")
@@ -375,7 +382,7 @@ def main(argv=None):
     q.add_argument("--all", action="store_true", help="show all sentences too")
     q.add_argument("--latency", type=float, metavar="MS", help="as if a picture took so many milliseconds, for example on a phone")
     q.add_argument("--fps", type=int, default=12, help="most pictures in a second")
-    q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+    carried(q)
     q = add("way", way, "the way to a place, to look at it before the walk")
     q.add_argument("to", nargs="+", help="a kind of place, a name or an address")
     q.add_argument("--from", dest="start", metavar="LAT,LON", help="where to start. Without it, the receiver is asked")

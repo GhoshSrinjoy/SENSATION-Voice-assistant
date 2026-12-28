@@ -19,8 +19,9 @@ from pathlib import Path
 from . import install, walk
 from .camera import Camera, Pictures, now_ms
 from .core import Proposal, Sensation
+from .look import Look
 from .questions import Eye
-from .scene import THINGS, Scene, thing
+from .scene import THINGS, thing, view
 from .voice import Voice
 
 # Milliseconds on, off, on, ... for a phone or a vibrating belt.
@@ -34,6 +35,8 @@ HELP = (
 )
 NO_MAP = "I have no map. Load one with: sensation-edge map, and the name of your region."
 NO_POSITION = "I have no position yet."
+NO_WARNINGS = "The camera names things, but it does not warn you. For that it needs distances, see sensation-edge setup."
+NO_GROUND = "I do not see the ground, so I cannot warn you. Point the camera a little lower."
 
 
 @dataclass(frozen=True)
@@ -118,29 +121,32 @@ class SavedPlaces:
 class Navigator:
     """Runs camera, positions and voice on threads of their own. Everything that it says arrives as an Event."""
 
-    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, voice=None, on_event=None, fps=12, view_degrees=65.0, calm=False, eye=None, places=None, no_steps=False):  # fmt: skip
+    def __init__(self, *, camera=None, gps=None, map=None, config=None, detector=None, distances=None, voice=None, on_event=None, fps=12, view_degrees=65.0, camera_metres=1.4, calm=False, eye=None, places=None, no_steps=False):  # fmt: skip
         """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
         detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
+        distances: anything that takes a picture and returns its distances in the form (height, width), in any unit.
+        None takes what the setup has installed. Without distances the camera names things and never warns.
+        view_degrees: what the camera sees from left to right. camera_metres: how high it is above the ground.
         voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera.
         places: the file for named places, usually places.json in the data folder.
         no_steps: plan ways without steps if there are any."""
         self.config = config or install.Config.load() or install.Config()
         self.guide = walk.Guide(map) if map else None
-        self.session, self.scene, self._scene_form = Sensation(), None, None
-        self._view, self._calm, self._fps = view_degrees, calm, max(1, min(30, fps))
+        self.session, self._eyes = Sensation(), None
+        self._view, self._height, self._calm, self._fps = view_degrees, camera_metres, calm, max(1, min(30, fps))
         self.pictures = camera if camera is None or isinstance(camera, Pictures) else Camera(camera)
-        self._detector = detector
+        self._detector, self._distances = detector, distances
         self._places = walk.positions(gps) if isinstance(gps, str) else gps
         self.voice, self._on_event = voice or Voice(), on_event
         self.eye = eye or (Eye(install.home() / "models/eye", max(2, self.config.threads)) if self.config.questions else None)
         self._events, self._lock = queue.Queue(maxsize=1000), threading.RLock()
         self._stop, self._threads = threading.Event(), []
-        self._said, self._guiding, self._yaw, self._last_fix = "", True, None, None
+        self._said, self._guiding, self._last_fix = "", True, None
         self.places = SavedPlaces(places or install.home() / "places.json")
         self._fix, self._start, self._found, self._no_steps = None, None, None, no_steps
         self._shot, self._wanted, self._late = None, None, False
         self.latency = deque(maxlen=200)  # milliseconds from the picture to its sentence
-        self.looked, self.dropped = 0, 0
+        self.looked = 0
 
     # ---- life ----
 
@@ -158,7 +164,7 @@ class Navigator:
             self.pictures.close()
         for t in self._threads:
             t.join(5)
-        for x in (self._places, self.guide, self.scene, self.session, self.voice, self.eye):
+        for x in (self._places, self.guide, self._eyes, self.session, self.voice, self.eye):
             if x is not None:
                 x.close()
 
@@ -240,10 +246,6 @@ class Navigator:
             if self.guide is not None:
                 self.guide.facing(degrees)
 
-    def turning(self, radians_per_second: float):
-        """The gyroscope of the device, turning to the right is positive. Better than guessing it from the picture."""
-        self._yaw = (time.monotonic(), radians_per_second)
-
     def _walk(self):
         told, start = False, time.monotonic()
         while not self._stop.is_set():
@@ -264,10 +266,22 @@ class Navigator:
 
     _seen = ()
 
+    @property
+    def scene(self):
+        """What the camera sees now, or None as long as there was no picture."""
+        return self._eyes.scene if self._eyes else None
+
     def _look(self):
         if self._detector is None:
             self._detector = install.open_detector(self.config)
-        last, silent, blind, told = -1, time.monotonic(), None, ""
+        if self._distances is None:
+            self._distances = install.open_distances(self.config)
+        with self._lock:
+            self._eyes = Look(self._detector, self._distances or None, view_degrees=self._view, camera_metres=self._height, session=self.session)
+            self._eyes.look_for(self._wanted)
+        if not self._distances:
+            self._emit(Event("status", NO_WARNINGS, 2))
+        last, silent, blind, lost, told = -1, time.monotonic(), None, None, ""
         step = 1 / self._fps
         while not self._stop.is_set():
             begin = time.monotonic()
@@ -287,63 +301,47 @@ class Navigator:
                 told = ""
                 self._emit(Event("status", "The camera works again.", 2))
             last, picture = shot
-            view = self._one(last, picture)
+            shows = view(picture)
+            self._one(last, picture)
             # A finger on the lens for a moment is nothing. Two seconds are.
-            if view is not None and view.blind:
+            if shows.blind:
                 blind = blind or time.monotonic()
                 if blind > 0 and time.monotonic() - blind > 2:
                     self._emit(Event("problem", "The camera sees nothing. It is dark or covered.", 3, pattern=PATTERNS[3]))
                     blind = -1.0
-            elif blind is not None and view is not None:
+            elif blind is not None:
                 if blind < 0:
                     self._emit(Event("status", "The camera sees again.", 2))
                 blind = None
+            # Without the ground nobody knows how far away anything is, and silence must not sound like safety.
+            if not self._distances or shows.blind or self._eyes.knows_the_way:
+                if lost is not None and lost < 0 and not shows.blind:
+                    self._emit(Event("status", "I see the ground again."))
+                lost = None
+            elif lost is None:
+                lost = time.monotonic()
+            elif lost > 0 and time.monotonic() - lost > 4:
+                self._emit(Event("problem", NO_GROUND, 2, pattern=PATTERNS[2]))
+                lost = -1.0
             self._stop.wait(max(0.0, step - (time.monotonic() - begin)))
 
     def _one(self, captured, picture):
-        """One picture: find, follow, judge, and say what is worth it."""
-        height, width = picture.shape[:2]
-        if self._scene_form != (height, width):
-            scene = Scene(self._detector.names, view_degrees=self._view, aspect=height / width)
-            if self._wanted:
-                scene.look_for(self._wanted)
-            with self._lock:
-                old, self.scene, self._scene_form = self.scene, scene, (height, width)
-                self.session.reset()
-            if old is not None:
-                old.close()
-        view = self.scene.picture(captured, picture)
-        boxes = self._detector(picture)
-        now = now_ms()
-        self._shot = picture
-        try:
-            tracks = self.session.track(now, captured, boxes)
-        except ValueError:
-            self.dropped += 1  # older than the limit, so it says nothing about now
-            self._keep_pace(now - captured)
-            return view
-        shift = view.shift[0] if view.shift else 0.0
-        turning = self._yaw[1] if self._yaw and time.monotonic() - self._yaw[0] < 0.3 else None
-        seen = self.scene.update(now, captured, tracks, shift=shift, yaw_rate=turning)
-        self._seen = seen
-        say = self.scene.say(now, speaking=self.voice.speaking)
-        self.latency.append(now_ms() - captured)
+        """One picture: measure, find, follow, and say what is worth it."""
+        self._seen = self._eyes(captured, picture)
+        self._shot, now = picture, now_ms()
+        say = self._eyes.say(now, speaking=self.voice.speaking)
+        self.latency.append(now - captured)
         self.looked += 1
-        self._keep_pace(now - captured)
+        if self.looked in (5, 20) or self.looked % 50 == 0:
+            self._watch_the_time()
         if say is not None and (say.level > 1 or not self._calm or self._wanted):
-            first = max(seen, key=lambda s: s.level, default=None)
-            self._emit(Event("camera", say.text, say.level, round(first.degrees, 1) if first else None, PATTERNS[say.level]))
-        return view
+            ahead = self.scene.ahead if say.level > 1 else max(self._seen, key=lambda s: s.level, default=None)
+            self._emit(Event("camera", say.text, say.level, round(ahead.degrees, 1) if ahead else None, PATTERNS[say.level]))
 
-    def _keep_pace(self, age):
-        """Slow computers get longer limits for the age of a picture, instead of throwing all of them away.
-        If it becomes much slower than it was, for example because it is hot, that is said."""
-        n = self.looked + self.dropped
-        if n not in (5, 20) and n % 50:
-            return
-        typical = statistics.median(list(self.latency)[-50:]) if self.latency else age
-        self.session.pace(int(max(typical, 1000 / self._fps, age if not self.latency else 0)))
-        late = typical > max(400, 4 * self.config.ms)
+    def _watch_the_time(self):
+        """If the camera becomes much slower than it was, for example because the computer is hot, that is said."""
+        typical = statistics.median(list(self.latency)[-50:])
+        late = typical > max(400, 4 * (self.config.ms + self.config.distance_ms))
         if late and not self._late:
             self._emit(Event("problem", f"The camera is slow now. Warnings come {typical / 1000:.1f} seconds late.", 2, pattern=PATTERNS[2]))
         elif self._late and not late:
@@ -444,8 +442,8 @@ class Navigator:
     def _look_for(self, name):
         with self._lock:
             self._wanted = name
-            if self.scene is not None:
-                self.scene.look_for(name)
+            if self._eyes is not None:
+                self._eyes.look_for(name)
 
     def _camera_name(self, words) -> str | None:
         """What the camera calls this thing, if it can find it."""
@@ -550,7 +548,8 @@ class Navigator:
         ages = sorted(self.latency)
         return dict(
             pictures=self.looked,
-            too_old=self.dropped,
+            too_old=self._eyes.dropped if self._eyes else 0,
+            warns=bool(self._distances),
             latency_ms=round(ages[len(ages) // 2]) if ages else None,
             latency_p95_ms=round(ages[len(ages) * 95 // 100]) if ages else None,
             position=self._last_fix is not None and time.monotonic() - self._last_fix < 5,

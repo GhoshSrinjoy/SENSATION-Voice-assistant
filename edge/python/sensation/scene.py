@@ -118,9 +118,8 @@ class Seen:
     """One thing in the newest picture.
 
     level: 0 nothing special, 1 worth knowing, 2 comes closer, 3 contact is near.
-    degrees: 0 is straight ahead, negative is left. metres is estimated from the usual size.
-    seconds is the time until contact if everything goes on like this, aside how far to the right it passes then.
-    The last three are None if they are unknown."""
+    degrees: 0 is straight ahead, negative is left. metres is measured if there are distances, else estimated from the
+    usual size. seconds is the time until contact. Both are None if they are unknown."""
 
     id: int
     name: str
@@ -128,14 +127,28 @@ class Seen:
     degrees: float
     metres: float | None
     seconds: float | None
-    aside: float | None
+
+
+@dataclass(frozen=True)
+class Ahead:
+    """The most urgent thing in the way, measured with distances.
+
+    metres is None if nothing is within twelve metres, seconds is None unless it comes closer. id is the track that it
+    belongs to, or 0 if nobody has a name for it. x and y tell where it is in the picture, from 0 to 1."""
+
+    id: int
+    level: int
+    degrees: float
+    metres: float | None
+    seconds: float | None
+    x: float
+    y: float
 
 
 @dataclass(frozen=True)
 class View:
-    """shift is how fast the picture moves right and down because the camera turns, in picture sizes per second."""
+    """Average brightness of a picture from 0 to 1, and its differences."""
 
-    shift: tuple[float, float] | None
     light: float
     contrast: float
 
@@ -143,6 +156,17 @@ class View:
     def blind(self) -> bool:
         """The lens is dark or covered. That must not be taken for an empty street."""
         return self.light < 0.03 or self.contrast < 0.012
+
+
+def view(picture) -> View:
+    """Does this picture show anything? About 0.1 ms."""
+    address, size, width, height, stride, channels, hold = n.pixels(picture)
+    out = n.View()
+    code = n.view(address, size, width, height, stride, channels, out)
+    del hold
+    if code != 0:
+        raise ValueError("The picture is too small or has a wrong form")
+    return View(out.light, out.contrast)
 
 
 @dataclass(frozen=True)
@@ -157,14 +181,15 @@ class Scene(Handle):
     """Turns tracks into sentences. It never says that a way is free, because no camera and no model can know that.
 
     labels are the names of the detector in the order of its class numbers. view_degrees is what the camera sees from
-    left to right: about 65 for most phones and laptops. aspect is the height of a picture divided by its width."""
+    left to right: about 65 for most phones and laptops. aspect is the height of a picture divided by its width.
+    camera_metres is how high the camera is above the street. street is what your distances usually say about a level street
+    one picture height below the horizon, see vision.Distances.STREET. It keeps a wall from being taken for the street."""
 
-    def __init__(self, labels=(), *, view_degrees=65.0, aspect=0.75):
-        handle = n.scene_open(view_degrees, aspect)
+    def __init__(self, labels=(), *, view_degrees=65.0, aspect=0.75, camera_metres=1.4, street=None):
+        handle = n.scene_open(view_degrees, aspect, camera_metres, street or 0.0)
         if not handle:
-            raise ValueError("view_degrees must be from 20 to 150 and aspect from 0.2 to 4")
+            raise ValueError("view_degrees must be from 20 to 150, aspect from 0.2 to 4 and camera_metres from 0.3 to 3")
         self._own(handle, n.scene_close)
-        self.focal = 0.5 / math.tan(math.radians(view_degrees) / 2)
         self.things = [t if isinstance(t, Thing) else thing(t) for t in labels]
         for i, t in enumerate(self.things):
             name = t.name.encode()
@@ -179,22 +204,33 @@ class Scene(Handle):
         with self._lock:
             n.scene_reset(self._active())
 
-    def picture(self, captured_ms: int, picture) -> View:
-        """Compares a picture with the one before: did the camera turn, does it see anything? About 0.1 ms."""
-        address, size, width, height, stride, channels, hold = n.pixels(picture)
-        out = n.View()
-        with self._lock:
-            code = n.scene_picture(self._active(), captured_ms, address, size, width, height, stride, channels, out)
-        del hold
-        if code != 0:
-            raise ValueError("The picture is too small or has a wrong form")
-        return View(tuple(out.shift) if out.known else None, out.light, out.contrast)
+    def depth(self, captured_ms: int, distances):
+        """Takes a picture of distances: numbers in the form (height, width), in any unit, from a model or a sensor.
 
-    def update(self, now_ms: int, captured_ms: int, tracks: list[Track], *, shift=0.0, yaw_rate=None) -> list[Seen]:
-        """Takes the tracks of the newest picture. Give shift from View, or yaw_rate in radians per second
-        to the right from a gyroscope, so that a turning head does not look like a moving world."""
-        if yaw_rate is not None:
-            shift = -self.focal * yaw_rate
+        Belongs before update() for the same picture. Only distances give warnings. Without them, say() names things and
+        never gets beyond level 1. See vision.Distances for a model."""
+        import numpy
+
+        a = numpy.ascontiguousarray(distances, numpy.float32)
+        if a.ndim != 2:
+            raise ValueError("Distances have the form (height, width)")
+        with self._lock:
+            code = n.scene_depth(self._active(), captured_ms, a.ctypes.data, a.size, a.shape[1], a.shape[0])
+        if code != 0:
+            raise ValueError("The distances are too few, or not newer than the last ones")
+
+    @property
+    def ahead(self) -> Ahead | None:
+        """The most urgent thing in the way after the last update(). None if there are no distances or if no street is
+        visible: then nobody knows what is ahead, and that does not mean that nothing is there."""
+        out = n.Ahead()
+        with self._lock:
+            n.scene_ahead(self._active(), out)
+        known = lambda v: None if math.isnan(v) else v
+        return Ahead(out.id, out.level, out.degrees, known(out.metres), known(out.seconds), out.x, out.y) if out.known else None
+
+    def update(self, now_ms: int, tracks: list[Track]) -> list[Seen]:
+        """Takes the tracks of the newest picture."""
         raw = (n.Track * len(tracks))()
         for r, t in zip(raw, tracks):
             r.id, r.observations = t.id, t.observations
@@ -202,14 +238,11 @@ class Scene(Handle):
             r.velocity = t.velocity
         out = (n.Seen * len(tracks))()
         with self._lock:
-            count = n.scene_update(self._active(), now_ms, captured_ms, raw, len(tracks), shift, out)
+            count = n.scene_update(self._active(), now_ms, raw, len(tracks), out)
         if count < 0:
             raise ValueError("At most 64 tracks per picture")
         known = lambda v: None if math.isnan(v) else v
-        return [
-            Seen(s.id, self._name(s.class_id), s.level, s.degrees, known(s.metres), known(s.seconds), known(s.aside))
-            for s in out[:count]
-        ]
+        return [Seen(s.id, self._name(s.class_id), s.level, s.degrees, known(s.metres), known(s.seconds)) for s in out[:count]]
 
     def look_for(self, name: str | None) -> bool:
         """Leads to a thing: its direction is said whenever it changes. None ends it. False if nobody knows the name."""
@@ -219,10 +252,11 @@ class Scene(Handle):
             n.scene_look_for(self._active(), ids[0] if ids else -1)
         return name is None or bool(ids)
 
-    def say(self, now_ms: int, *, speaking=False) -> Say | None:
-        """The one sentence that is worth saying now. speaking holds back everything that can wait."""
+    def say(self, now_ms: int, *, speaking=0) -> Say | None:
+        """The one sentence that is worth saying now. speaking is the level of the sentence that is being spoken, 0 for
+        silence. It holds back everything that is not more important."""
         with self._lock:
-            level = n.scene_say(self._active(), now_ms, bool(speaking))
+            level = n.scene_say(self._active(), now_ms, int(speaking))
             return Say(level, n.text(n.scene_text, self._handle)) if level > 0 else None
 
     def describe(self) -> str:

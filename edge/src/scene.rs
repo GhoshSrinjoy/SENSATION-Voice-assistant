@@ -1,17 +1,19 @@
 //! What the camera sees, in the few words that somebody needs who walks without seeing.
 //!
-//! Boxes with steady numbers go in, short sentences come out. How fast a box grows gives the time until contact
-//! without knowing how big or how far away something is. The way it moves aside while it grows gives by how much
-//! it will miss. One camera is wrong often enough: this never says that a way is free or that somebody can cross.
+//! Boxes with steady numbers give the names, distances give the warnings, and short sentences come out. Without
+//! distances there are no warnings: how fast a box grows sounds like a way to know when something arrives, but on
+//! recorded walks almost all of those warnings were wrong. One camera is wrong often enough: this never says that a way
+//! is free or that somebody can cross.
 
 use crate::Track;
-use std::collections::{HashMap, VecDeque};
+use crate::way::Way;
+use std::collections::HashMap;
 
 /// What a class of the detector means for somebody who walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Group {
-    /// Only named when somebody asks, but still a warning if it comes close.
+    /// Only named when somebody asks, but still a warning if it is in the way.
     Quiet = 0,
     /// Stands in the way.
     Obstacle = 1,
@@ -49,13 +51,33 @@ pub struct Seen {
     pub level: u32,
     /// Direction of its middle, 0 is straight ahead and negative is left.
     pub degrees: f32,
-    /// Estimated from the usual size. Not a number if that is unknown or a part is outside of the picture.
+    /// Measured if there are distances, else estimated from the usual size. Not a number if that is unknown too.
     pub metres: f32,
-    /// Seconds until contact if everything goes on like this. Not a number unless it certainly comes closer.
+    /// Seconds until contact. Not a number unless it is in the way and certainly comes closer.
     pub seconds: f32,
-    /// How far to the right of the camera it will pass then, in metres, or in widths of the thing if its size is unknown.
-    pub aside: f32,
 }
+
+/// What stands in the way, measured with a picture of distances.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct Ahead {
+    /// The track that it belongs to, 0 if nobody has a name for it.
+    pub id: u64,
+    /// 1 if the street is visible. With 0 nobody knows what is ahead, and that does not mean that nothing is there.
+    pub known: u32,
+    /// As in `Seen`.
+    pub level: u32,
+    pub degrees: f32,
+    /// Not a number if nothing is within twelve metres.
+    pub metres: f32,
+    /// Not a number unless it certainly comes closer.
+    pub seconds: f32,
+    /// Where it is in the picture, from 0 to 1.
+    pub x: f32,
+    pub y: f32,
+}
+
+const NOBODY_KNOWS: Ahead = Ahead { id: 0, known: 0, level: 0, degrees: 0.0, metres: f32::NAN, seconds: f32::NAN, x: 0.5, y: 0.5 };
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Say {
@@ -64,31 +86,26 @@ pub struct Say {
     pub text: String,
 }
 
-/// Contact is near: enough time to hear a word and to stop.
-const NEAR: f32 = 2.2;
-const SOON: f32 = 4.5;
-/// Growth is measured over this time, or longer if the pictures come slowly.
-const WINDOW_MS: u64 = 900;
-const LONGEST_MS: u64 = 2500;
-const SAMPLES: usize = 40;
-
-/// One observation. The sizes are not a number if the border of the picture cuts them off.
-#[derive(Clone, Copy)]
-struct Sample {
-    t: u64,
-    /// Middle in picture widths, with the turning of the camera taken out.
-    x: f32,
-    width: f32,
-    height: f32,
-}
-
-struct Past {
-    id: u64,
-    samples: VecDeque<Sample>,
-}
+/// Seconds and metres for a warning and for an early word. That is enough time to hear a word and to stop.
+const CLOSE: (f32, f32) = (2.0, 4.0);
+const COMING: (f32, f32) = (4.0, 5.0);
+/// Something that drives counts from farther away, if it certainly drives: faster than somebody walks towards it.
+const DRIVES: f32 = 2.5;
+const CLOSE_DRIVING: f32 = 10.0;
+/// What is closer than this and comes closer is a warning in any case.
+const TOUCH: f32 = 1.1;
+/// Something that has just appeared this close is a warning or an early word, before anybody can know its speed.
+const SUDDEN: (f32, f32) = (1.6, 2.5);
+const SUDDEN_MS: u64 = 1500;
+/// Older distances say nothing about now.
+const FRESH_MS: u64 = 700;
+/// The number of things without a name instead of a class.
+const NAMELESS: u32 = u32::MAX;
 
 struct Said {
     id: u64,
+    /// The thing in the way. It stays the same when the detector loses it for a moment.
+    thing: u64,
     class_id: u32,
     side: i32,
     level: u32,
@@ -101,40 +118,17 @@ pub struct Scene {
     focal: f32,
     /// Height of the picture divided by its width.
     aspect: f32,
-    pasts: Vec<Past>,
     seen: Vec<Seen>,
     boxes: Vec<[f32; 4]>,
-    /// How far the picture has moved to the right since the start because the camera turned.
-    pan: f32,
-    last: Option<u64>,
     said: Vec<Said>,
     spoke: Option<u64>,
     wanted: Option<(u32, Option<i32>, u64)>,
-}
-
-/// A straight line through points: its value at zero, its slope and how uncertain the slope is.
-fn line(points: impl Iterator<Item = (f32, f32)> + Clone) -> Option<(f32, f32, f32)> {
-    let (mut n, mut st, mut sy) = (0f32, 0f32, 0f32);
-    let (mut first, mut last) = (f32::MAX, f32::MIN);
-    for (t, y) in points.clone() {
-        n += 1.0;
-        st += t;
-        sy += y;
-        first = first.min(t);
-        last = last.max(t);
-    }
-    if n < 5.0 || last - first < 0.25 {
-        return None;
-    }
-    let (mt, my) = (st / n, sy / n);
-    let (mut tt, mut ty) = (0f32, 0f32);
-    for (t, y) in points.clone() {
-        tt += (t - mt) * (t - mt);
-        ty += (t - mt) * (y - my);
-    }
-    let slope = ty / tt;
-    let rest: f32 = points.map(|(t, y)| (y - my - slope * (t - mt)).powi(2)).sum();
-    Some((my - slope * mt, slope, (rest / (n - 2.0) / tt).sqrt()))
+    way: Way,
+    ahead: Ahead,
+    /// Which thing in the way belongs to which entry in `seen`.
+    things: Vec<(u64, usize)>,
+    /// Things in the way that nobody has a name for.
+    nameless: Vec<(u64, Seen)>,
 }
 
 /// -2 left, -1 slightly left, 0 ahead, 1 slightly right, 2 right.
@@ -183,20 +177,24 @@ fn about(metres: f32) -> String {
 
 impl Scene {
     /// `view_degrees` is what the camera sees from left to right, `aspect` the height of the picture divided by its width.
-    pub fn new(view_degrees: f32, aspect: f32) -> Option<Scene> {
-        let ok = (20.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect);
+    /// `camera` is how many metres the camera is above the street, and `street` what the distances usually say about it,
+    /// see `Way::new`. Only distances from `depth` need them.
+    pub fn new(view_degrees: f32, aspect: f32, camera: f32, street: f32) -> Option<Scene> {
+        let ok = (20.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect) && (0.3..=3.0).contains(&camera) && (0.0..=1e6).contains(&street);
+        let focal = 0.5 / (view_degrees.to_radians() * 0.5).tan();
         ok.then(|| Scene {
             classes: HashMap::new(),
-            focal: 0.5 / (view_degrees.to_radians() * 0.5).tan(),
+            focal,
             aspect,
-            pasts: vec![],
             seen: vec![],
             boxes: vec![],
-            pan: 0.0,
-            last: None,
             said: vec![],
             spoke: None,
             wanted: None,
+            way: Way::new(focal, aspect, camera, street),
+            ahead: NOBODY_KNOWS,
+            things: vec![],
+            nameless: vec![],
         })
     }
 
@@ -206,11 +204,25 @@ impl Scene {
 
     /// After a change of the camera or the clock.
     pub fn reset(&mut self) {
-        self.pasts.clear();
         self.seen.clear();
         self.boxes.clear();
         self.said.clear();
-        (self.last, self.spoke) = (None, None);
+        self.way.reset();
+        self.ahead = NOBODY_KNOWS;
+        self.things.clear();
+        self.nameless.clear();
+        self.spoke = None;
+    }
+
+    /// Takes a picture of distances, line by line and in any unit, from a model or a sensor. Only they give warnings.
+    /// Belongs before `update` for the same picture. False if it does not fit.
+    pub fn depth(&mut self, captured_ms: u64, depth: &[f32], width: usize, height: usize) -> bool {
+        self.way.picture(captured_ms, depth, width, height)
+    }
+
+    /// The most urgent thing in the way after the last `update`.
+    pub fn ahead(&self) -> Ahead {
+        self.ahead
     }
 
     /// Tells where this class is until it is given up with None.
@@ -218,48 +230,88 @@ impl Scene {
         self.wanted = class_id.map(|c| (c, None, 0));
     }
 
-    /// Takes the tracks of the newest picture. `shift` is how fast the picture moves to the right because the camera
-    /// turns, in picture widths per second, from `Sight` or from a gyroscope; 0 if that is unknown.
-    pub fn update(&mut self, now_ms: u64, captured_ms: u64, tracks: &[Track], shift: f32) -> &[Seen] {
-        if let Some(l) = self.last
-            && captured_ms > l
-            && shift.is_finite()
-        {
-            self.pan += shift * ((captured_ms - l) as f32 * 0.001).min(0.5);
-        }
-        self.last = Some(captured_ms);
-        self.pasts.retain(|p| p.samples.back().is_some_and(|s| captured_ms.saturating_sub(s.t) < 600));
+    /// Takes the tracks of the newest picture.
+    pub fn update(&mut self, now_ms: u64, tracks: &[Track]) -> &[Seen] {
         self.seen.clear();
         self.boxes.clear();
-        let age = now_ms.saturating_sub(captured_ms) as f32 * 0.001;
+        let (time, street) = self.way.state();
+        let age = time.map_or(u64::MAX, |t| now_ms.saturating_sub(t));
+        let measured = street && age <= FRESH_MS;
         for t in tracks {
             let b = t.observation.xyxy;
-            let (left, top, right, bottom) = (b[0] < 0.01, b[1] < 0.01, b[2] > 0.99, b[3] > 0.99);
-            let whole = |cut: bool, v: f32| if cut { f32::NAN } else { v };
-            let middle = (b[0] + b[2]) * 0.5;
-            let now = Sample { t: captured_ms, x: whole(left || right, middle - self.pan), width: whole(left || right, b[2] - b[0]), height: whole(top || bottom, (b[3] - b[1]) * self.aspect) };
-            let i = self.pasts.iter().position(|p| p.id == t.id).unwrap_or_else(|| {
-                self.pasts.push(Past { id: t.id, samples: VecDeque::with_capacity(SAMPLES) });
-                self.pasts.len() - 1
-            });
-            let past = &mut self.pasts[i].samples;
-            if past.len() == SAMPLES {
-                past.pop_front();
-            }
-            past.push_back(now);
             let class = self.classes.get(&t.observation.class_id);
-            let mut s = judge(past, class, self.focal, middle);
-            // Not a number must stay so: max() alone would turn "unknown" into "now".
-            if s.seconds > 0.0 {
-                s.seconds = (s.seconds - age).max(0.0);
-            }
-            s.id = t.id;
-            s.class_id = t.observation.class_id;
-            s.level = level(&s, class, b, t.observations);
-            self.seen.push(s);
+            let degrees = (((b[0] + b[2]) * 0.5 - 0.5) / self.focal).atan().to_degrees();
+            // The usual size says how far away something is, but only if the picture shows all of it.
+            let whole = b[1] >= 0.01 && b[3] <= 0.99;
+            let size = class.map_or(0.0, |c| c.height);
+            let guess = if whole && size > 0.0 { self.focal * size / ((b[3] - b[1]) * self.aspect) } else { f32::NAN };
+            let metres = if measured { self.way.distance(b) } else { guess };
+            let beside = (metres * degrees.to_radians().tan()).abs() - class.map_or(0.0, |c| c.width * 0.5);
+            let level = match class.map_or(Group::Quiet, |c| c.group) {
+                _ if t.observations < 3 => 0, // seen once can be a mistake of the detector
+                Group::Landmark => 1,
+                Group::Obstacle if beside < 0.5 && metres < 5.0 => 1,
+                // People and vehicles are everywhere in a street. With distances, those in the way are said below.
+                Group::Person | Group::Vehicle if !measured && beside < 0.5 && metres < 5.0 => 1,
+                _ => 0,
+            };
+            self.seen.push(Seen { id: t.id, class_id: t.observation.class_id, level, degrees, metres, seconds: f32::NAN });
             self.boxes.push(b);
         }
+        self.ahead = NOBODY_KNOWS;
+        self.things.clear();
+        self.nameless.clear();
+        if measured {
+            self.look_ahead(age as f32 * 0.001);
+        }
         &self.seen
+    }
+
+    /// Gives names to the things in the way and decides which of them are urgent.
+    fn look_ahead(&mut self, age: f32) {
+        self.ahead.known = 1;
+        for thing in self.way.things() {
+            // The box that covers most of it and is as far away. Somebody with a bag is a person and not a bag.
+            let owner = (0..self.seen.len())
+                .filter_map(|i| {
+                    let (s, group) = (&self.seen[i], self.group(self.seen[i].class_id));
+                    let deep = if group == Group::Vehicle { 2.5 } else { 1.6 };
+                    let share = self.way.share(thing, self.boxes[i]) * if group == Group::Worn { 0.5 } else { 1.0 };
+                    (share >= 0.4 && (0.6..deep).contains(&(s.metres / thing.metres))).then_some((share, i))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|o| o.1);
+            let group = owner.map_or(Group::Quiet, |i| self.group(self.seen[i].class_id));
+            // What seems to come closer faster than it can is something else each time, for example along a wall.
+            let drives = group == Group::Vehicle && thing.certain > DRIVES && thing.count >= 5 && thing.since >= 400;
+            let (fastest, close, coming) = match group {
+                Group::Vehicle if drives => (12.0, CLOSE_DRIVING, CLOSE_DRIVING),
+                Group::Person => (3.5, CLOSE.1, COMING.1),
+                _ => (2.2, CLOSE.1, COMING.1),
+            };
+            let speed = if thing.speed < 1.3 * fastest { thing.speed.min(fastest) } else { 0.0 };
+            let seconds = if speed > 0.0 { (thing.metres / speed - age).max(0.0) } else { f32::NAN };
+            let sudden = !thing.steady && (thing.count >= 2 || thing.metres < SUDDEN.0) && thing.since <= SUDDEN_MS;
+            let level = match thing.metres {
+                m if speed > 0.0 && (m < TOUCH || m < close && seconds < CLOSE.0) => 3,
+                m if sudden && m < SUDDEN.0 => 3,
+                m if speed > 0.0 && m < coming && seconds < COMING.0 => 2,
+                m if sudden && m < SUDDEN.1 => 2,
+                _ => 0,
+            };
+            let degrees = ((thing.x - 0.5) / self.focal).atan().to_degrees();
+            if let Some(i) = owner {
+                let s = &mut self.seen[i];
+                (s.seconds, s.level, s.metres) = (seconds, level.max(s.level), thing.metres);
+                self.things.push((thing.id, i));
+            } else {
+                self.nameless.push((thing.id, Seen { id: 0, class_id: NAMELESS, level, degrees, metres: thing.metres, seconds }));
+            }
+            // The most urgent counts, and among equal ones the nearest, which comes first.
+            if self.ahead.metres.is_nan() || level > self.ahead.level {
+                self.ahead = Ahead { id: owner.map_or(0, |i| self.seen[i].id), known: 1, level, degrees, metres: thing.metres, seconds, x: thing.x, y: thing.y };
+            }
+        }
     }
 
     pub fn seen(&self) -> &[Seen] {
@@ -274,16 +326,17 @@ impl Scene {
         self.classes.get(&class_id).map_or(Group::Quiet, |c| c.group)
     }
 
-    /// The one sentence that is worth saying now, if there is one. `speaking` holds back everything that can wait.
-    pub fn say(&mut self, now_ms: u64, speaking: bool) -> Option<Say> {
+    /// The one sentence that is worth saying now, if there is one. `speaking` is the level of what is being said, 0 for
+    /// silence. It holds back everything that is not more important.
+    pub fn say(&mut self, now_ms: u64, speaking: u32) -> Option<Say> {
         self.said.retain(|s| now_ms.saturating_sub(s.t) < 30_000);
         let ago = |t: u64| now_ms.saturating_sub(t);
-        let quiet = self.spoke.is_none_or(|t| ago(t) > 2500) && !speaking;
+        let quiet = self.spoke.is_none_or(|t| ago(t) > 2500) && speaking == 0;
         // What somebody asked for comes before everything except a warning.
-        let urgent = self.seen.iter().any(|s| s.level == 3);
+        let urgent = self.seen.iter().chain(self.nameless.iter().map(|n| &n.1)).any(|s| s.level == 3);
         if let Some((class_id, last, t)) = self.wanted
             && !urgent
-            && !speaking
+            && speaking == 0
         {
             let best = self.seen.iter().filter(|s| s.class_id == class_id).min_by(|a, b| a.degrees.abs().total_cmp(&b.degrees.abs()));
             let where_to = best.map(|s| side(s.degrees));
@@ -298,21 +351,24 @@ impl Scene {
                 return Some(Say { level: 1, text });
             }
         }
-        let mut order: Vec<Seen> = self.seen.iter().copied().filter(|s| s.level > 0).collect();
-        order.sort_by(|a, b| b.level.cmp(&a.level).then(a.seconds.total_cmp(&b.seconds)).then(a.metres.total_cmp(&b.metres)));
-        for s in order {
+        let mut order: Vec<(u64, Seen)> = self.nameless.clone();
+        order.extend(self.seen.iter().enumerate().map(|(i, s)| (self.things.iter().find(|t| t.1 == i).map_or(0, |t| t.0), *s)));
+        order.retain(|(_, s)| s.level > 0);
+        order.sort_by(|(_, a), (_, b)| b.level.cmp(&a.level).then(a.seconds.total_cmp(&b.seconds)).then(a.metres.total_cmp(&b.metres)));
+        for (thing, s) in order {
             let k = side(s.degrees);
-            let again = |level: u32, wait: u64| self.said.iter().any(|x| x.id == s.id && x.level >= level && ago(x.t) < wait);
+            let again = |level: u32, wait: u64| self.said.iter().any(|x| (s.id != 0 && x.id == s.id || thing != 0 && x.thing == thing) && x.level >= level && ago(x.t) < wait);
+            // The next one of a group needs no sentence of its own right after the first, and "something" says nothing new
+            // where there was a person a moment ago.
+            let alike = |level: u32, wait: u64| self.said.iter().any(|x| (x.class_id == s.class_id || s.class_id == NAMELESS) && x.side == k && x.level >= level && ago(x.t) < wait);
             let words = capital(self.name(s.class_id));
             let text = match s.level {
-                3 if !again(3, 1800) => format!("Careful, {} {}!", self.name(s.class_id), side_words(k)),
-                2 if !again(2, 6000) && !again(3, 3000) => match self.group(s.class_id) {
-                    Group::Person | Group::Vehicle => format!("{words} coming, {}{}.", side_words(k), about(s.metres)),
-                    _ => format!("{words} {}{}.", side_words(k), about(s.metres)),
-                },
+                // Two warnings at once are none.
+                3 if !again(3, 3000) && !alike(3, 1800) && !self.said.iter().any(|x| x.level == 3 && ago(x.t) < 1200) => format!("Careful, {} {}!", self.name(s.class_id), side_words(k)),
+                2 if speaking < 2 && !again(2, 6000) && !alike(2, 3000) => format!("{words} {}{}.", side_words(k), about(s.metres)),
                 1 if quiet && !again(1, 30_000) => {
                     // The same kind of thing in the same direction is one message.
-                    if self.said.iter().any(|x| x.class_id == s.class_id && x.side == k && ago(x.t) < 8000) {
+                    if alike(1, 8000) {
                         continue;
                     }
                     let same = self.seen.iter().filter(|o| o.level > 0 && o.class_id == s.class_id && side(o.degrees) == k).count();
@@ -322,8 +378,12 @@ impl Scene {
                 _ => continue,
             };
             // Everything that this sentence covers counts as said.
-            let covered: Vec<(u64, u32)> = self.seen.iter().filter(|o| o.id == s.id || s.level == 1 && o.class_id == s.class_id && side(o.degrees) == k).map(|o| (o.id, o.class_id)).collect();
-            self.said.extend(covered.into_iter().map(|(id, class_id)| Said { id, class_id, side: k, level: s.level, t: now_ms }));
+            let one = |id: u64, thing: u64| Said { id, thing, class_id: s.class_id, side: k, level: s.level, t: now_ms };
+            let mut covered = vec![one(s.id, thing)];
+            if s.level == 1 {
+                covered.extend(self.seen.iter().filter(|o| o.id != s.id && o.class_id == s.class_id && side(o.degrees) == k).map(|o| one(o.id, 0)));
+            }
+            self.said.extend(covered);
             self.spoke = Some(now_ms);
             return Some(Say { level: s.level, text });
         }
@@ -335,10 +395,19 @@ impl Scene {
         let wanted = self.wanted.map(|w| w.0);
         // The bottom of a box is a good measure for nearness, even if nobody knows its size.
         let mut order: Vec<usize> = (0..self.seen.len()).filter(|i| self.group(self.seen[*i].class_id) != Group::Worn || wanted == Some(self.seen[*i].class_id)).collect();
-        if order.is_empty() {
-            return "I recognize nothing. That does not mean that the way is free.".into();
+        let something = self.nameless.iter().map(|n| n.1.metres).filter(|m| *m < 6.0).fold(f32::NAN, f32::min);
+        let mut out = vec![];
+        if something > 0.0 {
+            out.push(format!("Something ahead{}.", about(something)));
         }
-        order.sort_by(|a, b| self.boxes[*b][3].total_cmp(&self.boxes[*a][3]));
+        if order.is_empty() && out.is_empty() {
+            out.push("I recognize nothing. That does not mean that the way is free.".into());
+        }
+        if self.ahead.known == 1 {
+            order.sort_by(|a, b| self.seen[*a].metres.total_cmp(&self.seen[*b].metres));
+        } else {
+            order.sort_by(|a, b| self.boxes[*b][3].total_cmp(&self.boxes[*a][3]));
+        }
         let mut groups: Vec<(u32, i32, usize, f32)> = vec![];
         for i in order {
             let s = self.seen[i];
@@ -354,203 +423,136 @@ impl Scene {
             }
         }
         let more = groups.len().saturating_sub(8);
-        let mut out: Vec<String> = groups.iter().take(8).map(|g| {
+        out.extend(groups.iter().take(8).map(|g| {
             let name = self.name(g.0);
             let who = if g.2 > 1 { format!("{} {}", g.2, plural(name)) } else { capital(name) };
             format!("{who} {}{}.", side_words(g.1), about(g.3))
-        }).collect();
+        }));
         if more > 0 {
             out.push(format!("And {more} more."));
         }
+        // Then nothing in the way is known either, for example a wall without a name.
+        if matches!(self.way.state(), (Some(_), false)) {
+            out.push("I do not see the ground.".into());
+        }
         out.join(" ")
-    }
-}
-
-/// Direction, distance and time until contact of one thing from its last observations.
-fn judge(past: &VecDeque<Sample>, class: Option<&Class>, focal: f32, middle: f32) -> Seen {
-    let now = past[past.len() - 1];
-    let degrees = ((middle - 0.5) / focal).atan().to_degrees();
-    let size = class.filter(|c| c.height > 0.0 && now.height > 0.0);
-    let metres = size.map_or(f32::NAN, |c| focal * c.height / now.height);
-    let mut s = Seen { id: 0, class_id: 0, level: 0, degrees, metres, seconds: f32::NAN, aside: f32::NAN };
-    // At least six observations, so that slow computers look back longer.
-    let from = past.len() - past.iter().rev().enumerate().take_while(|(i, p)| {
-        let age = now.t - p.t;
-        age <= WINDOW_MS || *i < 6 && age <= LONGEST_MS
-    }).count();
-    let window = past.iter().skip(from);
-    let at = |p: &Sample| -((now.t - p.t) as f32) * 0.001;
-    // With a steady speed one divided by the size falls along a straight line and is zero at the contact.
-    // The height is steadier than the width, because arms and legs move.
-    let growth = |size: fn(&Sample) -> f32| line(window.clone().filter(|p| size(p) > 0.0).map(|p| (at(p), 1.0 / size(p))));
-    let certain = |g: &(f32, f32, f32)| g.0 > 0.0 && g.1 < 0.0 && -g.1 > 3.5 * g.2 && -g.1 / g.0 > 0.08;
-    let (tall, wide) = (now.height > 0.0, now.width > 0.0);
-    let Some((value, slope, _)) = growth(|p| p.height).filter(|_| tall).or_else(|| growth(|p| p.width).filter(|_| wide)).filter(certain) else { return s };
-    s.seconds = value / -slope;
-    if let Some((_, speed, _)) = line(window.clone().filter(|p| p.x.is_finite()).map(|p| (at(p), p.x))).filter(|_| wide) {
-        let widths = speed * s.seconds / now.width;
-        s.aside = widths * class.map(|c| c.width).filter(|w| *w > 0.0).unwrap_or(1.0);
-    }
-    s
-}
-
-fn level(s: &Seen, class: Option<&Class>, b: [f32; 4], observations: u32) -> u32 {
-    let group = class.map_or(Group::Quiet, |c| c.group);
-    if group == Group::Worn {
-        return 0;
-    }
-    let half = class.map(|c| c.width * 0.5).filter(|w| *w > 0.0).unwrap_or(0.5);
-    let room = if group == Group::Vehicle { 1.2 } else { 0.45 };
-    // Without a known sideways motion the middle of the picture decides.
-    let meets = if s.aside.is_nan() { b[0] < 0.6 && b[2] > 0.4 } else { s.aside.abs() < half + room };
-    if meets && s.seconds < NEAR {
-        return 3;
-    }
-    if meets && s.seconds < SOON {
-        return 2;
-    }
-    let in_the_way = (s.metres * s.degrees.to_radians().tan()).abs() < half + 0.6;
-    match group {
-        // Seen once can be a mistake of the detector.
-        _ if observations < 3 => 0,
-        Group::Landmark => 1,
-        Group::Obstacle | Group::Person | Group::Vehicle if in_the_way && s.metres < 6.0 => 1,
-        Group::Obstacle | Group::Person | Group::Vehicle if s.metres.is_nan() && b[3] > 0.99 && b[3] - b[1] > 0.5 && b[0] < 0.6 && b[2] > 0.4 => 1,
-        _ => 0,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Detection, Tracker};
-
-    /// Small deterministic noise, as from the edges of real boxes.
-    struct Noise(u32);
-    impl Noise {
-        fn next(&mut self) -> f32 {
-            let mut one = || {
-                self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                (self.0 >> 8) as f32 / (1 << 24) as f32
-            };
-            one() + one() + one() + one() - 2.0 // standard deviation 0.58
-        }
-    }
+    use crate::Detection;
+    use crate::way::tests::{Block, SIZE, post, seen, world};
 
     fn scene() -> Scene {
-        let mut s = Scene::new(65.0, 0.75).unwrap();
+        let mut s = Scene::new(65.0, 0.75, 1.4, 0.0).unwrap();
         let mut class = |id, name: &str, group, width, height| s.class(id, Class { name: name.into(), group, width, height });
         class(0, "person", Group::Person, 0.5, 1.7);
         class(2, "car", Group::Vehicle, 1.8, 1.5);
         class(5, "pole", Group::Obstacle, 0.15, 3.0);
+        class(7, "bag", Group::Worn, 0.0, 0.0);
         class(9, "door", Group::Landmark, 0.9, 2.0);
         s
     }
 
-    /// Projects something that moves in a straight line, with a camera at 1.4 metres. Returns every sentence with its time
-    /// and the seconds that were left then.
-    fn film(class_id: u32, size: (f32, f32), start: (f32, f32), speed: (f32, f32), fps: u64, turn: impl Fn(f32) -> f32, pixel_noise: f32) -> Vec<(f32, u32, String, f32)> {
-        let (mut s, mut tracker, mut noise) = (scene(), Tracker::default(), Noise(7));
-        let f = s.focal;
-        let mut out = vec![];
-        let (mut t, mut last) = (1000u64, 0.0);
-        loop {
-            let time = (t - 1000) as f32 * 0.001;
-            let (x, z) = (start.0 + speed.0 * time, start.1 + speed.1 * time);
-            if z < 0.7 || time > 12.0 {
-                return out;
+    fn track(id: u64, class_id: u32, xyxy: [f32; 4]) -> Track {
+        Track { id, observation: Detection { class_id, confidence: 0.9, xyxy }, velocity: [0.0; 2], observations: 9 }
+    }
+
+    /// Something comes closer in a street. Returns every sentence with the distance that was left.
+    fn approach(names: &[u32], thing: impl Fn(f32) -> Block, from: f32, speed: f32, distances: bool) -> Vec<(f32, u32, String)> {
+        let (mut s, mut out) = (scene(), vec![]);
+        for i in 0u64.. {
+            let (t, metres) = (1000 + i * 83, from - speed * i as f32 * 0.083);
+            if metres < 0.8 {
+                break;
             }
-            let pan = turn(time);
-            let mut e = || noise.next() * pixel_noise / 0.58 / 640.0;
-            let b = [
-                0.5 + f * (x - size.0 / 2.0) / z + pan + e(),
-                0.5 + (f * (1.4 - size.1) / z) / 0.75 + e(),
-                0.5 + f * (x + size.0 / 2.0) / z + pan + e(),
-                0.5 + (f * 1.4 / z) / 0.75 + e(),
-            ].map(|v| v.clamp(0.0, 1.0));
-            let boxes = if b[2] - b[0] > 0.004 && b[3] - b[1] > 0.01 { vec![Detection { class_id, confidence: 0.9, xyxy: b }] } else { vec![] };
-            let tracks = tracker.update(t + 20, t, &boxes).unwrap().to_vec();
-            let shift = (pan - last) * fps as f32;
-            last = pan;
-            s.update(t + 20, t, &tracks, shift);
-            if let Some(w) = s.say(t + 20, false) {
-                out.push((time, w.level, w.text, z / -speed.1));
+            let block = thing(metres);
+            let tracks: Vec<Track> = names.iter().map(|c| track(1 + *c as u64, *c, seen(block))).collect();
+            if distances {
+                assert!(s.depth(t, &world(&[block], 2.0), SIZE.0, SIZE.1));
             }
-            t += 1000 / fps;
+            s.update(t + 50, &tracks);
+            if let Some(w) = s.say(t + 50, 0) {
+                out.push((metres, w.level, w.text));
+            }
+        }
+        out
+    }
+
+    fn body(metres: f32) -> Block {
+        [(-0.25, 0.25), (0.0, 1.75), (metres, metres + 0.3)]
+    }
+
+    #[test]
+    fn first_a_word_and_then_a_warning() {
+        for (names, word) in [(&[0u32][..], "person"), (&[7, 0], "person"), (&[5], "pole"), (&[], "something")] {
+            let thing = |m: f32| if word == "pole" { post(m) } else { body(m) };
+            let said = approach(names, thing, 9.0, 1.4, true);
+            let early = said.iter().find(|w| w.1 == 2).expect("an early word");
+            let warning = said.iter().find(|w| w.1 == 3).expect("a warning");
+            assert!(early.0 > 4.0 && warning.0 > 2.0 && warning.0 < 3.3, "{said:?}");
+            assert_eq!(warning.2, format!("Careful, {word} ahead!"));
+            assert!(said.len() <= 4, "nobody needs more than that: {said:?}");
         }
     }
 
     #[test]
-    fn somebody_walks_towards_the_camera() {
-        for fps in [6, 15, 30] {
-            let said = film(0, (0.5, 1.7), (0.0, 14.0), (0.0, -2.6), fps, |_| 0.0, 1.5);
-            let soon = said.iter().find(|w| w.1 == 2).expect("an early word");
-            let near = said.iter().find(|w| w.1 == 3).expect("a warning");
-            assert!(soon.3 > 3.0 && near.3 > 1.6 && near.3 < 2.8, "{fps} fps: {said:?}");
-            assert!(near.2.starts_with("Careful, person ahead"), "{said:?}");
-        }
+    fn a_car_counts_from_farther_away() {
+        let said = approach(&[2], |m| [(-0.9, 0.9), (0.0, 1.5), (m, m + 4.0)], 40.0, 8.0, true);
+        let warning = said.iter().find(|w| w.1 == 3).expect("a warning");
+        assert!(warning.0 > 5.0 && warning.2 == "Careful, car ahead!", "{said:?}");
     }
 
     #[test]
-    fn a_post_in_the_way_of_a_turning_head() {
-        // The head swings by 4 degrees to both sides with every step.
-        let swing = |t: f32| 0.055 * (t * 6.0).sin();
-        let said = film(5, (0.15, 3.0), (0.0, 7.0), (0.0, -1.3), 15, swing, 1.0);
-        let near = said.iter().find(|w| w.1 == 3).expect("a warning");
-        assert!(near.3 > 1.2 && near.3 < 2.8, "{said:?}");
+    fn no_distances_no_warnings() {
+        let said = approach(&[0], body, 9.0, 1.4, false);
+        assert!(!said.is_empty() && said.iter().all(|w| w.1 == 1), "{said:?}");
     }
 
     #[test]
-    fn nothing_is_urgent_about_things_that_pass_or_stay() {
-        // Two metres beside the way, a car on the other side of the road, somebody walking in front at the same speed.
-        for (what, class, size, start, speed) in [
-            ("beside", 0, (0.5, 1.7), (2.0, 12.0), (0.0, -2.6)),
-            ("other lane", 2, (1.8, 1.5), (5.0, 40.0), (0.0, -10.0)),
-            ("crossing far away", 2, (4.4, 1.5), (-12.0, 14.0), (8.0, 0.001)),
-            ("in front", 0, (0.5, 1.7), (0.0, 5.0), (0.0, -0.001)),
-        ] {
-            let said = film(class, size, start, speed, 15, |_| 0.0, 1.5);
-            assert!(said.iter().all(|w| w.1 < 3), "{what}: {said:?}");
-        }
-    }
-
-    #[test]
-    fn an_old_result_leaves_less_time() {
+    fn something_is_suddenly_there() {
         let mut s = scene();
-        let at = |t: u64| 6.0 - 2.0 * (t as f32 * 0.001);
-        let mut left = vec![];
-        for late in [0, 400] {
-            s.reset();
-            for i in 0..12u64 {
-                let (t, z) = (i * 80, at(i * 80));
-                let h = s.focal * 1.7 / z / 0.75;
-                let w = s.focal * 0.5 / z;
-                let track = Track { id: 1, observation: Detection { class_id: 0, confidence: 0.9, xyxy: [0.5 - w / 2.0, 0.5 - h / 2.0, 0.5 + w / 2.0, 0.5 + h / 2.0] }, velocity: [0.0; 2], observations: i as u32 + 1 };
-                s.update(t + late, t, &[track], 0.0);
-            }
-            left.push(s.seen()[0].seconds);
-            assert!((s.seen()[0].metres - at(880)).abs() < 0.05);
+        for (t, blocks, level) in [(1000, vec![], None), (1100, vec![body(1.4)], Some(3)), (1200, vec![body(1.4)], None)] {
+            s.depth(t, &world(&blocks, 2.0), SIZE.0, SIZE.1);
+            s.update(t, &[]);
+            assert_eq!(s.say(t, 3).map(|w| w.level), level, "at {t}");
         }
-        assert!((left[0] - at(880) / 2.0).abs() < 0.05 && (left[0] - left[1] - 0.4).abs() < 0.01, "{left:?}");
+        // A little farther away it is less urgent, but still more important than the name of something else.
+        for (speaking, level) in [(2, None), (1, Some(2))] {
+            let mut s = scene();
+            for (t, blocks) in [(1000, vec![]), (1100, vec![body(2.2)]), (1200, vec![body(2.2)])] {
+                s.depth(t, &world(&blocks, 2.0), SIZE.0, SIZE.1);
+                s.update(t, &[]);
+            }
+            assert_eq!(s.say(1200, speaking).map(|w| w.level), level);
+        }
+        assert!((s.ahead().metres - 1.4).abs() < 0.1 && s.ahead().id == 0 && s.ahead().known == 1);
+        assert_eq!(s.describe(), "Something ahead, about 1 meter.");
+        // Nobody knows what is there now if the distances are old.
+        s.update(2200, &[]);
+        assert_eq!(s.ahead().known, 0);
+        assert_eq!(s.describe(), "I recognize nothing. That does not mean that the way is free.");
     }
 
     fn still(id: u64, class_id: u32, x: f32, height: f32) -> Track {
-        Track { id, observation: Detection { class_id, confidence: 0.9, xyxy: [x - 0.05, 0.9 - height, x + 0.05, 0.9] }, velocity: [0.0; 2], observations: 5 }
+        track(id, class_id, [x - 0.05, 0.9 - height, x + 0.05, 0.9])
     }
 
     #[test]
     fn one_sentence_for_a_group_and_silence_after_it() {
         let mut s = scene();
         let people = [still(1, 0, 0.48, 0.6), still(2, 0, 0.55, 0.62)];
-        s.update(1000, 1000, &people, 0.0);
-        assert_eq!(s.say(1000, true), None, "this can wait until the other sentence is over");
-        assert_eq!(s.say(1000, false).unwrap().text, "2 people ahead, about 3 meters.");
+        s.update(1000, &people);
+        assert_eq!(s.say(1000, 1), None, "this can wait until the other sentence is over");
+        assert_eq!(s.say(1000, 0).unwrap().text, "2 people ahead, about 3 meters.");
         for t in 1..200 {
-            s.update(1000 + t * 100, 1000 + t * 100, &people, 0.0);
-            assert_eq!(s.say(1000 + t * 100, false), None);
+            s.update(1000 + t * 100, &people);
+            assert_eq!(s.say(1000 + t * 100, 0), None);
         }
         assert_eq!(s.describe(), "2 people ahead, about 3 meters.");
-        s.update(30_000, 30_000, &[], 0.0);
+        s.update(30_000, &[]);
         assert_eq!(s.describe(), "I recognize nothing. That does not mean that the way is free.");
     }
 
@@ -564,13 +566,13 @@ mod tests {
             // It starts at the left, comes to the middle and is gone in the end.
             let x = 0.1 + 0.4 * (i.min(20) as f32 / 20.0);
             let door = [still(4, 9, x, 0.5)];
-            s.update(t, t, if i < 25 { &door } else { &[] }, 0.0);
-            said.extend(s.say(t, false).map(|w| w.text));
+            s.update(t, if i < 25 { &door } else { &[] });
+            said.extend(s.say(t, 0).map(|w| w.text));
         }
         assert_eq!(said, ["Door on the left, about 4 meters.", "Door slightly left, about 4 meters.", "Door ahead, about 4 meters.", "I do not see the door any more."]);
         s.look_for(None);
-        s.update(9000, 9000, &[], 0.0);
-        assert_eq!(s.say(9000, false), None);
+        s.update(9000, &[]);
+        assert_eq!(s.say(9000, 0), None);
     }
 
     #[test]
@@ -578,6 +580,6 @@ mod tests {
         assert_eq!([plural("sneakers"), plural("glass"), plural("scissors")], ["sneakers", "glasses", "scissors"]);
         assert_eq!([plural("person"), plural("bus"), plural("bench"), plural("lorry"), plural("stairs"), plural("door")], ["people", "buses", "benches", "lorries", "stairs", "doors"]);
         assert_eq!([about(0.7), about(4.4), about(17.0), about(80.0), about(f32::NAN)], [", about 1 meter", ", about 4 meters", ", about 15 meters", ", far away", ""]);
-        assert!(Scene::new(5.0, 0.75).is_none() && Scene::new(65.0, f32::NAN).is_none());
+        assert!(Scene::new(5.0, 0.75, 1.4, 0.0).is_none() && Scene::new(65.0, f32::NAN, 1.4, 0.0).is_none() && Scene::new(65.0, 0.75, 1.4, f32::NAN).is_none());
     }
 }

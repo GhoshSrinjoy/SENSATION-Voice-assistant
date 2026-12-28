@@ -90,38 +90,54 @@ const uint8_t *sensation_place_text(const SensationPlace *, size_t *len);
 int64_t sensation_gpx(const uint8_t *data, size_t len, SensationFix *out, size_t room);
 
 /* ---- What the camera sees ----
-   view_degrees is what the camera sees from left to right, aspect the height of a picture divided by its width. */
+   view_degrees is what the camera sees from left to right, aspect the height of a picture divided by its width,
+   camera_m how many metres the camera is above the street (about 1.4 on the chest). */
 typedef struct SensationScene SensationScene;
-typedef struct { float shift[2]; float light; float contrast; uint32_t known; } SensationView;
 /* level: 0 nothing special, 1 worth knowing, 2 comes closer, 3 contact is near. degrees: 0 ahead, negative left.
-   metres is estimated from the usual size. seconds counts until contact. aside is how far to the right it passes.
-   The last three are not a number if they are unknown. */
+   metres is measured if there are distances, else estimated from the usual size. seconds counts until contact.
+   Both are not a number if they are unknown. */
 typedef struct {
-  uint64_t id; uint32_t class_id; uint32_t level; float degrees; float metres; float seconds; float aside;
+  uint64_t id; uint32_t class_id; uint32_t level; float degrees; float metres; float seconds;
 } SensationSeen;
-SensationScene *sensation_scene_open(float view_degrees, float aspect);
+/* What stands in the way. id is the track that it belongs to, 0 if nobody has a name for it. known is 0 if no street is
+   visible: then nobody knows what is ahead, and that does not mean that nothing is there. metres is not a number if
+   nothing is within 12 metres, seconds unless it comes closer. x and y: where it is in the picture, from 0 to 1. */
+typedef struct {
+  uint64_t id; uint32_t known; uint32_t level; float degrees; float metres; float seconds; float x; float y;
+} SensationAhead;
+/* aspect: height of a picture divided by its width. camera_m: how high the camera is above the street. street: what your
+   distances usually say about a level street one picture height below the horizon, or 0 if you do not know it. It keeps a
+   wall from being taken for the street. */
+SensationScene *sensation_scene_open(float view_degrees, float aspect, float camera_m, float street);
 void sensation_scene_close(SensationScene *);
 void sensation_scene_reset(SensationScene *); /* after a change of the camera or the clock */
 /* group: 0 quiet, 1 obstacle, 2 person or animal, 3 vehicle, 4 landmark,
  * 5 worn by people and only said when somebody looks for it. Usual size in metres, 0 if it differs. */
 int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t *name, size_t len,
                               uint32_t group, float width_m, float height_m);
-/* Pixels with 1, 3 or 4 bytes. Tells how the camera turned and whether it sees anything. shift is in picture widths
-   and heights per second. Below 0.03 light or 0.012 contrast the lens is dark or covered: tell the user. */
-int32_t sensation_scene_picture(SensationScene *, uint64_t captured_ms, const uint8_t *pixels, size_t len,
-                                uint32_t width, uint32_t height, uint32_t stride, uint32_t channels, SensationView *out);
-/* Takes the output of sensation_track. shift is SensationView.shift[0], or minus the focal length in picture widths
-   times the yaw rate in radians per second (to the right is positive), or 0. Returns the number of entries in out. */
-int32_t sensation_scene_update(SensationScene *, uint64_t now_ms, uint64_t captured_ms, const SensationTrack *tracks,
-                               size_t len, float shift, SensationSeen *out);
+/* A picture of distances for the newest picture: width * height numbers, line by line, in any unit, from a model or a
+   sensor. The street in it gives the scale. Belongs before sensation_scene_update for the same picture. Only distances
+   give warnings: without them, sensation_scene_say names things and never gets beyond level 1. */
+int32_t sensation_scene_depth(SensationScene *, uint64_t captured_ms, const float *depth, size_t len,
+                              uint32_t width, uint32_t height);
+/* The most urgent thing in the way, after sensation_scene_update. */
+int32_t sensation_scene_ahead(const SensationScene *, SensationAhead *out);
+/* Takes the output of sensation_track. Returns the number of entries in out. */
+int32_t sensation_scene_update(SensationScene *, uint64_t now_ms, const SensationTrack *tracks, size_t len, SensationSeen *out);
 /* The one sentence worth saying now. Returns its level 1 to 3 and leaves it in the text, or 0 for silence.
-   A higher level may interrupt a lower one. Pass 1 for speaking while something is being said. */
+   speaking is the level of the sentence that is being spoken, 0 for silence: only something more important interrupts it. */
 int32_t sensation_scene_say(SensationScene *, uint64_t now_ms, int32_t speaking);
 int32_t sensation_scene_describe(SensationScene *);                /* everything in the newest picture */
 void sensation_scene_look_for(SensationScene *, int64_t class_id); /* lead to this class, negative to give up */
 const uint8_t *sensation_scene_text(const SensationScene *, size_t *len);
 
-/* ---- Pictures for a detector ----
+/* ---- Pictures ---- */
+/* Does a picture with 1, 3 or 4 bytes for a point show anything? Average brightness from 0 to 1 and its differences.
+   Below 0.03 light or 0.012 contrast the lens is dark or covered: tell the user, because silence sounds like safety. */
+typedef struct { float light; float contrast; } SensationView;
+int32_t sensation_view(const uint8_t *pixels, size_t len, uint32_t width, uint32_t height, uint32_t stride,
+                       uint32_t channels, SensationView *out);
+/* For a detector or a model for distances:
    Changes the size without losing thin things and writes red, green and blue one after the other as
    (value / 255 - mean) / spread. bgr is 1 if blue comes first. out has room for 3 * out_width * out_height numbers. */
 int32_t sensation_prepare(const uint8_t *pixels, size_t len, uint32_t width, uint32_t height, uint32_t stride,

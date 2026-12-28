@@ -73,6 +73,17 @@ DETECTORS = {
     )
 }
 
+# Depth Anything V2 Small by Yang and others, trained for metres outdoors, Apache License 2.0. This is the original file
+# with its weights. It is never opened as a Python object: distance.onnx in this package says how to calculate and at
+# which byte of this file every number lies.
+DISTANCES = File(
+    "https://huggingface.co/depth-anything/Depth-Anything-V2-Metric-VKITTI-Small/resolve/"
+    "c725b8589bdf6ab04072cab74c0467830db80d6d/depth_anything_v2_metric_vkitti_vits.pth",
+    99221808,
+    "9203e538d35255c90dda4b7fedb47ff33fe725497bcca3b1e53b3a65ee63f0cb",
+    "models/distance/depth_anything_v2_metric_vkitti_vits.pth",
+)
+
 _EYE = "https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/b5bc085688ccfa7000829ebfdc23dee970940b05/"
 _SERVER = "https://github.com/ggml-org/llama.cpp/releases/download/b13729/llama-b13729-bin-"
 

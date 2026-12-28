@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .catalog import DETECTORS, EYE, SERVER
+from .catalog import DETECTORS, DISTANCES, EYE, SERVER
 from .runtime import BACKENDS
 from .system import System
 
@@ -19,7 +19,7 @@ LEVELS = {
     x.name: x
     for x in (
         Level("core", "walking guide with offline maps, English and German commands, and tracks for a detector of your own"),
-        Level("light", "core, and the camera names people, vehicles and common obstacles", ("nano",)),
+        Level("light", "core, and the camera warns about what is in the way and names people, vehicles and common obstacles", ("nano",)),
         Level("standard", "light, with a better model that knows 365 kinds of things", ("small", "nano")),
         Level("full", "standard, with the best model and answers to questions about a picture", ("medium", "small", "nano"), True),
     )
@@ -38,12 +38,12 @@ def recommend(s: System) -> Advice:
     """The level that this computer should be able to run. The setup then measures whether it really can."""
     if s.runtime:
         return Advice("core", (f"The camera cannot be used here. {s.runtime}",))
-    if s.free_mib and s.free_mib < 600:
-        return Advice("core", (f"Only {s.free_mib} MB of memory are free. The camera needs about 600 MB.",))
+    if s.free_mib and s.free_mib < 800:
+        return Advice("core", (f"Only {s.free_mib} MB of memory are free. The camera needs about 800 MB.",))
     if s.cores < 2:
         return Advice("core", ("The camera needs at least two processor cores.",))
-    if s.disk_mib < 500:
-        return Advice("core", (f"Only {s.disk_mib} MB of disk space are free. The camera needs 500 MB.",))
+    if s.disk_mib < 700:
+        return Advice("core", (f"Only {s.disk_mib} MB of disk space are free. The camera needs 700 MB.",))
     g = s.best_graphics()
     roomy = s.free_mib >= 4000 and s.disk_mib >= 4000 and (s.os, s.machine, "graphics") in SERVER
     if g and roomy and (g.mib >= 6000 and (not g.free_mib or g.free_mib >= 3000) or g.maker == "apple" and s.ram_mib >= 15000):
@@ -83,7 +83,7 @@ def packages(s: System, level: str) -> list[str]:
 def megabytes(s: System, level: str) -> int:
     """About how much is loaded for a level."""
     x, ways = LEVELS[level], backends(s, level)
-    size = sum(DETECTORS[d].file.size for d in x.detectors) / 1e6
+    size = (sum(DETECTORS[d].file.size for d in x.detectors) + (DISTANCES.size if x.detectors else 0)) / 1e6
     size += sum({BACKENDS[b].module: BACKENDS[b].megabytes for b in ways}.values()) + (_RUNTIME_MB if ways else 0)
     if x.questions:
         server = SERVER.get((s.os, s.machine, "graphics"))

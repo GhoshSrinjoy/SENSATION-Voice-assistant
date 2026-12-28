@@ -44,10 +44,8 @@ class Fix(c.Structure):
 
 class View(c.Structure):
     _fields_ = [
-        ("shift", c.c_float * 2),
         ("light", c.c_float),
         ("contrast", c.c_float),
-        ("known", c.c_uint32),
     ]
 
 
@@ -59,7 +57,19 @@ class Seen(c.Structure):
         ("degrees", c.c_float),
         ("metres", c.c_float),
         ("seconds", c.c_float),
-        ("aside", c.c_float),
+    ]
+
+
+class Ahead(c.Structure):
+    _fields_ = [
+        ("id", c.c_uint64),
+        ("known", c.c_uint32),
+        ("level", c.c_uint32),
+        ("degrees", c.c_float),
+        ("metres", c.c_float),
+        ("seconds", c.c_float),
+        ("x", c.c_float),
+        ("y", c.c_float),
     ]
 
 
@@ -102,17 +112,19 @@ place_next = _function("place_next", _I32, _H, _U32, _P(Fix))
 place_text = _function("place_text", _H, _H, _P(_SIZE))
 gpx = _function("gpx", c.c_int64, _TEXT, _SIZE, _P(Fix), _SIZE)
 
-scene_open = _function("scene_open", _H, _F32, _F32)
+scene_open = _function("scene_open", _H, _F32, _F32, _F32, _F32)
 scene_close = _function("scene_close", None, _H)
 scene_reset = _function("scene_reset", None, _H)
 scene_class = _function("scene_class", _I32, _H, _U32, _TEXT, _SIZE, _U32, _F32, _F32)
-scene_picture = _function("scene_picture", _I32, _H, _U64, _H, _SIZE, _U32, _U32, _U32, _U32, _P(View))
-scene_update = _function("scene_update", _I32, _H, _U64, _U64, _P(Track), _SIZE, _F32, _P(Seen))
+scene_update = _function("scene_update", _I32, _H, _U64, _P(Track), _SIZE, _P(Seen))
+scene_depth = _function("scene_depth", _I32, _H, _U64, _H, _SIZE, _U32, _U32)
+scene_ahead = _function("scene_ahead", _I32, _H, _P(Ahead))
 scene_look_for = _function("scene_look_for", None, _H, c.c_int64)
 scene_say = _function("scene_say", _I32, _H, _U64, _I32)
 scene_describe = _function("scene_describe", _I32, _H)
 scene_text = _function("scene_text", _H, _H, _P(_SIZE))
 
+view = _function("view", _I32, _H, _SIZE, _U32, _U32, _U32, _U32, _P(View))
 prepare = _function(
     "prepare", _I32, _H, _SIZE, _U32, _U32, _U32, _U32, _I32, c.c_float * 3, c.c_float * 3, _H, _U32, _U32
 )

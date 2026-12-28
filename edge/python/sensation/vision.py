@@ -1,4 +1,6 @@
-"""Finds things in a picture. Needs numpy and onnxruntime, which `sensation-edge setup` installs."""
+"""Finds things in a picture and measures how far away they are.
+
+Needs numpy and onnxruntime, which `sensation-edge setup` installs."""
 
 import ctypes as c
 import json
@@ -89,14 +91,8 @@ class Detector:
     def __call__(self, picture, *, bgr=True) -> list[tuple[int, float, float, float, float, float]]:
         """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow."""
         np = self._np
-        address, count, width, height, stride, channels, hold = _native.pixels(picture)
         out = self._picture
-        code = _native.prepare(
-            address, count, width, height, stride, channels, bgr, self._zero, self._one, out.ctypes.data, self.size, self.size
-        )
-        del hold
-        if code != 0:
-            raise ValueError("The picture is too small or has a wrong form")
+        _prepare(picture, bgr, self._zero, self._one, out)
         logits, boxes = self._session.run(["logits", "pred_boxes"], {self._input: out})
         logits, boxes = logits[0], boxes[0]
         best = logits.max(1)
@@ -115,6 +111,55 @@ class Detector:
             if r > x and b > y and not any(_overlap((x, y, r, b), f[2:]) > 0.8 for f in found):
                 found.append((k, min(s, 1.0), x, y, r, b))
         return found[:64]
+
+
+def _prepare(picture, bgr, mean, spread, out):
+    """Changes the size of a picture to the one of out and writes its colours one after the other."""
+    address, count, width, height, stride, channels, hold = _native.pixels(picture)
+    code = _native.prepare(
+        address, count, width, height, stride, channels, bgr, mean, spread, out.ctypes.data, out.shape[3], out.shape[2]
+    )
+    del hold
+    if code != 0:
+        raise ValueError("The picture is too small or has a wrong form")
+
+
+class Distances:
+    """How far away is every point of a picture? Returns numbers in the form (height, width).
+
+    Their unit is not reliable, because one camera cannot know it. Scene.depth finds the street in them, and with it the
+    unit. The model belongs next to its file with the weights, as `sensation-edge setup` puts them."""
+
+    SHORT = 252  # points on the short side. Fewer are faster, but then the distances are often wrong by a third.
+    # What the model says about a level street one picture height below the horizon. It does not know the lens, so this is
+    # nearly the same for all of them: 3.6 to 4.3 on walks in seven towns with seven forms and sizes of the picture.
+    STREET = 4.1
+
+    def __init__(self, model, *, backend="cpu", threads=0, cache=None):
+        import numpy
+
+        self._np, self.backend = numpy, backend
+        self._open = lambda sizes: runtime.session(model, backend, sizes=sizes, threads=threads, cache=cache)
+        self._session, self._picture = None, numpy.empty((0, 0, 0, 0))
+        # The colours as the model has learned them.
+        self._mean, self._spread = (c.c_float * 3)(0.485, 0.456, 0.406), (c.c_float * 3)(0.229, 0.224, 0.225)
+
+    @classmethod
+    def size(cls, width, height) -> tuple[int, int]:
+        """Height and width for the model: nearly the form of the picture, in steps of 14 points."""
+        long = lambda ratio: min(56, max(18, round(cls.SHORT * ratio / 14))) * 14
+        return (cls.SHORT, long(width / height)) if width >= height else (long(height / width), cls.SHORT)
+
+    def __call__(self, picture, *, bgr=True):
+        """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow.
+
+        The first picture of every form takes longer, because the model is prepared for it."""
+        high, wide = self.size(picture.shape[1], picture.shape[0])
+        if self._picture.shape[2:] != (high, wide):
+            self._session = self._open(dict(batch_size=1, height=high, width=wide))
+            self._picture = self._np.empty((1, 3, high, wide), self._np.float32)
+        _prepare(picture, bgr, self._mean, self._spread, self._picture)
+        return self._session.run(["depth"], {"pixel_values": self._picture})[0][0]
 
 
 def _overlap(a, b):
