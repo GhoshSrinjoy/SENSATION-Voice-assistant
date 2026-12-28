@@ -32,7 +32,7 @@ These files are not part of this package. `sensation-edge setup` loads them from
 
 ## Recorded walks for the checks
 
-The warnings were tried and measured with these videos from Wikimedia Commons. Nothing of them is part of this package.
+The warnings were tried and measured with these videos from Wikimedia Commons. Nothing of them is part of this package. Six seconds of the one from Bramwell, with boxes, distances and sentences drawn on them, are the picture `docs/images/walk.webp` in the repository.
 
 | Video | Author | License |
 |---|---|---|

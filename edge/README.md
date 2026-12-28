@@ -1,6 +1,17 @@
 # SENSATION Edge
 
+[![Python 3.10 or newer](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](#install-and-start)
+[![Rust 1.94 or newer](https://img.shields.io/badge/Rust-1.94%2B-b7410e?logo=rust&logoColor=white)](https://rustup.rs)
+[![Runs on Windows and Linux](https://img.shields.io/badge/runs_on-Windows_%7C_Linux-475569)](#how-well-and-how-fast)
+[![Works offline](https://img.shields.io/badge/works-offline-15803d)](#use-it)
+[![Understands English and German](https://img.shields.io/badge/understands-English_%7C_German-7c3aed)](#go-to-a-place)
+[![Early version, no safety device](https://img.shields.io/badge/status-early%2C_no_safety_device-b45309)](#how-well-and-how-fast)
+
 Offline navigation for blind people. It is a program without any window, and a Python package for your own programs.
+
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/master/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
+
+<sub>The boxes, distances and sentences are what the program measured and said at that moment. Video: [Walking in Bramwell, West Virginia](https://commons.wikimedia.org/wiki/File:Walking_in_Bramwell,_West_Virginia-CGdK9mVUfQw.webm) by James East, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened and drawn on.</sub>
 
 * **Position and map:** a GPS receiver and an offline map announce crossings, traffic lights, steps, rails, bollards, stops and streets before you reach them.
 * **Destinations:** say "Take me to the nearest pharmacy" or "Take me to Main Street 7". It plans the way on foot and announces every turn.
@@ -16,7 +27,7 @@ Everything runs on your computer. After the setup it needs no connection, and it
 You need Python 3.10 or newer and, as long as there are no ready packages on PyPI, [Rust](https://rustup.rs) 1.94 or newer.
 
 ```sh
-pip install "sensation-edge @ git+https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant@rebuild#subdirectory=edge"
+pip install "sensation-edge @ git+https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#subdirectory=edge"
 sensation-edge
 ```
 
@@ -86,6 +97,10 @@ Ask in English or German. Everything happens on the map in your computer, so nob
 An answer sounds like this:
 
 > The way to station Bremen Hauptbahnhof: 1100 meters, about 18 minutes. First 90 meters along Am Markt, then turn right into Sögestraße.
+
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/master/docs/images/way.png" width="854" alt="Map of the way from the market square in Bremen to the main station, with eight numbered places and what is said there. 1: Now turn right into Sögestraße. 2: In 20 meters: crossing with traffic light, with sound signal, tactile paving. 3: Now turn left into Herdentor. 4: In 15 meters: tram stop Herdentor on the left. 5: Now turn right into Herdentorsteinweg. 6: In 15 meters: bollard. 7: In 20 meters: steps, with handrail. 8: You are near station Bremen Hauptbahnhof. It should be about 5 meters to your right.">
+
+<sub>The sentences come from a test with simulated positions along this way. Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.</sub>
 
 It prefers paths, pavements and crossings with a traffic light to short cuts over busy roads, and it says how many flights of steps and how many busy roads without a known traffic light are on the way. If you leave the way, it notices that after about 30 meters and plans a new one. `sensation-edge way --from 53.0759,8.8072 Hauptbahnhof` shows a way before you walk it.
 
