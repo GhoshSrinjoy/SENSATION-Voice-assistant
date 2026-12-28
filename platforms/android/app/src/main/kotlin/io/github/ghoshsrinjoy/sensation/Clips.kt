@@ -22,7 +22,7 @@ import kotlin.math.abs
 object Clips {
     private val main = Handler(Looper.getMainLooper())
     private val wanted = LinkedHashSet<String>()
-    private var maker: TextToSpeech? = null
+    private var maker: Voice? = null
     private var failures = 0
     private var playing: AudioTrack? = null
 
@@ -37,23 +37,19 @@ object Clips {
         wanted += sentences
         if (maker != null || s.voice.isNotEmpty() && wanted.all { file(s, it).isFile } && s.voice == s.voiceNow) return
         failures = 0
-        var voice: TextToSpeech? = null
-        voice = TextToSpeech(context.applicationContext) { status ->
-            main.post {
-                val v = voice
-                if (v == null || status != TextToSpeech.SUCCESS || !Speaker.english(v)) return@post end()
-                s.voice = s.voiceNow // another voice or another speed needs other sounds
-                File(s.folder, "voice").listFiles { f -> f.name != s.voice }?.forEach(File::deleteRecursively)
-                next(s, v)
-            }
-        }
-        maker = voice
+        maker = Voice(context.applicationContext) { problem -> if (problem == null) begin(s) else end() }
+    }
+
+    private fun begin(s: Storage) {
+        val voice = maker?.engine ?: return
+        s.voice = s.voiceNow // another voice or another speed needs other sounds
+        File(s.folder, "voice").listFiles { f -> f.name != s.voice }?.forEach(File::deleteRecursively)
         voice.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             private fun over(text: String, good: Boolean) {
                 main.post {
                     val to = file(s, text)
                     if (!good || !File("$to.part").renameTo(to)) failures++
-                    maker?.let { next(s, it) }
+                    maker?.let { next(s, it.engine) }
                 }
             }
 
@@ -63,6 +59,7 @@ object Clips {
             @Deprecated("Android calls the other one", ReplaceWith(""))
             override fun onError(id: String) = over(id, false)
         })
+        next(s, voice)
     }
 
     private fun next(s: Storage, voice: TextToSpeech) {
@@ -76,7 +73,7 @@ object Clips {
 
     private fun end() {
         wanted.clear()
-        maker?.shutdown()
+        maker?.close()
         maker = null
     }
 

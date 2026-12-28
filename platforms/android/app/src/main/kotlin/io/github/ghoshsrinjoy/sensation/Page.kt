@@ -70,9 +70,9 @@ class Page(private val activity: Activity, title: String, text: String, val choi
             orientation = VERTICAL
             setPadding(side, side, side, side)
             addView(heading)
+            addView(trouble, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side }) // on a small screen the text may hide what is below it
             addView(body, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side })
             addView(bar, LayoutParams(MATCH_PARENT, pixels(12)).apply { topMargin = side })
-            addView(trouble, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = side })
         }
         addView(ScrollView(activity).apply { addView(top); isFillViewport = true }, LayoutParams(MATCH_PARENT, 0, 1f))
         val bottom = LinearLayout(activity).apply { orientation = VERTICAL; setPadding(side, 0, side, side) }

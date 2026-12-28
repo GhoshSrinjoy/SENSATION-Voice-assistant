@@ -39,6 +39,7 @@ class MainActivity : Activity() {
 
     /** Why this phone does not speak, and whether it does not listen. */
     private var mute = ""
+    private var silent = 0
     private var deaf = false
     private var renew = false
     private var told = 0
@@ -168,10 +169,11 @@ class MainActivity : Activity() {
         s.say(text, then)
     }
 
-    private fun voices() = open(Intent("com.android.settings.TTS_SETTINGS"))
+    private fun voices() = open(*speaker?.repair().orEmpty().toTypedArray())
 
-    private fun open(settings: Intent) {
-        runCatching { startActivity(settings) }.onFailure { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+    /** Opens the first of these pages that this phone has. */
+    private fun open(vararg pages: Intent) {
+        listOf(*pages, Intent(Settings.ACTION_SETTINGS)).firstOrNull { runCatching { startActivity(it) }.isSuccess }
     }
 
     /** Listens for the name of a button. */
@@ -345,7 +347,13 @@ class MainActivity : Activity() {
 
     private val refresh: Runnable = object : Runnable {
         override fun run() {
-            if (WalkService.now != null) walked()
+            if (WalkService.now != null) walked() else if (mute.isNotEmpty() && speaker?.ready == false && ++silent % 3 == 0) {
+                // Somebody may just have loaded a voice, and would not see that the page could be read now.
+                mute = ""
+                speaker?.close()
+                speaker = null
+                page?.let(::speak)
+            }
             main.postDelayed(this, 1000)
         }
     }

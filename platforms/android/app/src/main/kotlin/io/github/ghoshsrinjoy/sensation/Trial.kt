@@ -25,6 +25,11 @@ class TrialService : Service() {
 
     override fun onBind(intent: Intent): IBinder = inbox.binder
 
+    override fun onDestroy() {
+        super.onDestroy()
+        Process.killProcess(Process.myPid()) // the models need a lot of memory, and Android would keep it for a while
+    }
+
     private fun measure(to: Messenger) = thread(name = "trial") {
         val answer = Bundle()
         try {
