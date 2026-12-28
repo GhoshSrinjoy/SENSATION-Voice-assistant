@@ -21,7 +21,7 @@ sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, cli, desktop, doctor, import_map, install, maps, navigator, options, positions, thing, trial, vision
+from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, _native, cli, desktop, doctor, import_map, install, maps, options, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
 from sensation.runtime import Result
@@ -389,7 +389,7 @@ class Looking(unittest.TestCase):
             world[(abs(x) * 4 < 0.25) & (y * 4 < 1.4) & (y * 4 > -0.3)] = 4
             with Look(self.Detector(), lambda picture: world) as look:
                 look(0, numpy.zeros((high * 4, wide * 4, 3), numpy.uint8), lambda: 5)
-                self.assertAlmostEqual(look.scene.ahead.metres, 4, delta=0.2)
+                self.assertAlmostEqual(look.ahead.metres, 4, delta=0.2)
 
 
 class Setup(unittest.TestCase):
@@ -814,19 +814,20 @@ class Speaking(unittest.TestCase):
         e, new = self.Engine(), self.Engine()
         v = Voice(e)
         e.busy, e.close, e.again = ended, ended, lambda: new
-        self.assertEqual((v.speaking, v.problem), (0, ""))
-        self.assertTrue(v.say("Careful, person ahead!", 3))
-        self.assertEqual((new.said, v.speaking), (["Careful, person ahead!"], 3))
+        self.assertEqual((v.busy(), v.problem), (False, ""))
+        v.say("Careful, person ahead!")
+        self.assertEqual((new.said, v.busy()), (["Careful, person ahead!"], True))
         # If it cannot be started again, somebody has to know that, and it is tried again later.
         last = self.Engine()
         new.busy, new.again = ended, ended
-        self.assertEqual(v.speaking, 0)
+        self.assertIsNone(v.busy())
         self.assertIn("The pipe is closed", v.problem)
-        self.assertTrue(v.say("Careful, car ahead!", 3))
+        v.say("Careful, car ahead!")
         v._again, v._next = lambda: last, 0
-        self.assertTrue(v.say("Bus stop on the right.", 3))
+        v.say("Bus stop on the right.")
         self.assertEqual((last.said, v.problem), (["Bus stop on the right."], ""))
         v.close()
+        self.assertIsNone(Voice().busy())
 
     @unittest.skipIf(sys.platform != "win32", "needs Windows")
     def test_the_helper_of_the_voice_ends(self):
@@ -838,29 +839,25 @@ class Speaking(unittest.TestCase):
         first = v._engine
         first._p.kill()
         first._p.wait()
-        self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
-        self.assertEqual((v.problem, v._engine is first, v._engine.busy() in (True, False)), ("", False, True))
+        v.say("In 20 meters: 12 steps down.")
+        self.assertEqual((v.problem, v._engine is first, v.busy() in (True, False)), ("", False, True))
         v.close()
 
     def test_a_warning_comes_first(self):
+        """The engine decides, and the voice does it: a warning interrupts, and the rest waits."""
         e = self.Engine()
-        v = Voice(e)
-        v.say("Bus stop on the right.", 1)
-        v.say("Careful, person ahead!", 3)
-        self.assertEqual(e.said[-1], "Careful, person ahead!", "a warning interrupts")
-        self.assertEqual(v.speaking, 3)
-        self.assertTrue(v.say("In 20 meters: 12 steps down.", 2))
-        self.assertFalse(v.say("Bakery on the left.", 1), "less important than what waits")
-        self.assertFalse(v.say("I do not see the ground.", 3, wait=False), "it has to be tried again")
-        self.assertEqual(len(e.said), 2)
-        e.now = False
-        end = time.monotonic() + 2
-        while len(e.said) < 3 and time.monotonic() < end:
-            time.sleep(0.02)
-        self.assertEqual((e.said[-1], v.speaking), ("In 20 meters: 12 steps down.", 2))
-        e.now = False
-        self.assertEqual(v.speaking, 0)
-        v.close()
+        with Navigator(map=MAP, config=install.Config(), voice=Voice(e), places=Path(FOLDER.name) / "nothing.json") as nav:
+            for f in up_the_street(end=60):
+                nav.fix(f)
+            self.assertEqual(len(e.said), 1, "the first news of the map, and everything else waits")
+            nav._do(lambda h: _native.navigator_stopped(h, 0, b"It is broken.", 13, now_ms()))
+            self.assertEqual(e.said[1:], ["The part for the camera has stopped. It is broken."])
+            nav.ask("Where am I?")
+            e.now = False
+            end = time.monotonic() + 2
+            while len(e.said) < 3 and time.monotonic() < end:
+                time.sleep(0.02)
+            self.assertIn("Main Street", e.said[-1])
 
 
 class Going(unittest.TestCase):
@@ -1083,44 +1080,6 @@ class Together(unittest.TestCase):
             self.assertEqual((e.kind, e.level, len([e for e in self.events if "voice" in e.text])), ("problem", 3, 1))
             self.assertIn("no position" if nav.guide else "no map", nav.ask("Where am I?").text)
 
-    def test_an_old_picture_is_no_answer(self):
-        with self.make() as nav, mock.patch.object(navigator, "CURRENT", 0.3):
-            self.assertIn("no picture yet", nav.ask("What is in front of me?").text)
-            self.detector.boxes = [person(3)]
-            picture = numpy.random.default_rng(6).integers(0, 255, (48, 64, 3), numpy.uint8)
-            for _ in range(4):
-                self.pictures.put(picture, now_ms())
-                time.sleep(0.05)
-            self.assertIn("Person ahead", nav.ask("What is in front of me?").text)
-            time.sleep(0.4)
-            self.assertEqual(nav.ask("What is in front of me?").text, navigator.NO_PICTURE)
-            self.assertFalse(nav.state()["warns"])
-
-    def test_a_problem_waits_until_it_can_be_heard(self):
-        engine = Speaking.Engine()
-        nav, said, clock = Navigator(config=install.Config(), voice=Voice(engine), on_event=(events := []).append), engine.said, [100.0]
-        trouble = navigator._Trouble(nav, 4, "I cannot warn you.", "I can warn you again.")
-        with mock.patch.object(navigator.time, "monotonic", lambda: clock[0]):
-
-            def after(seconds, there=True):
-                clock[0] += seconds
-                trouble.look(there)
-                return len(said)
-
-            nav.voice._start("You can ask: ...", 2)
-            self.assertEqual([after(0), after(3.9), after(0.2), after(9)], [1, 1, 1, 1], "somebody listens to an answer")
-            engine.now = False
-            self.assertEqual([after(0.1), said[-1]], [2, "I cannot warn you."])
-            engine.now = False
-            self.assertEqual([after(29), after(2), after(0.1)], [2, 3, 3], "once more, because one sentence is easily missed")
-            engine.now = False
-            self.assertEqual([after(58), after(3)], [3, 4], "and then less often")
-            engine.now = False
-            self.assertEqual([after(1, False), said[-1], after(1, False)], [5, "I can warn you again.", 5])
-            self.assertEqual([after(0), after(3), after(0, False)], [5, 5, 5], "a short trouble is none")
-        self.assertEqual([e.kind for e in events], ["problem"] * 3 + ["status"])
-        nav.close()
-
     def test_a_computer_that_is_too_slow_says_so(self):
         """And not that it does not see the ground."""
         picture = numpy.random.default_rng(7).integers(0, 255, (48, 64, 3), numpy.uint8)
@@ -1131,16 +1090,11 @@ class Together(unittest.TestCase):
 
         with self.make(distances=slowly) as nav:
             end = time.monotonic() + 7
-            while time.monotonic() < end and nav.looked < 6:
+            while time.monotonic() < end and nav.state()["pictures"] < 6:
                 self.pictures.put(picture, now_ms())
                 time.sleep(0.05)
-            self.assertEqual([e.text for e in self.events if e.kind == "problem"], [navigator.TOO_SLOW])
+            self.assertEqual([e.text for e in self.events if e.kind == "problem"], ["This computer is too slow now, so I cannot warn you."])
             self.assertFalse(nav.state()["warns"])
-        # If only every second picture takes long, that is one message and not a new one every few seconds.
-        times = [700, 480] * 9
-        usual = [navigator._usual(times[i : i + 9]) for i in range(9)]
-        self.assertTrue(550 < min(usual) and max(usual) < 630, usual)
-        self.assertEqual(navigator._usual([100] * 8 + [5000]), 100)
 
     def test_silence_must_not_sound_like_safety(self):
         """Without distances, and if no ground is visible for some time, somebody has to know that no warnings come."""

@@ -9,7 +9,7 @@ All calls are local. Nothing in here ever says that a way is free or that somebo
 from .core import Proposal, Sensation, Track
 from .look import Look
 from .navigator import Event, Navigator
-from .scene import THINGS, Ahead, Say, Scene, Seen, Thing, View, thing, view
+from .scene import Ahead, Say, Scene, Seen, Thing, View, thing, view
 from .walk import Fix, Guide, News, Place, Receiver, Recording, import_map, positions, read_gpx
 
 __version__ = "2.1.0"
@@ -29,7 +29,6 @@ __all__ = [
     "Scene",
     "Seen",
     "Sensation",
-    "THINGS",
     "Thing",
     "Track",
     "View",

@@ -1,4 +1,4 @@
-"""Speaks with the voice of the system, so nothing has to be installed. A warning interrupts everything else."""
+"""Speaks with the voice of the system, so nothing has to be installed."""
 
 import base64
 import queue
@@ -115,25 +115,6 @@ class _Command:
         self.stop()
 
 
-class _Silent:
-    """For text output. A sentence takes as long as reading it aloud would, so the next one does not come too early."""
-
-    def __init__(self):
-        self._end = 0.0
-
-    def say(self, text):
-        self._end = time.monotonic() + 0.4 + len(text) / 16
-
-    def stop(self):
-        self._end = 0.0
-
-    def busy(self):
-        return time.monotonic() < self._end
-
-    def close(self):
-        pass
-
-
 def system_voice(rate=2, file=""):
     """The voice of this system. rate goes from -10 to 10. OSError if there is none."""
     if sys.platform == "win32":
@@ -150,96 +131,52 @@ def system_voice(rate=2, file=""):
 
 
 class Voice:
-    """Decides what is spoken. Levels are 0 to 3 as in Scene, and answers to a question count as 2.
+    """The voice of this system. Which sentence comes first is decided in the engine.
 
-    A higher level interrupts a lower one. What has to wait is thrown away if it is not true any more when its turn comes.
     If the program that speaks ends, it is started again. Until that works, problem says why nothing can be heard."""
 
     def __init__(self, engine=None):
-        self._engine = engine or _Silent()
-        self.problem, self._again, self._next = "", None, 0.0
-        self._lock, self._wake = threading.RLock(), threading.Event()
-        self._level, self._waiting, self._open = 0, None, True
-        self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
-        self._thread.start()
+        """Without an engine nobody speaks."""
+        self._engine, self.problem = engine, ""
+        self._again, self._next = None, 0.0
 
-    @property
-    def speaking(self) -> int:
-        """The level of the sentence that is being spoken or comes next, 0 for silence."""
-        with self._lock:
-            if not self._call("busy"):
-                return 0
-            return max(self._level, self._waiting[1] if self._waiting else 0)
+    def busy(self) -> bool | None:
+        """Does it speak right now? None if there is no voice."""
+        return self._call("busy")
 
-    def say(self, text: str, level=1, *, wait=True) -> bool:
-        """Speaks now, or as soon as the current sentence is over. False if something more important is waiting already.
-
-        Without wait it is also False if something as important is being spoken. Whoever has to be heard tries it again."""
-        with self._lock:
-            if self.problem and time.monotonic() > self._next:
-                self._restart(self._again, self.problem)
-            if not self._call("busy"):
-                self._start(text, level)
-            elif level > self._level:
-                self._call("stop")
-                self._start(text, level)
-            elif wait and (self._waiting is None or level >= self._waiting[1]):
-                self._waiting = (text, level, time.monotonic())
-                self._wake.set()
-            else:
-                return False
-            return True
-
-    def _start(self, text, level):
+    def say(self, text: str):
+        if self.problem and time.monotonic() > self._next:
+            self._restart(self._again, self.problem)
         self._call("say", text)
-        self._level = level
+
+    def stop(self):
+        self._call("stop")
 
     def _call(self, what, *args):
         """The camera asks this for every picture, so a voice that breaks must never stop it."""
         for again in (getattr(self._engine, "again", None), None):
+            if self._engine is None:
+                break
             try:
                 return getattr(self._engine, what)(*args)
             except (OSError, ValueError) as e:  # its program or its pipe is gone
                 self._again = self._again or again
                 self._restart(again, f"The voice has stopped. {e}")
-        return getattr(self._engine, what)(*args)
+        return None
 
     def _restart(self, again, why):
-        try:
-            self._engine.close()
-        except (OSError, ValueError):
-            pass
-        self._engine, self.problem, self._next = _Silent(), why, time.monotonic() + 10
+        self.close()
+        self.problem, self._next = why, time.monotonic() + 10
         if again is not None:
             try:
                 self._engine, self.problem = again(), ""
             except OSError:
                 pass
 
-    def _run(self):
-        while self._open:
-            self._wake.wait()
-            time.sleep(0.05)
-            with self._lock:
-                if self._waiting is None:
-                    self._wake.clear()
-                elif not self._call("busy"):
-                    (text, level, since), self._waiting = self._waiting, None
-                    if time.monotonic() - since < (6 if level >= 2 else 3):
-                        self._start(text, level)
-
-    def stop(self):
-        """Silence. The next sentence is spoken again."""
-        with self._lock:
-            self._waiting = None
-            self._call("stop")
-
     def close(self):
-        self._open = False
-        self._wake.set()
-        with self._lock:
-            self._waiting = None
-            try:
-                self._engine.close()
-            except (OSError, ValueError):
-                pass
+        engine, self._engine = self._engine, None
+        try:
+            if engine is not None:
+                engine.close()
+        except (OSError, ValueError):
+            pass

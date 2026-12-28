@@ -149,6 +149,109 @@ int32_t sensation_view(const uint8_t *pixels, size_t len, uint32_t width, uint32
 int32_t sensation_prepare(const uint8_t *pixels, size_t len, uint32_t width, uint32_t height, uint32_t stride,
                           uint32_t channels, int32_t bgr, const float mean[3], const float spread[3],
                           float *out, uint32_t out_width, uint32_t out_height);
+/* ---- Things and detectors ---- */
+/* What the label of a detector means for somebody who walks, such as "Sports Car": group and usual size as in
+   sensation_scene_class, and the spoken name with a final NUL. Returns the length of the name. */
+typedef struct { uint32_t group; float width_m; float height_m; } SensationThing;
+int32_t sensation_thing(const uint8_t *label, size_t len, SensationThing *out, char *name, size_t room);
+/* The names of a public detector in the order of its numbers, one in each line: coco or objects365. Returns the length of
+   the whole list and writes as much as fits with a final NUL, or -1 for an unknown one. */
+int32_t sensation_labels(const uint8_t *name, size_t len, char *out, size_t room);
+/* Reads what detectors like DETR, RT-DETR and D-FINE return. labels: one name in each line, in the order of their numbers.
+   minimum: how sure it has to be, from 0 to 1. limits: lines with a name, a tab and a number for names that need more. */
+typedef struct SensationFinder SensationFinder;
+SensationFinder *sensation_finder_open(const uint8_t *labels, size_t len, float minimum, const uint8_t *limits, size_t limits_len);
+void sensation_finder_close(SensationFinder *);
+/* scores: a line of numbers before the logistic function for every guess, one for each label. boxes: middle, width and
+   height from 0 to 1 for every guess. Fills at most 64 boxes and returns their number. None means that nothing was
+   recognized. It never means that the way is free. */
+int32_t sensation_finder_find(SensationFinder *, const float *scores, const float *boxes, uint32_t guesses, SensationDetection *out);
+
+/* ---- One picture after the other ----
+   Does everything between your models and the sentences: tracks, old pictures, upright pictures, slow devices. For every
+   picture: begin, distances if you measure them, names if begin asks for them, update, then say. */
+typedef struct SensationLook SensationLook;
+/* labels: one name in each line. measures: 1 if distances come, because only they give warnings. view_degrees: what the
+   camera sees along the longer side of its pictures. For the rest see sensation_scene_open. */
+SensationLook *sensation_look_open(const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float street);
+void sensation_look_close(SensationLook *);
+/* 0 leave this picture out, because it is older than the last one, 1 only its distances are needed, 2 also names. Use the
+   time that is in captured_ms afterwards for the rest. */
+int32_t sensation_look_begin(SensationLook *, uint64_t *captured_ms, uint32_t width, uint32_t height);
+int32_t sensation_look_distances(SensationLook *, uint64_t captured_ms, const float *depth, size_t len, uint32_t width, uint32_t height);
+/* begin_ms and end_ms: when the detector began and ended, because names get at most a third of the time. */
+int32_t sensation_look_names(SensationLook *, uint64_t captured_ms, double begin_ms, double end_ms, const SensationDetection *boxes, size_t len);
+/* out has room for 64 entries. Returns their number. */
+int32_t sensation_look_update(SensationLook *, uint64_t now_ms, SensationSeen *out);
+int32_t sensation_look_say(SensationLook *, uint64_t now_ms, int32_t speaking, SensationSeen *about); /* as sensation_scene_say */
+int32_t sensation_look_ahead(SensationLook *, SensationAhead *out); /* 1 if it is known what is ahead */
+int32_t sensation_look_describe(SensationLook *);
+int32_t sensation_look_for(SensationLook *, const uint8_t *name, size_t len); /* 1 if it knows the name. An empty one ends it */
+uint32_t sensation_look_dropped(const SensationLook *); /* pictures whose names came too late */
+const uint8_t *sensation_look_text(const SensationLook *, size_t *len);
+
+/* ---- Everything together ----
+   Decides what is said and what comes first: camera, map, answers and problems. It has no clock, no thread and no device.
+   You pass milliseconds of one clock that never goes back, feed pictures, positions and questions, let the voice of your
+   device carry out what sensation_navigator_order returns, and show what sensation_navigator_event returns.
+   After every call that takes now_ms, ask for both until they return 0. */
+typedef struct SensationNavigator SensationNavigator;
+/* flags: 1 there is a camera, 2 calm, 4 ways without steps, 8 there is a model that answers questions about a picture. */
+SensationNavigator *sensation_navigator_open(uint32_t flags);
+void sensation_navigator_close(SensationNavigator *);
+/* Takes over a guide with its map, or none. Do not use or close it any more. sensation_navigator_guide lends it. */
+int32_t sensation_navigator_map(SensationNavigator *, SensationGuide *);
+SensationGuide *sensation_navigator_guide(SensationNavigator *);
+SensationLook *sensation_navigator_look(SensationNavigator *); /* after sensation_navigator_camera, for the pictures */
+/* Places that somebody has named. Not a number for both forgets one. sensation_navigator_places counts the changes and
+   leaves the places in the text, one in each line as name, lat and lon with tabs: save them when the number changes. */
+int32_t sensation_navigator_place(SensationNavigator *, const uint8_t *name, size_t len, double lat, double lon);
+int32_t sensation_navigator_places(SensationNavigator *);
+
+/* 1 the voice speaks, 0 it is silent, -1 there is none. Belongs before every call that takes now_ms. */
+int32_t sensation_navigator_speaks(SensationNavigator *, int32_t busy);
+int32_t sensation_navigator_voice_fails(SensationNavigator *, const uint8_t *why, size_t len); /* empty: it works again */
+/* 1 if a sentence waits. Then sensation_navigator_tick belongs about twenty times in a second. */
+int32_t sensation_navigator_waits(const SensationNavigator *);
+int32_t sensation_navigator_tick(SensationNavigator *, uint64_t now_ms);
+/* 0 nothing, 1 be quiet now, 2 speak what is in the text. */
+int32_t sensation_navigator_order(SensationNavigator *);
+/* kind: 0 camera, 1 map, 2 answer, 3 status, 4 problem. level: 0 for a screen only, 1 worth knowing, 2 important, 3 a
+   warning. degrees: negative is left, not a number if there is none. pattern: milliseconds on, off, on, ... for vibration,
+   0 after the last one. The text has the fields detail, tool, argument, status and sentence, separated by tabs. With a
+   tool it is a command that the navigator does not carry out, such as an alarm. */
+typedef struct { uint32_t kind; uint32_t level; float degrees; uint32_t pattern[5]; } SensationEvent;
+int32_t sensation_navigator_event(SensationNavigator *, SensationEvent *out); /* 1 there was one, 0 none */
+
+int32_t sensation_navigator_fix(SensationNavigator *, const SensationFix *, uint64_t now_ms);
+/* Instead of it, about twice in a second: a position or NULL, and why there is none. It then also tells if the position is
+   lost. over is 1 after the end of a recorded walk. */
+int32_t sensation_navigator_received(SensationNavigator *, const SensationFix *, const uint8_t *problem, size_t len, int32_t over, uint64_t now_ms);
+
+/* The models are ready. As sensation_look_open, and usual_ms is what a picture needs on this device, 0 if unknown. */
+int32_t sensation_navigator_camera(SensationNavigator *, const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float street, double usual_ms);
+/* For every picture: watch before you wait for it, then no_picture after half a second without one, or picture, everything
+   of sensation_look until update, and looked. blind is 1 if sensation_view says that the lens is covered. */
+int32_t sensation_navigator_watch(SensationNavigator *, uint64_t now_ms);
+int32_t sensation_navigator_no_picture(SensationNavigator *, const uint8_t *problem, size_t len, uint64_t now_ms);
+int32_t sensation_navigator_picture(SensationNavigator *, uint64_t now_ms);
+int32_t sensation_navigator_looked(SensationNavigator *, uint64_t captured_ms, int32_t blind, uint64_t now_ms);
+/* A part has failed and will be started again, 0 camera, 1 position. Some times in every second until then. */
+int32_t sensation_navigator_stopped(SensationNavigator *, uint32_t part, const uint8_t *why, size_t len, uint64_t now_ms);
+
+/* A question or a wish in English or German. local_seconds: the clock on the wall as seconds since 1970. The answer is in
+   out and in the text, and it also arrives as an event. 1 means that the model for pictures has to answer with the newest
+   picture: the sentence is the question, empty for a description, and the detail is "read" if it has to read a text.
+   Pass its answer to sensation_navigator_answered, or why it has failed. */
+int32_t sensation_navigator_ask(SensationNavigator *, const uint8_t *words, size_t len, int64_t local_seconds, uint64_t now_ms, SensationEvent *out);
+int32_t sensation_navigator_answered(SensationNavigator *, const uint8_t *words, size_t len, int32_t failed, uint64_t now_ms, SensationEvent *out);
+/* warns: could it warn right now? latency: from a picture to its sentence, usual and at most in 95 of 100 pictures.
+   The text has what the camera looks for, a tab and how far it is to the place that somebody goes to. */
+typedef struct {
+  uint64_t pictures; uint32_t too_old; uint32_t warns; uint32_t latency_ms; uint32_t latency_95_ms; uint32_t position; uint32_t going;
+} SensationState;
+int32_t sensation_navigator_state(SensationNavigator *, uint64_t now_ms, SensationState *out);
+const uint8_t *sensation_navigator_text(const SensationNavigator *, size_t *len);
 #ifdef __cplusplus
 }
 #endif

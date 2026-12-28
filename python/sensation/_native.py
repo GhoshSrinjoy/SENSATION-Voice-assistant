@@ -73,15 +73,52 @@ class Ahead(c.Structure):
     ]
 
 
+class Thing(c.Structure):
+    _fields_ = [
+        ("group", c.c_uint32),
+        ("width", c.c_float),
+        ("height", c.c_float),
+    ]
+
+
+class Event(c.Structure):
+    _fields_ = [
+        ("kind", c.c_uint32),
+        ("level", c.c_uint32),
+        ("degrees", c.c_float),
+        ("pattern", c.c_uint32 * 5),
+    ]
+
+
+class State(c.Structure):
+    _fields_ = [
+        ("pictures", c.c_uint64),
+        ("too_old", c.c_uint32),
+        ("warns", c.c_uint32),
+        ("latency", c.c_uint32),
+        ("latency_95", c.c_uint32),
+        ("position", c.c_uint32),
+        ("going", c.c_uint32),
+    ]
+
+
 Progress = c.CFUNCTYPE(None, c.POINTER(c.c_char), c.c_size_t, c.c_void_p)
 
 _H, _P = c.c_void_p, c.POINTER
-_U32, _I32, _U64, _SIZE, _F32, _TEXT = c.c_uint32, c.c_int32, c.c_uint64, c.c_size_t, c.c_float, c.c_char_p
+_U32, _I32, _U64, _SIZE, _F32, _F64, _TEXT = c.c_uint32, c.c_int32, c.c_uint64, c.c_size_t, c.c_float, c.c_double, c.c_char_p
+
+
+def _checked(code, function, args):
+    if code == -5:
+        raise RuntimeError(f"The engine has failed in {function.__name__}.")
+    return code
 
 
 def _function(name, result, *args):
     f = getattr(library, "sensation_" + name)
     f.restype, f.argtypes = result, list(args)
+    if result is _I32:
+        f.errcheck = _checked
     return f
 
 
@@ -101,7 +138,7 @@ guide_update = _function("guide_update", _I32, _H, _P(Fix))
 guide_facing = _function("guide_facing", None, _H, _F32)
 guide_ask = _function("guide_ask", _I32, _H, _U32)
 guide_find = _function("guide_find", _I32, _H, _TEXT, _SIZE, _U32)
-guide_go = _function("guide_go", _I32, _H, c.c_double, c.c_double, _TEXT, _SIZE, _TEXT, _SIZE, _U32)
+guide_go = _function("guide_go", _I32, _H, _F64, _F64, _TEXT, _SIZE, _TEXT, _SIZE, _U32)
 guide_leave = _function("guide_leave", None, _H)
 guide_text = _function("guide_text", _H, _H, _P(_SIZE))
 map_import = _function("map_import", _I32, _TEXT, _SIZE, _TEXT, _SIZE, _TEXT, _SIZE, Progress, _H, _TEXT, _SIZE)
@@ -123,6 +160,51 @@ scene_look_for = _function("scene_look_for", None, _H, c.c_int64)
 scene_say = _function("scene_say", _I32, _H, _U64, _I32, _P(Seen))
 scene_describe = _function("scene_describe", _I32, _H)
 scene_text = _function("scene_text", _H, _H, _P(_SIZE))
+
+thing = _function("thing", _I32, _TEXT, _SIZE, _P(Thing), _TEXT, _SIZE)
+labels = _function("labels", _I32, _TEXT, _SIZE, _TEXT, _SIZE)
+finder_open = _function("finder_open", _H, _TEXT, _SIZE, _F32, _TEXT, _SIZE)
+finder_close = _function("finder_close", None, _H)
+finder_find = _function("finder_find", _I32, _H, _H, _H, _U32, _P(Box))
+
+look_open = _function("look_open", _H, _TEXT, _SIZE, _I32, _F32, _F32, _F32)
+look_close = _function("look_close", None, _H)
+look_begin = _function("look_begin", _I32, _H, _P(_U64), _U32, _U32)
+look_distances = _function("look_distances", _I32, _H, _U64, _H, _SIZE, _U32, _U32)
+look_names = _function("look_names", _I32, _H, _U64, _F64, _F64, _P(Box), _SIZE)
+look_update = _function("look_update", _I32, _H, _U64, _P(Seen))
+look_say = _function("look_say", _I32, _H, _U64, _I32, _P(Seen))
+look_ahead = _function("look_ahead", _I32, _H, _P(Ahead))
+look_describe = _function("look_describe", _I32, _H)
+look_for = _function("look_for", _I32, _H, _TEXT, _SIZE)
+look_dropped = _function("look_dropped", _U32, _H)
+look_text = _function("look_text", _H, _H, _P(_SIZE))
+
+navigator_open = _function("navigator_open", _H, _U32)
+navigator_close = _function("navigator_close", None, _H)
+navigator_map = _function("navigator_map", _I32, _H, _H)
+navigator_guide = _function("navigator_guide", _H, _H)
+navigator_look = _function("navigator_look", _H, _H)
+navigator_place = _function("navigator_place", _I32, _H, _TEXT, _SIZE, _F64, _F64)
+navigator_places = _function("navigator_places", _I32, _H)
+navigator_speaks = _function("navigator_speaks", _I32, _H, _I32)
+navigator_voice_fails = _function("navigator_voice_fails", _I32, _H, _TEXT, _SIZE)
+navigator_tick = _function("navigator_tick", _I32, _H, _U64)
+navigator_waits = _function("navigator_waits", _I32, _H)
+navigator_order = _function("navigator_order", _I32, _H)
+navigator_event = _function("navigator_event", _I32, _H, _P(Event))
+navigator_fix = _function("navigator_fix", _I32, _H, _P(Fix), _U64)
+navigator_received = _function("navigator_received", _I32, _H, _P(Fix), _TEXT, _SIZE, _I32, _U64)
+navigator_camera = _function("navigator_camera", _I32, _H, _TEXT, _SIZE, _I32, _F32, _F32, _F32, _F64)
+navigator_watch = _function("navigator_watch", _I32, _H, _U64)
+navigator_no_picture = _function("navigator_no_picture", _I32, _H, _TEXT, _SIZE, _U64)
+navigator_picture = _function("navigator_picture", _I32, _H, _U64)
+navigator_looked = _function("navigator_looked", _I32, _H, _U64, _I32, _U64)
+navigator_stopped = _function("navigator_stopped", _I32, _H, _U32, _TEXT, _SIZE, _U64)
+navigator_ask = _function("navigator_ask", _I32, _H, _TEXT, _SIZE, c.c_int64, _U64, _P(Event))
+navigator_answered = _function("navigator_answered", _I32, _H, _TEXT, _SIZE, _I32, _U64, _P(Event))
+navigator_state = _function("navigator_state", _I32, _H, _U64, _P(State))
+navigator_text = _function("navigator_text", _H, _H, _P(_SIZE))
 
 view = _function("view", _I32, _H, _SIZE, _U32, _U32, _U32, _U32, _P(View))
 prepare = _function(

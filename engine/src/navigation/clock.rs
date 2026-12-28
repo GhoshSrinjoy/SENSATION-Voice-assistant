@@ -10,9 +10,8 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468
 }
 
-/// The date of a moment in seconds since 1970, for example 2026-12-27.
-#[cfg(any(feature = "import", test))]
-pub fn date(seconds: i64) -> String {
+/// Year, month and day of a moment in seconds since 1970.
+fn calendar(seconds: i64) -> (i64, i64, i64) {
     let z = seconds.div_euclid(86_400) + 719_468;
     let era = z.div_euclid(146_097);
     let day_of_era = z - era * 146_097;
@@ -22,8 +21,28 @@ pub fn date(seconds: i64) -> String {
     let m = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * m + 2) / 5 + 1;
     let month = if m < 10 { m + 3 } else { m - 9 };
-    let year = of_era + era * 400 + i64::from(month <= 2);
+    (of_era + era * 400 + i64::from(month <= 2), month, day)
+}
+
+/// The date of a moment in seconds since 1970, for example 2026-12-27.
+#[cfg(any(feature = "import", test))]
+pub fn date(seconds: i64) -> String {
+    let (year, month, day) = calendar(seconds);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The same as people say it: Sunday, December 27.
+pub fn spoken_date(seconds: i64) -> String {
+    const DAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let (_, month, day) = calendar(seconds);
+    format!("{}, {} {day}", DAYS[seconds.div_euclid(86_400).rem_euclid(7) as usize], MONTHS[month as usize - 1])
+}
+
+/// 09:05
+pub fn spoken_time(seconds: i64) -> String {
+    let minutes = seconds.div_euclid(60).rem_euclid(1440);
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
 /// Seconds since 1970 of a time such as 2020-01-01T10:00:02.5Z or 2020-01-01T10:00:02+01:00.
@@ -71,6 +90,9 @@ mod tests {
         assert_eq!(date(0), "1970-01-01");
         assert_eq!(date(951_782_400), "2000-02-29");
         assert_eq!(date(-1), "1969-12-31");
+        let moment = seconds("2026-12-28T09:05:59Z").unwrap() as i64;
+        assert_eq!((spoken_date(moment), spoken_time(moment)), ("Monday, December 28".into(), "09:05".into()));
+        assert_eq!((spoken_date(-1), spoken_time(-1)), ("Wednesday, December 31".into(), "23:59".into()));
         assert_eq!(seconds("2000-02-29T00:00:00Z"), Some(951_782_400.0));
         for day in (-800_000..800_000).step_by(37) {
             let t = day * 86_400;

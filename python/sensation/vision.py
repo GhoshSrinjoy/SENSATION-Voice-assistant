@@ -4,10 +4,10 @@ Needs numpy and onnxruntime, which `sensation setup` installs."""
 
 import ctypes as c
 import json
+import weakref
 from pathlib import Path
 
 from . import _native, runtime
-from .scene import thing
 
 
 def about(model) -> dict[str, str]:
@@ -56,7 +56,10 @@ def labels(name) -> list[str]:
 
     A model file needs a note "labels" with a list in JSON."""
     if Path(name).suffix != ".onnx":
-        return Path(__file__).with_name("labels").joinpath(f"{name}.txt").read_text("utf8").splitlines()
+        room, known = c.create_string_buffer(32768), str(name).encode()
+        if _native.labels(known, len(known), room, len(room)) < 0:
+            raise ValueError(f"I know no list of names that is called {name}.")
+        return room.value.decode().splitlines()
     names = json.loads(about(name).get("labels") or "[]")
     if not names or not isinstance(names, list):
         raise ValueError(f"{Path(name).name} does not say what its classes are called. It needs a note labels with a list in JSON.")
@@ -88,18 +91,17 @@ class Detector:
         self._np = numpy
         self.names = list(names if names is not None else labels(model))
         self.size, self.minimum, self.backend = size, minimum, backend
-        # A sports car and a car are the same thing for somebody who walks, so they get the same number.
-        first = {}
-        self._same = [first.setdefault(thing(name).name, i) for i, name in enumerate(self.names)]
         fixed = dict(batch_size=1, num_channels=3, height=size, width=size)
         self._session = runtime.session(model, backend, sizes=fixed, threads=threads, cache=cache)
         self._input = self._session.get_inputs()[0].name
         self._picture = numpy.empty((1, 3, size, size), numpy.float32)
         self._zero, self._one = (c.c_float * 3)(0, 0, 0), (c.c_float * 3)(1, 1, 1)
         limits = limits_of(model) if limits is None else limits
-        least = numpy.array([min(max(minimum, limits.get(name, 0)), 0.99) for name in self.names], numpy.float32)
-        # A score of 0.5 is 0 before the logistic function. Comparing there saves the function for 100,000 numbers.
-        self._floors = numpy.log(least / (1 - least))
+        texts = "\n".join(self.names).encode(), "".join(f"{name}\t{least}\n" for name, least in limits.items()).encode()
+        self._finder = _native.finder_open(texts[0], len(texts[0]), minimum, texts[1], len(texts[1]))
+        if not self._finder:
+            raise ValueError("The names or the limits of this detector cannot be used.")
+        weakref.finalize(self, _native.finder_close, self._finder)
 
     def __call__(self, picture, *, bgr=True) -> list[tuple[int, float, float, float, float, float]]:
         """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow."""
@@ -107,23 +109,12 @@ class Detector:
         out = self._picture
         _prepare(picture, bgr, self._zero, self._one, out)
         logits, boxes = self._session.run(["logits", "pred_boxes"], {self._input: out})
-        logits, boxes = np.where(logits[0] > self._floors, logits[0], -np.inf), boxes[0]
-        best = logits.max(1)
-        keep = np.nonzero(best > -np.inf)[0]
-        keep = keep[np.argsort(-best[keep])][:128]
-        if not len(keep):
-            return []
-        scores = 1 / (1 + np.exp(-best[keep]))
-        classes = logits[keep].argmax(1)
-        middle, half = boxes[keep, :2], boxes[keep, 2:] / 2
-        corners = np.clip(np.concatenate([middle - half, middle + half], 1), 0, 1)
-        found = []
-        for k, s, (x, y, r, b) in zip(classes.tolist(), scores.tolist(), corners.tolist()):
-            k = self._same[k]
-            # The same thing with two names, such as car and van, is said once. The surer name wins.
-            if r > x and b > y and not any(_overlap((x, y, r, b), f[2:]) > 0.8 for f in found):
-                found.append((k, min(s, 1.0), x, y, r, b))
-        return found[:64]
+        logits, boxes = (np.ascontiguousarray(x[0], np.float32) for x in (logits, boxes))
+        if logits.shape != (len(boxes), len(self.names)) or boxes.shape[1] != 4:
+            raise ValueError(f"This detector knows {logits.shape[1]} things, but it has {len(self.names)} names.")
+        found = (_native.Box * 64)()
+        count = _native.finder_find(self._finder, logits.ctypes.data, boxes.ctypes.data, len(boxes), found)
+        return [(b.class_id, b.confidence, *b.xyxy) for b in found[:count]]
 
 
 def _prepare(picture, bgr, mean, spread, out):
@@ -173,10 +164,3 @@ class Distances:
             self._picture = self._np.empty((1, 3, high, wide), self._np.float32)
         _prepare(picture, bgr, self._mean, self._spread, self._picture)
         return self._session.run(["depth"], {"pixel_values": self._picture})[0][0]
-
-
-def _overlap(a, b):
-    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
-    if w <= 0 or h <= 0:
-        return 0.0
-    return w * h / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h)

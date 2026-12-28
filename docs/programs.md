@@ -40,7 +40,7 @@ with Look(install.open_detector(config), install.open_distances(config)) as look
     for picture in my_camera():
         look(now_ms(), picture)
         if say := look.say(now_ms()):
-            print(say.level, say.text, look.scene.ahead)
+            print(say.level, say.text, look.ahead)
 ```
 
 For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly.

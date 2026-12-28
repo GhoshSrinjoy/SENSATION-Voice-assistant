@@ -220,10 +220,10 @@ def look(args):
     eyes = Look(install.open_detector(config), install.open_distances(config), view_degrees=args.view, camera_metres=args.height)
     try:
         seen = eyes(0, picture, lambda: 0)
-        ahead = eyes.scene.ahead
+        ahead = eyes.ahead
         if args.json:
             return _say(json.dumps(dict(seen=[asdict(s) for s in seen], ahead=ahead and asdict(ahead))))
-        _say(eyes.scene.describe())
+        _say(eyes.describe())
     finally:
         eyes.close()
 
