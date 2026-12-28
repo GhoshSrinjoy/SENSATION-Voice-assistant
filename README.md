@@ -11,6 +11,11 @@
 
 SENSATION helps blind people to find their way on foot and to use a computer. It works offline. There is an app for Android phones and a program for Windows, Linux and macOS, and both have the same engine.
 
+<p>
+  <a href="https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk"><img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/download.png" width="340" alt="Download the app for Android 8 or newer"></a>
+  <a href="https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#on-a-computer"><img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/computer.png" width="340" alt="Set up a computer with Windows, Linux or macOS"></a>
+</p>
+
 <img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
 
 <sub>The boxes, distances and sentences are what the program measured and said at that moment. Video: [Walking in Bramwell, West Virginia](https://commons.wikimedia.org/wiki/File:Walking_in_Bramwell,_West_Virginia-CGdK9mVUfQw.webm) by James East, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened and drawn on.</sub>
@@ -24,6 +29,8 @@ SENSATION helps blind people to find their way on foot and to use a computer. It
 
 ### On a phone
 
+**[Download the app](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk)** with your phone and open the file. It has 44 MB. The phone asks once whether your browser may install apps, because this one is in no store yet. [Here is every step](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md#get-the-app).
+
 The app needs no computer and no commands. Every page of the first start is spoken. You answer with your voice or with big buttons at the bottom of the screen, and TalkBack works as well.
 
 <img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/app.png" width="854" alt="Three pages of the app. The first one says: Welcome to SENSATION. I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone. I make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog. Its button is Continue. The second one says: The map. You are in Berlin, Germany. I load a file with 100 megabytes and make a map of everything within 15 kilometers around you. After that the map needs no network. Its buttons are Load this map, and Without a map for now. The third one belongs to a walk and says: I am with you. Careful, person slightly left! The camera can warn you now. I know your position. Its buttons are Ask me something, and Stop.">
@@ -35,7 +42,7 @@ The app needs no computer and no commands. Every page of the first start is spok
 
 It speaks with the voice of your phone and understands you with the speech recognition of your phone, whoever has made them. If that needs a network, it tells you before you allow the microphone.
 
-The app is new. It was tried on virtual phones and not yet on a real one, and it is in no store yet. [On your phone](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md) tells how to get it, how to walk with it, and what was tested.
+The app is new. It was tried on virtual phones and not yet on a real one. [On your phone](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md) tells how to walk with it and what was tested.
 
 ### On a computer
 
@@ -202,6 +209,6 @@ What was built somewhere else can be packed as well: set `SENSATION_LIBRARY` to 
 
 ## Next steps
 
-1. Try the app on real phones, and put it where everybody can install it with one touch. Then the same for the iPhone, with the same engine.
+1. Try the app on real phones, and put it into a store, so that it installs and updates with one touch. Then the same for the iPhone, with the same engine.
 2. Record walks with the consent of everybody involved, together with blind people and mobility trainers, and check which warnings come, how early they come and which are wrong.
 3. Learn from such recordings what stays invisible today: kerbs, open doors, branches at head height and other things without a name in the public models.
