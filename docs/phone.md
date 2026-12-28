@@ -7,7 +7,7 @@ This page tells how to get the app for Android, what happens at the first start,
 ## What you need
 
 * A phone with Android 8 or newer and a 64-bit processor. Nearly every phone of the last years has one.
-* About 300 MB of free space, and a network connection for the first start. After that it works without one.
+* About 300 MB of free space, and for a moment also room for the file of your region, for example 100 MB for Berlin. The first start needs a network connection. After that it works without one.
 * For the warnings of the camera, a phone that is fast enough. The app measures yours and tells you the result. With less than 3 GB of memory it recommends the map alone.
 * Headphones that leave your ears open, and something to hang the phone around your neck.
 
@@ -15,10 +15,12 @@ This page tells how to get the app for Android, what happens at the first start,
 
 It is in no store yet. There are two ways until then:
 
-* **Take a finished one.** Open the [newest builds](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml?query=branch%3Amain+is%3Asuccess), choose the first one and load "Android app" at the end of its page. You have to be signed in to GitHub for that. Unpack it, copy `app-debug.apk` to the phone and open it there. Android then asks whether it may install apps from this source.
+* **Take a finished one.** GitHub builds the app after every change and keeps it for 90 days. Open the [newest builds](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml?query=branch%3Amain+is%3Asuccess), choose the first one and load "Android app" at the end of its page. You have to be signed in to GitHub for that. Unpack it, copy `app-debug.apk` to the phone and open it there. Android then asks whether it may install apps from this source.
 * **Build it yourself.** [Build and test](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#build-and-test) has the command.
 
 Every build on GitHub has another signature. So a newer one does not install over an older one: remove the old one first, and then set the app up again.
+
+In January 2027 Google [begins to ask for a registered developer](https://developer.android.com/blog/posts/android-developer-verification-2027) in all countries, first in the stores and over several months for apps from everywhere else too. SENSATION is not registered yet. After that, such an app can still be installed from a computer with `adb`, or after a [setting on the phone](https://developer.android.com/developer-verification/guides/faq) that takes a restart and a day of waiting.
 
 ## The first start
 
@@ -91,6 +93,7 @@ Some phones close apps that work in the background, to save battery. Open the se
 
 * The whole first start by voice, by touch and with the gestures of TalkBack, and walks with questions, a locked screen, headphones with a button, no network, no position, no voice and a driver that hangs. All of that on virtual phones with Android 9 and 16.
 * Every change is built and started automatically on virtual phones with Android 8 and 16.
+* The version for real phones has another processor than a PC. It was only tried on a virtual phone that translates it, and never on such a processor itself.
 * Not tested: any real phone, a real loudspeaker next to a real street, and above all people who depend on it. If you try it, please [tell what happened](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues).
 
 The app cannot read text aloud or describe a picture yet. The computer can, because it has more memory for a bigger model. There is no app for the iPhone yet.

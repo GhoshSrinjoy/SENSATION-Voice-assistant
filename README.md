@@ -188,9 +188,11 @@ python tests/test_package.py
 
 `pip install .` builds only the engine, which takes less than a minute on a PC. The voice assistant for the desktop takes some minutes and about 4 GB of disk space, so only `sensation setup desktop` builds it.
 
-The app needs the [command-line tools of Android](https://developer.android.com/studio#command-line-tools-only), Java 21 and two more targets for Rust. The build itself loads the rest of the Android tools. The last line builds the app and puts it on the phone that is connected:
+The app needs Java 21 and the [command-line tools of Android](https://developer.android.com/studio#command-line-tools-only), with `ANDROID_HOME` set to their folder. The build itself loads what else is missing. The last line builds the app and puts it on the phone that is connected:
 
 ```sh
+sdkmanager --licenses
+sdkmanager "ndk;29.0.14206865"
 rustup target add aarch64-linux-android x86_64-linux-android
 cd platforms/android
 ./gradlew :app:installDebug
