@@ -211,14 +211,16 @@ It does not work well indoors, where it warned 25 times in a minute, nor at nigh
 
 On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. So do requests for places: the program knows about 340 ways to begin them and words for 150 kinds of places. One sentence takes about 10 microseconds.
 
-**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090. The time counts from the picture of the camera to the decision what to say, with names but without distances. The distances come on top: about 5 ms on NVIDIA graphics and 75 to 105 ms on the processor.
+**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090, while other programs used about a quarter of the processor. The time counts from the picture of the camera to the decision what to say, with distances and names.
 
 | Way | Model and input | Median | 95% of the pictures |
 |---|---|---:|---:|
-| NVIDIA graphics | medium, 640 | 25 ms | 45 ms |
-| any graphics processor (WebGPU) | small, 512 | 35 ms | 53 ms |
-| processor, 4 threads (OpenVINO) | small, 512 | 78 ms | 93 ms |
-| processor, 2 threads | nano, 416 | 65 ms | 93 ms |
+| NVIDIA graphics | medium, 640 | 30 ms | 52 ms |
+| any graphics processor (WebGPU) | small, 512 | 47 ms | 66 ms |
+| processor, 4 threads (OpenVINO) | small, 512 | 151 ms | 203 ms |
+| processor, 4 threads (OpenVINO) | nano, 416 | 135 ms | 153 ms |
+| processor, 4 threads | nano, 416 | 175 ms | 230 ms |
+| processor, 2 threads | nano, 416 | 281 ms | 324 ms |
 
 The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
 
