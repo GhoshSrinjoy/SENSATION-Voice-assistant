@@ -122,6 +122,11 @@ class Storage(private val context: Context) {
         get() = own.getBoolean("noSteps", false)
         set(value) = own.edit().putBoolean("noSteps", value).apply()
 
+    /** Do the volume buttons choose, see [Keys]? */
+    var keys: Boolean
+        get() = own.getBoolean("keys", true)
+        set(value) = own.edit().putBoolean("keys", value).apply()
+
     /** For which voice the sounds of [Clips] were made. */
     var voice: String
         get() = own.getString("voice", "").orEmpty()
@@ -136,6 +141,11 @@ class Storage(private val context: Context) {
     var wish: Wish?
         get() = own.getString("wish", null)?.split('\t')?.takeIf { it.size == 5 }?.let { (name, url, bytes, lat, lon) -> Wish(Region(name, url, bytes.toLong()), lat.toDouble(), lon.toDouble()) }
         set(value) = own.edit().putString("wish", value?.run { "${region.name}\t${region.url}\t${region.bytes}\t$lat\t$lon" }).apply()
+
+    /** Does the map know districts and towns? The ones that version 2.1 has made do not. */
+    var districts: Boolean
+        get() = own.getBoolean("districts", false)
+        set(value) = own.edit().putBoolean("districts", value).apply()
 
     /** The file name of the map that is used, empty without one. */
     var map: String

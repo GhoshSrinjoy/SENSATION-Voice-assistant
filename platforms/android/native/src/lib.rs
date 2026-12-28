@@ -304,6 +304,14 @@ native! {
 }
 
 native! {
+    /// Where the phone was before the walk, `age` milliseconds ago. In a building the first new position can take long.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_wasAt(_env, number: jlong, lat: jdouble, lon: jdouble, accuracy: jfloat, age: jlong, now: jlong) {
+        lock(&walk(number)?.navigator).was_at(Fix { lat, lon, accuracy, time: 0.0 }, age.max(0) as u64, now as u64);
+        Ok(())
+    }
+}
+
+native! {
     /// Where the phone points, in degrees from north.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_facing(_env, number: jlong, degrees: jfloat) {
         lock(&walk(number)?.navigator).facing(degrees);

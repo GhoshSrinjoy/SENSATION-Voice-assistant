@@ -47,6 +47,9 @@ internal object Native {
     @JvmStatic external fun received(
         walk: Long, there: Boolean, lat: Double, lon: Double, accuracy: Float, time: Double, problem: String, now: Long,
     )
+
+    /** Where the phone was before the walk, [age] milliseconds ago. */
+    @JvmStatic external fun wasAt(walk: Long, lat: Double, lon: Double, accuracy: Float, age: Long, now: Long)
     @JvmStatic external fun facing(walk: Long, degrees: Float)
     @JvmStatic external fun place(walk: Long, name: String, lat: Double, lon: Double)
     @JvmStatic external fun places(walk: Long): String

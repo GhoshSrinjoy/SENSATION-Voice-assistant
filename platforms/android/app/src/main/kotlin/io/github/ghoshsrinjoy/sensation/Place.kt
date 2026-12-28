@@ -19,10 +19,14 @@ import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.atan2
 
-/** The positions of this phone, once in every second. They stay on it. [rough] ones are enough to choose a map. */
+/**
+ * The positions of this phone, once in every second. They stay on it. [rough] ones are enough to choose a map. Satellites do
+ * not reach into a house, so the ones from Wi-Fi and masts count too, as long as nothing better is there.
+ */
 class Place(private val context: Context, private val rough: Boolean = false, private val found: (Location) -> Unit) : LocationListener {
     private val manager = context.getSystemService(LocationManager::class.java)
     private var fused = 0L
+    private var satellites = 0L
 
     /** Why there is no position, or an empty text. */
     val problem: String
@@ -37,7 +41,7 @@ class Place(private val context: Context, private val rough: Boolean = false, pr
     fun start() {
         if (!allowed(context)) return
         val all = manager.allProviders
-        for (provider in listOf(FUSED, LocationManager.GPS_PROVIDER, if (rough) LocationManager.NETWORK_PROVIDER else "").filter { it in all }) {
+        for (provider in listOf(FUSED, LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).filter { it in all }) {
             try {
                 if (Build.VERSION.SDK_INT >= 31) {
                     // Without high accuracy a phone may leave the satellites out.
@@ -63,9 +67,13 @@ class Place(private val context: Context, private val rough: Boolean = false, pr
 
     override fun onLocationChanged(location: Location) {
         if (!location.hasAccuracy()) return
-        // Most phones put together what every part of them knows. While that works, the satellites alone would contradict it.
+        // Most phones put together what every part of them knows. While that works, a part alone would contradict it.
         val now = SystemClock.elapsedRealtime()
-        if (location.provider == FUSED) fused = now else if (!rough && fused != 0L && now - fused < 5000) return
+        when (location.provider) {
+            FUSED -> fused = now
+            LocationManager.GPS_PROVIDER -> if (!rough && now - fused < 5000) return else satellites = now
+            else -> if (!rough && (now - fused < 5000 || now - satellites < 15_000)) return
+        }
         found(location)
     }
 

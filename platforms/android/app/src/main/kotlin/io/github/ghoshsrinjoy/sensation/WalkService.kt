@@ -11,7 +11,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.location.Location
-import android.media.AudioAttributes
+import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.BatteryManager
@@ -20,11 +20,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.os.VibrationAttributes
 import android.os.VibrationEffect
-import android.os.Vibrator
 import android.util.Log
 import android.view.KeyEvent
+import android.view.accessibility.AccessibilityManager
 import androidx.camera.core.ImageProxy
 import androidx.lifecycle.LifecycleService
 import java.io.File
@@ -53,7 +52,6 @@ class WalkService : LifecycleService() {
     private var models = newThread()
     private val storage by lazy { Storage(this) }
     private val ear by lazy { Ear(this) }
-    private val vibrator by lazy { getSystemService(Vibrator::class.java) }
     private var walk = 0L
     private var speaker: Speaker? = null
     private var camera: Eye? = null
@@ -67,6 +65,15 @@ class WalkService : LifecycleService() {
     /** A warning has interrupted somebody who asked something. It listens again after that, but not forever. */
     private var interrupted = false
     private var attempts = 0
+
+    /** What somebody wants with a button, and whether the voice names a thing that the volume buttons can choose. */
+    private var wish: (() -> Unit)? = null
+    private var names = false
+    private var sure = 0L
+
+    /** What the voice of the walk has said last, and the last warning. */
+    private var spoken = ""
+    private var warning = ""
     private var half = 0L
     private var full = 0L
 
@@ -78,6 +85,9 @@ class WalkService : LifecycleService() {
     private var pictures = 0
 
     val listens: Boolean get() = ear.listens
+
+    /** The volume buttons, see [adjust]. While this app is open, it passes them on. */
+    val keys by lazy { Keys(this, true, ::things) { _, thing -> name(thing.label) } }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -118,7 +128,11 @@ class WalkService : LifecycleService() {
         if (sees) camera = newCamera()
         if (finds) {
             compass = Compass(this) { if (walk != 0L) Native.facing(walk, it) }.also(Compass::start)
-            place = Place(this) { fix = it; compass?.at(it) }.also { it.start() }
+            place = Place(this) { fix = it; compass?.at(it) }.also { p ->
+                val now = SystemClock.elapsedRealtime()
+                p.last()?.let { Native.wasAt(walk, it.latitude, it.longitude, it.accuracy, now - it.elapsedRealtimeNanos / 1_000_000, now) }
+                p.start()
+            }
         }
         button = MediaSession(this, "sensation").apply {
             setCallback(object : MediaSession.Callback() {
@@ -128,6 +142,9 @@ class WalkService : LifecycleService() {
                     if (key?.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) listen()
                     return true
                 }
+            })
+            if (storage.keys) setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
+                override fun onAdjustVolume(direction: Int) = adjust(direction)
             })
             setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE).setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
             isActive = true
@@ -227,12 +244,19 @@ class WalkService : LifecycleService() {
         override fun run() {
             if (walk == 0L) return
             val now = SystemClock.elapsedRealtime()
-            Native.tick(walk, speaker?.speaks == true, ear.listens, now)
+            val speaks = speaker?.speaks == true
+            names = names && speaks
+            Native.tick(walk, speaks, ear.listens || names || wish != null, now)
             if (now >= half) {
                 half = now + 500
                 sometimes(now)
             }
             pass()
+            wish?.takeUnless { speaker?.speaks == true && spoken == warning }?.let { does ->
+                wish = null
+                speaker?.stop()
+                does()
+            }
             if (interrupted && speaker?.speaks != true) hear()
             main.removeCallbacks(this)
             main.postDelayed(this, 100)
@@ -269,9 +293,11 @@ class WalkService : LifecycleService() {
                 ear.stop()
                 interrupted = attempts++ < 2
             }
-            if (order == "stop") speaker?.stop() else speaker?.say(order.substring(4)) { main.post(tick) }
+            names = false
+            if (order == "stop") speaker?.stop() else speaker?.say(order.substring(4).also { spoken = it }) { main.post(tick) }
         }
         for (e in generateSequence { Native.event(walk) }.map(Event::read)) {
+            if (e.kind == 0 && e.level == 3) warning = e.text
             if (e.pattern.isNotEmpty()) vibrate(VibrationEffect.createWaveform(longArrayOf(0) + e.pattern, -1))
             if (e.level > 0 && e.text.isNotEmpty()) last = e.text
             note("${e.kind} ${e.level} ${e.text}")
@@ -295,8 +321,51 @@ class WalkService : LifecycleService() {
             ear.stop()
             changed()
         } else {
-            hear()
+            soon(::hear)
         }
+    }
+
+    /** Does something that somebody wants now. Only a warning is spoken to its end before that. */
+    private fun soon(what: () -> Unit) {
+        interrupted = false
+        ear.stop()
+        wish = what
+        tick.run()
+    }
+
+    // ---- the volume buttons ----
+
+    /**
+     * While the screen is off or another app is open, the volume buttons come here: 1 for the upper one, -1 for the lower
+     * one, and 0 when somebody lets go. A screen reader keeps the buttons for itself and only says which volume it wants.
+     */
+    private fun adjust(direction: Int) {
+        val reads = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled && getSystemService(PowerManager::class.java).isInteractive
+        when {
+            reads && direction != 0 -> Keys.change(this, direction > 0)
+            direction == 0 -> keys.release()
+            else -> keys.press(-direction)
+        }
+    }
+
+    /** What the volume buttons can choose. Holding one at once is a question, as with the button of the headphones. */
+    private fun things(): List<Item> {
+        if (walk == 0L) return emptyList()
+        fun question(text: Int) = Item(getString(text)) { soon { ask(getString(text)) } }
+        val end = Item(getString(R.string.end)) {
+            if (SystemClock.elapsedRealtime() < sure) return@Item end()
+            sure = SystemClock.elapsedRealtime() + 10_000 // nobody shall lose the warnings by mistake
+            name(getString(R.string.end_sure))
+        }
+        return listOf(Item(getString(R.string.ask)) { listen() }) +
+            (if (camera == null) listOf() else listOf(question(R.string.ask_look))) +
+            (if (place == null) listOf() else listOf(question(R.string.ask_where), question(R.string.ask_next), question(R.string.ask_around))) +
+            question(R.string.say_again) + end + Keys.volume(this, ::name)
+    }
+
+    private fun name(text: String) = soon {
+        names = true
+        speaker?.say(text) { main.post(tick) }
     }
 
     private fun hear() {
@@ -374,16 +443,6 @@ class WalkService : LifecycleService() {
         }
     }
 
-    /** Feels the same in every state of the phone, also if it makes no sounds. */
-    @Suppress("DEPRECATION") // the new one needs a newer version of Android
-    private fun vibrate(effect: VibrationEffect) {
-        if (Build.VERSION.SDK_INT >= 33) {
-            vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ACCESSIBILITY))
-        } else {
-            vibrator?.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).build())
-        }
-    }
-
     // ---- the end ----
 
     /** Ends the walk and says so, because silence could mean everything. */
@@ -397,6 +456,7 @@ class WalkService : LifecycleService() {
 
     private fun close() {
         main.removeCallbacksAndMessages(null)
+        keys.reset()
         ear.stop()
         camera?.stop()
         place?.stop()

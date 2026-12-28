@@ -63,6 +63,7 @@ class Maps(private val storage: Storage) {
             val about = Native.import(raw.path, new.path, region.name, lat, lon, KM)
             if (!new.renameTo(File(storage.maps, name))) throw Told("I cannot write the map.")
             storage.map = name
+            storage.districts = true
             storage.maps.listFiles { f -> f.extension == "map" && f.name != name }?.forEach(File::delete)
             return about
         } finally {

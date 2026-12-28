@@ -9,8 +9,18 @@
     <string name="say_or_touch">Say or touch: %1$s.</string>
     <string name="touch">Touch the bottom of the screen for: %1$s.</string>
     <string name="touch_above">" Above that is: %1$s."</string>
+    <string name="hold">Hold a volume button for: %1$s.</string>
+    <string name="press">" Press the lower one for: %1$s."</string>
+    <string name="press_more">" Press the lower one for %1$d other choices."</string>
+    <string name="or_say">" You can also say what you want."</string>
+    <string name="say_again">Say it again</string>
+    <string name="quieter">Quieter</string>
+    <string name="quietest">It does not get quieter, because you have to hear a warning.</string>
+    <string name="louder">Louder</string>
+    <string name="loudest">It does not get louder.</string>
     <string name="repeat_words">repeat|again|say it again|noch einmal|nochmal|wiederholen</string>
     <string name="heard_nothing">I heard nothing. Touch the top of the screen to hear this again, or the bottom for: %1$s.</string>
+    <string name="heard_nothing_keys">I heard nothing. Hold a volume button for: %1$s.</string>
     <string name="not_understood">I did not understand. You can say: %1$s. Or say: repeat.</string>
     <string name="allow">Allow it</string>
     <string name="allow_words">allow|allow it|hello|aloud|yes|ok|okay|continue|next|erlauben|ja|weiter</string>
@@ -21,6 +31,9 @@
 
     <string name="welcome">Welcome to SENSATION</string>
     <string name="welcome_text">I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone.\n\nI make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog.</string>
+
+    <string name="welcome_keys">You do not need the screen. Press the lower volume button for the next choice, and the upper one for the choice before. Hold one of them for a second to choose.</string>
+    <string name="phone_asks">Your phone is asking now whether I may do that. Only the phone can read this question to you, and the volume buttons cannot answer it. If you do not see it, start the screen reader of your phone: tell its assistant to turn on TalkBack. If you have switched on the shortcut for it, holding both volume buttons for three seconds does the same. Or let somebody touch the answer. Your phone asks this only once.</string>
 
     <string name="microphone">You can talk to me</string>
     <string name="microphone_text">Ask me, for example: Where am I? Or: Take me to the nearest pharmacy. For that I need the microphone. I only listen after you have asked me to.</string>
@@ -87,8 +100,11 @@
     <!-- The walk. -->
     <string name="home">Ready to go</string>
     <string name="home_text">Start, lock the screen and hang the phone in its place. You can ask me something at any time, with the button of your headphones or with the one on the screen. Say help to hear what I know.</string>
+    <string name="home_text_keys">Start, lock the screen and hang the phone in its place. To ask me something, hold a volume button or press the button of your headphones. To hear what else you can choose, press a volume button shortly. All of that works while the screen is off, too. Say help to hear what I know.</string>
+    <string name="home_text_reader">Start, lock the screen and hang the phone in its place. You can ask me something at any time, with the button of your headphones or with the one on the screen. While the screen is off, the volume buttons work too: hold one to ask, or press it shortly to hear what else you can choose. Say help to hear what I know.</string>
     <string name="home_no_camera">The camera is off, so I cannot warn you.</string>
     <string name="home_no_map">You have no map yet. You can load one in the settings.</string>
+    <string name="home_old_map">Your map is from an older version of this app. Load it again in the settings, and I can also tell you the district and the town where you are.</string>
     <string name="home_nothing">I need your permission</string>
     <string name="home_nothing_text">Without the camera and without your position I cannot do anything for you.</string>
     <string name="start">Start</string>
@@ -98,6 +114,12 @@
     <string name="starts_again">I start it again.</string>
     <string name="stop">Stop</string>
     <string name="ask">Ask me something</string>
+    <string name="ask_look">What is in front of me?</string>
+    <string name="ask_where">Where am I?</string>
+    <string name="ask_next">What comes next?</string>
+    <string name="ask_around">What is around me?</string>
+    <string name="end">End the walk</string>
+    <string name="end_sure">Hold it once more, and the walk is over.</string>
     <string name="listening">I am listening</string>
     <string name="walk">Walk</string>
     <string name="walking">I am with you</string>
@@ -124,8 +146,12 @@
     <string name="settings_text">Changes count from the next walk on.</string>
     <string name="on">%1$s: on</string>
     <string name="off">%1$s: off</string>
+    <string name="keys">Choose with the volume buttons</string>
+    <string name="keys_words">choose with the volume buttons|volume buttons|volume|lautstärke</string>
     <string name="calm">Only important sentences</string>
+    <string name="calm_words">only important sentences|important sentences|only important|nur wichtiges</string>
     <string name="no_steps">Ways without steps</string>
+    <string name="no_steps_words">ways without steps|without steps|no steps|without stairs|ohne stufen|ohne treppen</string>
     <string name="new_map">Map for where I am now</string>
     <string name="new_map_words">new map|map|neue karte|karte</string>
     <string name="again">Set everything up again</string>
@@ -133,6 +159,7 @@
     <string name="back">Back</string>
     <string name="back_words">back|go back|zurück</string>
     <string name="about">About this app</string>
+    <string name="about_words">about this app|about|über diese app</string>
     <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0. All other sources: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md\n\nTell what happened, or ask something: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues</string>
     <string name="licenses">Licenses</string>
     <string name="licenses_words">licenses|license|lizenzen</string>
