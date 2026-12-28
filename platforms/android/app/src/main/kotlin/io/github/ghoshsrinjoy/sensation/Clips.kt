@@ -115,4 +115,4 @@ object Clips {
 /** The voice of the phone with its speed, as a name for a folder. */
 val Storage.voiceNow: String
     get() = listOf(Settings.Secure.TTS_DEFAULT_SYNTH, Settings.Secure.TTS_DEFAULT_RATE, Settings.Secure.TTS_DEFAULT_PITCH, "tts_default_locale")
-        .joinToString("-") { Settings.Secure.getString(resolver, it).orEmpty() }.hashCode().toUInt().toString()
+        .joinToString("-") { runCatching { Settings.Secure.getString(resolver, it) }.getOrNull().orEmpty() }.hashCode().toUInt().toString()

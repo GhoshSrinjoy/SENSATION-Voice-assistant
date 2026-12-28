@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
@@ -43,7 +44,7 @@ object Setup {
                 tell(null)
             } catch (e: Exception) {
                 works = false // what did not work stays written down, for another attempt
-                tell(State(e.message ?: app.getString(R.string.failed), -1, problem = true))
+                tell(State(Download.words(e).ifEmpty { app.getString(R.string.failed) }, -1, problem = true))
             }
         }
     }
@@ -64,12 +65,18 @@ object Setup {
         while (true) {
             tell(State(app.getString(R.string.measuring), -1))
             Thread.sleep(500) // so that somebody hears that first
-            while (!quiet()) Thread.sleep(200)
+            while (s.camera && !quiet()) Thread.sleep(200)
+            if (!s.camera) return
             val done = CountDownLatch(1)
             var plan: String? = null
             var problem: String? = null
-            main.post { Trial(app) { p, e -> plan = p; problem = e; done.countDown() }.start() }
-            done.await()
+            val trial = Trial(app) { p, e -> plan = p; problem = e; done.countDown() }
+            main.post(trial::start)
+            while (!done.await(200, TimeUnit.MILLISECONDS)) {
+                if (s.camera) continue
+                main.post(trial::cancel) // somebody does not want the camera after all
+                return
+            }
             val found = plan ?: throw IllegalStateException(problem)
             if (!found.startsWith("load ")) {
                 s.plan = found
@@ -83,19 +90,20 @@ object Setup {
         val all = files.sumOf { it.size }
         var before = 0L
         for (f in files) {
-            Download.fetch(f, File(s.folder, f.to)) { done -> loading(app.getString(R.string.loading_models), before + done, all) }
+            Download.fetch(f, File(s.folder, f.to)) { done -> loading(app, app.getString(R.string.loading_models), if (done < 0) done else before + done, all) }
             before += f.size
         }
     }
 
     private fun map(app: Context, s: Storage, w: Wish) {
         val text = app.getString(R.string.loading_map, w.region.name)
-        Maps(s).load(w.region, w.lat, w.lon, { loading(text, it, w.region.bytes) }) { tell(State(app.getString(R.string.making_map), -1)) }
+        Maps(s).load(w.region, w.lat, w.lon, { loading(app, text, it, w.region.bytes) }) { tell(State(app.getString(R.string.making_map), -1)) }
         if (s.wish?.region?.url == w.region.url) s.wish = null
         main.post { WalkService.now?.openMap() }
     }
 
-    private fun loading(text: String, done: Long, all: Long) {
+    private fun loading(app: Context, text: String, done: Long, all: Long) {
+        if (done < 0) return tell(State(app.getString(R.string.waits), -1))
         val percent = if (all > 0) (100 * done / all).toInt() else -1
         if (state?.text != text || state?.percent != percent) tell(State(text, percent))
     }

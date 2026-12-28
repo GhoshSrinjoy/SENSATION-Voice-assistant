@@ -71,12 +71,22 @@ class Storage(private val context: Context) {
     /** Is there while the models are opened and look at their first pictures. If it is still there later, they have crashed the app. */
     val opening: File get() = File(folder, "opening")
 
-    /** Leaves everything to the processor, because the driver of another chip has crashed the app. */
-    fun careful() {
-        plan = plan.lines().joinToString("\n") { line ->
-            val (key, value) = line.split('=', limit = 2).takeIf { it.size == 2 } ?: return@joinToString line
-            if (key != "ways" && key != "distances") line else "$key=" + value.split(' ').filter { it.startsWith("cpu") }.joinToString(" ")
+    /**
+     * Leaves out the chips that need a driver, because one has crashed or does not answer. If there are none, only the plain
+     * processor stays. False if that is so already.
+     */
+    fun careful(): Boolean {
+        val before = plan
+        for (out in listOf(setOf("nnapi"), setOf("nnapi", "xnnpack"))) {
+            val new = before.lines().joinToString("\n") { line ->
+                val (key, value) = line.split('=', limit = 2).takeIf { it.size == 2 } ?: return@joinToString line
+                if (key != "ways" && key != "distances") line else "$key=" + value.split(' ').filter { it.substringBefore(':') !in out }.joinToString(" ")
+            }
+            if (new == before) continue
+            plan = new
+            return true
         }
+        return false
     }
 
     fun of(key: String): String = plan.lineSequence().firstOrNull { it.startsWith("$key=") }?.substringAfter('=').orEmpty()

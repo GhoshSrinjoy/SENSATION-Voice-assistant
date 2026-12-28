@@ -11,11 +11,17 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Message
 import android.os.Messenger
+import android.os.Process
+import android.os.SystemClock
+import java.io.File
 import kotlin.concurrent.thread
 
 /** Measures how this phone runs the models. It is a process of its own, because the driver of a chip can crash. */
 class TrialService : Service() {
-    private val inbox = Messenger(Handler(Looper.getMainLooper()) { message -> measure(message.replyTo); true })
+    private val inbox = Messenger(Handler(Looper.getMainLooper()) { message ->
+        if (message.replyTo != null) measure(message.replyTo) else Process.killProcess(Process.myPid())
+        true
+    })
 
     override fun onBind(intent: Intent): IBinder = inbox.binder
 
@@ -23,6 +29,7 @@ class TrialService : Service() {
         val answer = Bundle()
         try {
             val s = Storage(this)
+            thread(isDaemon = true) { watch(s.log) }
             val models = s.detectors.joinToString("\n") { d -> "${d.name}\t${d.labels}\t${s.folder}/${d.file.to}\t${d.sizes.joinToString(" ")}" }
             answer.putString("plan", Native.plan(s.crossing(), s.distances.path, models, s.log.path, 0.7f))
         } catch (e: Exception) {
@@ -30,11 +37,31 @@ class TrialService : Service() {
         }
         runCatching { to.send(Message.obtain().apply { data = answer }) }
     }
+
+    /** A driver can also stop to answer. Every step writes something down, so if that ends, this process does too. */
+    private fun watch(log: File) {
+        var (length, since) = log.length() to SystemClock.elapsedRealtime()
+        while (true) {
+            Thread.sleep(1000)
+            if (log.length() != length) {
+                length = log.length()
+                since = SystemClock.elapsedRealtime()
+            } else if (SystemClock.elapsedRealtime() - since > LONGEST) {
+                Process.killProcess(Process.myPid())
+            }
+        }
+    }
+
+    private companion object {
+        /** No step needs so many milliseconds, not even on a very slow phone. */
+        const val LONGEST = 120_000
+    }
 }
 
 /** Asks [TrialService] and starts it again after a crash. What has crashed it is left out then. */
 class Trial(private val context: Context, private val done: (plan: String?, problem: String?) -> Unit) : ServiceConnection {
     private val main = Handler(Looper.getMainLooper())
+    private var service: Messenger? = null
     private var starts = 0
     private var over = false
 
@@ -45,7 +72,14 @@ class Trial(private val context: Context, private val done: (plan: String?, prob
 
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
         val inbox = Messenger(Handler(Looper.getMainLooper()) { m -> end(m.data.getString("plan"), m.data.getString("problem")); true })
-        runCatching { Messenger(service).send(Message.obtain().apply { replyTo = inbox }) }
+        this.service = Messenger(service).also { runCatching { it.send(Message.obtain().apply { replyTo = inbox }) } }
+    }
+
+    /** Ends it without a result. */
+    fun cancel() {
+        val s = service
+        end(null, null)
+        runCatching { s?.send(Message.obtain()) } // otherwise it would go on until it is ready
     }
 
     override fun onServiceDisconnected(name: ComponentName) {

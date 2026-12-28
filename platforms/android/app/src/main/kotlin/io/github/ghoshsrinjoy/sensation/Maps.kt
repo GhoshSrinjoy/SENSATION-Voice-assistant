@@ -1,7 +1,6 @@
 package io.github.ghoshsrinjoy.sensation
 
 import java.io.File
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.abs
@@ -30,7 +29,7 @@ class Maps(private val storage: Storage) {
             .filter { it.getJSONObject("properties").optJSONObject("urls")?.has("pbf") == true }
             .mapNotNull { f -> area(f.getJSONObject("geometry"), lat, lon)?.let { it to f.getJSONObject("properties") } }
             .minByOrNull { it.first }?.second
-            ?: throw IOException("There is no map for this place.")
+            ?: throw Told("There is no map for this place.")
         val above = names[best.optString("parent")]?.optString("name").orEmpty()
         return newest(best.getString("name") + if (above.isEmpty()) "" else ", $above", best.getJSONObject("urls").getString("pbf"))
     }
@@ -44,7 +43,7 @@ class Maps(private val storage: Storage) {
             c.readTimeout = 20_000
             c.setRequestProperty("User-Agent", "Mozilla/5.0")
             c.setRequestProperty("Accept-Encoding", "identity")
-            if (c.responseCode != 200) throw IOException("The server answers with ${c.responseCode}.")
+            if (c.responseCode != 200) throw Told("The server answers with ${c.responseCode}. Please try it later.")
             return Region(name, c.url.toString(), c.contentLengthLong)
         } finally {
             c.disconnect()
@@ -62,7 +61,7 @@ class Maps(private val storage: Storage) {
         val new = File(storage.maps, "$name.new")
         try {
             val about = Native.import(raw.path, new.path, region.name, lat, lon, KM)
-            if (!new.renameTo(File(storage.maps, name))) throw IOException("I cannot write the map.")
+            if (!new.renameTo(File(storage.maps, name))) throw Told("I cannot write the map.")
             storage.map = name
             storage.maps.listFiles { f -> f.extension == "map" && f.name != name }?.forEach(File::delete)
             return about

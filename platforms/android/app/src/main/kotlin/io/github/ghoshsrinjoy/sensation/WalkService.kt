@@ -14,6 +14,7 @@ import android.location.Location
 import android.media.AudioAttributes
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -49,7 +50,7 @@ class Event(val kind: Int, val level: Int, val pattern: LongArray, val text: Str
  */
 class WalkService : LifecycleService() {
     private val main = Handler(Looper.getMainLooper())
-    private val models = Executors.newSingleThreadExecutor { Thread(it, "camera") }
+    private var models = newThread()
     private val storage by lazy { Storage(this) }
     private val ear by lazy { Ear(this) }
     private val vibrator by lazy { getSystemService(Vibrator::class.java) }
@@ -67,6 +68,7 @@ class WalkService : LifecycleService() {
     private var interrupted = false
     private var attempts = 0
     private var half = 0L
+    private var full = 0L
 
     @Volatile private var open = false
     @Volatile private var busy = false
@@ -113,9 +115,7 @@ class WalkService : LifecycleService() {
         places = Native.changes(walk)
         awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sensation:walk").apply { acquire(12 * 3600 * 1000L) }
         openMap()
-        if (sees) {
-            camera = Eye(this, this, models, ::see).also { c -> c.start { models.execute(::openEyes) } }
-        }
+        if (sees) camera = newCamera()
         if (finds) {
             compass = Compass(this) { if (walk != 0L) Native.facing(walk, it) }.also(Compass::start)
             place = Place(this) { fix = it; compass?.at(it) }.also { it.start() }
@@ -171,16 +171,43 @@ class WalkService : LifecycleService() {
     private fun see(picture: ImageProxy, captured: Long) {
         if (!open || SystemClock.elapsedRealtime() - looked < 1000 / PICTURES) return
         val plane = picture.planes[0]
+        val thread = models
         busy = true
-        try {
+        val problem = try {
             looked = SystemClock.elapsedRealtime()
             Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, captured, looked)
-            failures = 0
-            if (++pictures == SURE) storage.opening.delete()
+            null
         } catch (e: RuntimeException) {
-            fails(e)
+            e
         }
+        if (thread !== models) return // it came back much too late, and another thread does the work now
         busy = false
+        if (problem != null) return fails(problem)
+        failures = 0
+        if (++pictures == SURE) storage.opening.delete()
+    }
+
+    /**
+     * The driver of a chip does not answer any more, so its thread is lost. The models are opened again on a new one, and
+     * without that chip, also the next time.
+     */
+    private fun stuck() {
+        if (!storage.careful()) return // the processor alone is only slow, and another thread would make that worse
+        Log.w(TAG, "camera: a driver does not answer")
+        open = false
+        busy = false
+        broken = getString(R.string.starts_again)
+        storage.opening.delete() // so that nothing else is left out
+        camera?.stop()
+        models = newThread()
+        camera = newCamera()
+    }
+
+    private fun newThread() = Executors.newSingleThreadExecutor { Thread(it, "camera") }
+
+    private fun newCamera(): Eye {
+        val thread = models
+        return Eye(this, this, thread, ::see).also { it.start { thread.execute(::openEyes) } }
     }
 
     /** Somebody hears that the camera has stopped, and it is started again, first soon and then less and less often. */
@@ -218,7 +245,14 @@ class WalkService : LifecycleService() {
             fix = null
             Native.received(walk, l != null, l?.latitude ?: 0.0, l?.longitude ?: 0.0, l?.accuracy ?: 0f, (l?.elapsedRealtimeNanos ?: 0) / 1e9, if (l == null) p.problem else "", now)
         }
+        if (now >= full) {
+            full = now + 30_000
+            val battery = getSystemService(BatteryManager::class.java)
+            val percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (percent in 0..100) Native.battery(walk, percent, battery.isCharging, now)
+        }
         val c = camera ?: return
+        if (busy && now - looked > STUCK) stuck()
         if (broken.isNotEmpty()) {
             Native.stopped(walk, true, broken, now)
         } else if (open && !busy) {
@@ -389,6 +423,9 @@ class WalkService : LifecycleService() {
 
         /** Pictures in a second at most. More would only cost battery. */
         private const val PICTURES = 12
+
+        /** No picture needs so many milliseconds. */
+        private const val STUCK = 10_000
 
         /** After so many of them the models do not crash any more. */
         private const val SURE = 50

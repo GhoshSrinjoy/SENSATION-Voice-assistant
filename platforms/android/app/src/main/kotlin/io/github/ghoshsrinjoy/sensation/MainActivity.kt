@@ -42,7 +42,10 @@ class MainActivity : Activity() {
     private var deaf = false
     private var renew = false
     private var told = 0
+
+    /** When Android was asked for a permission, and what comes after its answer. */
     private var asked = 0L
+    private var then: () -> Unit = ::next
 
     private val reader: Boolean
         get() = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
@@ -89,11 +92,11 @@ class MainActivity : Activity() {
         Step.PLACE -> Place.allowed(this)
         Step.NOTE -> Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)
         Step.MAP -> storage.map.isNotEmpty() || storage.wish != null || !Place.allowed(this)
-        Step.CARRY -> storage.ready
+        Step.CARRY -> storage.ready || !storage.sees
         else -> false
     }
 
-    private fun next() = show(Step.entries.drop(step.ordinal + 1).first { !done(it) })
+    private fun next() = show(Step.entries.drop(step.ordinal + 1).firstOrNull { !done(it) } ?: Step.HOME)
 
     private fun goBack() {
         val before = Step.entries.take(step.ordinal).lastOrNull { !done(it) && it != Step.LOADING }
@@ -114,8 +117,11 @@ class MainActivity : Activity() {
             Step.WELCOME -> page(R.string.welcome, getString(R.string.welcome_text), go())
             Step.MICROPHONE -> microphone()
             Step.PHONE -> phone()
-            Step.CAMERA -> permission(R.string.camera, getString(R.string.camera_text), Manifest.permission.CAMERA)
-            Step.PLACE -> permission(R.string.place, getString(R.string.place_text), Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            Step.CAMERA -> permission(R.string.camera, getString(R.string.camera_text), Manifest.permission.CAMERA) {
+                storage.camera = granted(Manifest.permission.CAMERA)
+                next()
+            }
+            Step.PLACE -> position(R.string.place_text)
             Step.NOTE -> permission(R.string.note, getString(R.string.note_text), Manifest.permission.POST_NOTIFICATIONS)
             Step.MAP -> map()
             Step.LOADING -> loading()
@@ -201,7 +207,10 @@ class MainActivity : Activity() {
         val cores = Runtime.getRuntime().availableProcessors()
         val good = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA) && memory > 2.7 && cores >= 4
         val metered = getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
-        val text = getString(if (good) R.string.phone_good else R.string.phone_small, cores, memory, Setup.megabytes(storage)) + if (metered) getString(R.string.metered) else ""
+        val load = Setup.megabytes(storage)
+        val text = getString(if (good) R.string.phone_good else R.string.phone_small, cores, memory) +
+            (if (load > 0) getString(R.string.phone_loads, load) else getString(R.string.phone_measures)) +
+            if (load > 0 && metered) getString(R.string.metered) else ""
         fun choice(label: Int, words: Int, camera: Boolean) = Choice(getString(label), getString(words), if (camera == good) Choice.Color.MAIN else Choice.Color.PLAIN) {
             storage.camera = camera
             if (camera && renew) {
@@ -223,14 +232,20 @@ class MainActivity : Activity() {
 
     private fun granted(permission: String) = WalkService.granted(this, permission)
 
-    private fun permission(title: Int, text: String, vararg names: String) = page(title, text,
-        Choice(getString(R.string.without), getString(R.string.without_words)) { next() },
-        Choice(getString(R.string.allow), getString(R.string.allow_words), Choice.Color.MAIN) {
-            speaker?.stop()
-            asked = System.currentTimeMillis()
-            requestPermissions(names, 1)
-        },
-    )
+    private fun permission(title: Int, text: String, vararg names: String, then: () -> Unit = ::next) {
+        this.then = then
+        page(title, text,
+            Choice(getString(R.string.without), getString(R.string.without_words)) { then() },
+            Choice(getString(R.string.allow), getString(R.string.allow_words), Choice.Color.MAIN) {
+                speaker?.stop()
+                asked = System.currentTimeMillis()
+                requestPermissions(names, 1)
+            },
+        )
+    }
+
+    private fun position(text: Int, then: () -> Unit = ::next) =
+        permission(R.string.place, getString(text), Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, then = then)
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
         if (names.isEmpty()) return // another question came first, and this one is asked again
@@ -238,18 +253,21 @@ class MainActivity : Activity() {
         // Android asks only twice. After that it says no at once, and only its settings can change that.
         if (!given && System.currentTimeMillis() - asked < 400 && !shouldShowRequestPermissionRationale(names[0])) {
             open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        } else if (!given && granted(Manifest.permission.ACCESS_COARSE_LOCATION) && names[0] == Manifest.permission.ACCESS_FINE_LOCATION) {
+            position(R.string.place_rough, then)
         } else {
-            next()
+            then()
         }
     }
 
     /** Looks for the map of the place where the phone is now. */
     private fun map() {
+        if (!Place.allowed(this)) return position(R.string.place_text) { if (Place.allowed(this)) map() else show(Step.HOME) }
         val later = Choice(getString(R.string.no_map), getString(R.string.no_map_words)) { if (storage.ready) show(Step.HOME) else next() }
-        val again = Choice(getString(R.string.retry), getString(R.string.retry_words), Choice.Color.MAIN) { map() }
+        val again = Choice(getString(R.string.retry), getString(R.string.retry_words)) { map() }
         val here = Place(this, rough = true, found = ::region)
         if (here.problem.isNotEmpty()) {
-            return page(R.string.map, here.problem, later, again, Choice(getString(R.string.open_settings), getString(R.string.settings_words)) { open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) })
+            return page(R.string.map, here.problem, later, again, Choice(getString(R.string.open_settings), getString(R.string.settings_words), Choice.Color.MAIN) { open(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) })
         }
         page(R.string.map, getString(R.string.map_search), later)
         val p = page
@@ -276,7 +294,7 @@ class MainActivity : Activity() {
                             Setup.start(this)
                             show(Step.LOADING)
                         })
-                }, { e -> page(R.string.map, getString(R.string.map_failed, e.message.orEmpty()), later, Choice(getString(R.string.retry), getString(R.string.retry_words), Choice.Color.MAIN) { map() }) })
+                }, { e -> page(R.string.map, getString(R.string.map_failed, Download.words(e)), later, Choice(getString(R.string.retry), getString(R.string.retry_words), Choice.Color.MAIN) { map() }) })
             }
         }
     }

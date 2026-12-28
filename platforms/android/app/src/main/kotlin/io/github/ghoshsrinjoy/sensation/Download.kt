@@ -7,18 +7,24 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
+/** A problem in words for somebody who uses the app. The words of the system are for programmers. */
+class Told(text: String, why: Exception? = null) : IOException(text, why)
+
 /** Loads files and goes on where it has stopped, also after the app was closed. Tells nobody who asks for them. */
 object Download {
     private const val TRIES = 6
 
-    /** Without a [size] and a checksum in [from], what the server says has to be enough. [progress] gets the bytes so far. */
+    /**
+     * Without a [size] and a checksum in [from], what the server says has to be enough. [progress] gets the bytes so far, or
+     * -1 while it waits for the network.
+     */
     fun fetch(from: Remote, to: File, progress: (Long) -> Unit) {
         if (to.isFile && (from.size == 0L || to.length() == from.size)) return
         to.parentFile?.mkdirs()
         val part = to.resolveSibling("${to.name}.part")
         val needed = from.size - part.length() + 50_000_000
         if (to.parentFile!!.usableSpace < needed) {
-            throw IOException("There is not enough room on this phone. I need ${needed / 1_000_000} megabytes.")
+            throw Told("There is not enough room on this phone. I need ${needed / 1_000_000} megabytes.")
         }
         var tries = 0
         while (true) {
@@ -27,15 +33,23 @@ object Download {
                 if (part(from, part, progress)) break
             } catch (e: IOException) {
                 if (part.length() > before) tries = 0
-                if (++tries >= TRIES) throw IOException("The connection does not work. ${e.message.orEmpty()}".trim(), e)
+                if (++tries >= TRIES) throw Told(words(e), e)
+                progress(-1)
                 Thread.sleep(1000L shl tries)
             }
         }
         if (from.sha256.isNotEmpty() && sha256(part) != from.sha256) {
             part.delete()
-            throw IOException("What has arrived is not the right file. Please try again.")
+            throw Told("What has arrived is not the right file. Please try again.")
         }
-        if (!part.renameTo(to)) throw IOException("I cannot write ${to.name}.")
+        if (!part.renameTo(to)) throw Told("I cannot write ${to.name}.")
+    }
+
+    /** What somebody has to know about a problem. */
+    fun words(e: Throwable): String = when {
+        e is Told || e !is IOException -> e.message.orEmpty()
+        "ENOSPC" in e.message.orEmpty() -> "There is no room left on this phone."
+        else -> "The connection does not work. Is this phone online?"
     }
 
     /** Loads the rest. Returns true if everything is there. */
@@ -54,7 +68,7 @@ object Download {
                 part.delete()
                 return false
             }
-            if (code != 200 && code != 206) throw IOException("The server answers with $code.")
+            if (code != 200 && code != 206) throw Told("The server answers with $code. Please try it later.")
             val goesOn = code == 206
             val total = c.contentLengthLong.let { if (it < 0) -1 else it + if (goesOn) have else 0 }
             RandomAccessFile(part, "rw").use { out ->

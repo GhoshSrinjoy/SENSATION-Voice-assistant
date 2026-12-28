@@ -37,8 +37,10 @@
     <string name="voice_error">The voice of this phone does not work. Touch here to choose another one.</string>
 
     <string name="phone">Your phone</string>
-    <string name="phone_good">It has %1$d processor cores and %2$.0f gigabytes of memory. I recommend the camera together with the map. For the camera I load %3$d megabytes, and then I measure how fast this phone is.</string>
-    <string name="phone_small">It has %1$d processor cores and %2$.0f gigabytes of memory. That is probably too little for the camera, so I recommend the map alone. You can try the camera anyway. For that I load %3$d megabytes.</string>
+    <string name="phone_good">It has %1$d processor cores and %2$.0f gigabytes of memory. I recommend the camera together with the map.</string>
+    <string name="phone_small">It has %1$d processor cores and %2$.0f gigabytes of memory. That is probably too little for the camera, so I recommend the map alone. You can try the camera anyway.</string>
+    <string name="phone_loads">" For the camera I load %1$d megabytes, and then I measure how fast this phone is."</string>
+    <string name="phone_measures">" What the camera needs is here already. I only measure how fast this phone is."</string>
     <string name="metered">" You are not using Wi-Fi now, so this can cost money."</string>
     <string name="camera_and_map">Camera and map</string>
     <string name="camera_and_map_words">camera and map|camera|with the camera|yes|ok|okay|continue|next|kamera und karte|kamera|ja|weiter</string>
@@ -49,6 +51,7 @@
     <string name="camera_text">It looks for things in your way. Its pictures are never kept, and they never leave this phone.</string>
     <string name="place">Your position</string>
     <string name="place_text">With it I can tell you where you are and lead you to a place. The next question comes from your phone. Please choose the precise position there. It never leaves this phone.</string>
+    <string name="place_rough">You have allowed only an approximate position. That can be wrong by some kilometers, so I cannot lead you with it. Please allow the precise one.</string>
     <string name="note">A notification</string>
     <string name="note_text">While I am with you, your phone shows a notification. There you can ask me something or end the walk, also when the screen is locked.</string>
 
@@ -70,6 +73,7 @@
     <string name="loading_map">I load the map of %1$s</string>
     <string name="making_map">Now I make the map from it. That takes less than a minute.</string>
     <string name="measuring">Now I measure how fast this phone is. That takes about a minute.</string>
+    <string name="waits">There is no connection to the network now. I wait for it.</string>
     <string name="percent">%1$s: %2$d percent.</string>
     <string name="failed">Something went wrong.</string>
     <string name="without_camera">Go on without the camera</string>
