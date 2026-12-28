@@ -44,12 +44,15 @@ const SHOWN_AGAIN: f32 = 0.1;
 const THROUGH: f32 = 0.3;
 /// The ground is as far below the camera as in the last picture, up to this factor.
 const SAME: f32 = 1.25;
-/// And if the unit is known, as far as somebody carries the camera, up to these factors for nearer and farther. That is
-/// enough for sitting down. Beds and tables are nearer, and the rails next to a platform are farther. Whoever has not seen
-/// the ground for so long looks for it in a wider range.
-const DIFFERS: (f32, f32) = (1.65, 1.45);
-const DIFFERS_AT_FIRST: (f32, f32) = (1.85, 1.6);
+/// And if the unit is known, as far as somebody carries the camera. It can be nearer by this factor, which is enough for
+/// sitting down, and by the second one if nobody has seen it for so long. Beds and tables are still nearer.
+const NEARER: f32 = 1.65;
+const NEARER_AT_FIRST: f32 = 1.85;
 const SAME_MS: u64 = 8000;
+/// It can be farther by this factor, because the rails next to a platform are still farther. Whoever sits stands up again, so
+/// that counts from the usual height of the camera at least.
+const FARTHER: f32 = 1.45;
+const STANDING: f32 = 1.3;
 /// The view has to reach the ground within so many metres. Otherwise nobody sees what is lower than the hips.
 const REACHED: f32 = 4.0;
 /// What the device feels is as old as this at most.
@@ -419,8 +422,8 @@ impl Way {
         // What is level and nearer than the ground is the bonnet of a car or a table. If nobody knows the unit, only the last
         // seconds tell the difference.
         let below = if metric {
-            let (nearer, farther) = if self.seen.is_some_and(|s| t - s.0 <= SAME_MS) { DIFFERS } else { DIFFERS_AT_FIRST };
-            self.carried.metres() / nearer..self.carried.metres() * farther
+            let nearer = if self.seen.is_some_and(|s| t - s.0 <= SAME_MS) { NEARER } else { NEARER_AT_FIRST };
+            self.carried.metres() / nearer..self.carried.metres().max(STANDING) * FARTHER
         } else {
             (self.height() / SAME).max(0.0)..f32::MAX
         };
@@ -838,6 +841,40 @@ pub(crate) mod tests {
             }
         }
         assert!((w.carried().metres() - 0.9).abs() < 0.08);
+    }
+
+    /// Also if the app remembers from the last walk how low the camera was, and if the model says too much.
+    #[test]
+    fn somebody_stands_up_again() {
+        for (sits, stands, unit) in [(0.9, 1.4, 1.0), (0.87, 1.4, 1.1), (0.92, 1.5, 1.1), (0.82, 1.45, 1.0)] {
+            for remembered in [false, true] {
+                let mut w = Way::new(FOCAL, ASPECT, Carried::new(if remembered { sits } else { 1.3 }), 0.12);
+                for i in 0..700u64 {
+                    let height = if i < 300 && !remembered { sits } else { stands };
+                    w.up(1000 + i * 100, up(0.12));
+                    assert!(w.picture(1000 + i * 100, &carried(&[post(2.0)], unit, 0.12, height), SIZE.0, SIZE.1));
+                    assert!(w.state().1 && !w.things().is_empty(), "{sits} {stands} {unit} {remembered}: nobody knows the way after {i} pictures");
+                }
+                assert!((w.carried().metres() / stands - 1.0).abs() < 0.12, "{sits} {stands} {unit} {remembered}: {}", w.carried().metres());
+            }
+        }
+    }
+
+    /// The tracks are no ground, no matter for how long somebody stands at the edge.
+    #[test]
+    fn the_end_of_a_platform_stays_unknown() {
+        for (height, feels) in [(1.3, true), (1.4, true), (1.5, true), (1.4, false)] {
+            let mut w = Way::new(FOCAL, ASPECT, Carried::new(1.4), 0.12);
+            let platform = carried(&[], 1.0, 0.12, height);
+            let edge: Vec<f32> = platform.iter().zip(carried(&[], 1.0, 0.12, height + 0.75)).map(|(near, far)| if *near > 1.6 { far } else { *near }).collect();
+            for i in 0..600u64 {
+                if feels {
+                    w.up(1000 + i * 100, up(0.12));
+                }
+                assert!(w.picture(1000 + i * 100, if i < 50 { &platform } else { &edge }, SIZE.0, SIZE.1));
+                assert_eq!(w.state().1, i < 50, "{height} {feels}: picture {i}");
+            }
+        }
     }
 
     #[test]
