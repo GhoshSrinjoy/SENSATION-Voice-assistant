@@ -87,15 +87,14 @@ def replay(pictures, detector, distances=None, *, fps=12, view_degrees=65.0, cam
                 continue
             begin = time.perf_counter()
             clock = lambda: captured + max(1.0, latency or (time.perf_counter() - begin) * 1000)
-            seen = look(captured, picture, clock)
+            look(captured, picture, clock)
             now = clock()
             took.append(now - captured)
             free = captured + max(took[-1], 1000 / fps)
             if say := look.say(int(now), speaking=level if now < speaks else 0):
                 level = say.level
                 speaks = now + 300 + 70 * len(say.text)  # a fast voice says about 14 letters in a second
-                names = [s.name for s in sorted(seen, key=lambda s: -s.level)]
-                heard.append(Heard(now / 1000, say.level, say.text, next((n for n in names if n in say.text.lower()), "")))
+                heard.append(Heard(now / 1000, say.level, say.text, say.name))
     finally:
         look.close()
     return heard, took

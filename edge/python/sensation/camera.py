@@ -7,7 +7,7 @@ import time
 
 def now_ms() -> int:
     """The clock for pictures and tracks. It never runs backwards."""
-    return time.monotonic_ns() // 1_000_000
+    return time.perf_counter_ns() // 1_000_000  # time.monotonic stands still for 15 ms on Windows with an older Python
 
 
 class Pictures:

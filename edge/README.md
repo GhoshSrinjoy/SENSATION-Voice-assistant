@@ -64,7 +64,7 @@ Then type a question and press Enter. An empty line asks what is in front of you
 The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it how far away everything else is. If it does not see it for some seconds, it says that it cannot warn you.
 
 * `--height 1.2` is how many meters the camera is above the ground. Without it, 1.4 is assumed.
-* `--view 78` is how many degrees the camera sees from left to right. Without it, 65 is assumed, which fits most laptops and phones. If distances are always too long or too short, one of these two is wrong.
+* `--view 78` is how many degrees the camera sees along the longer side of its picture, so the number stays the same if you hold a phone upright. Without it, 65 is assumed, which fits most laptops and phones. If distances are always too long or too short, one of these two is wrong.
 
 An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would reach it within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters."
 
@@ -91,7 +91,7 @@ This is what the map suggests. It does not know building sites, parked cars or l
 
 ### When something is missing
 
-It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow.
+It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow. While that lasts, it says it again after half a minute and then less and less often. A part that has crashed is started again.
 
 ### Connect it to another program
 
@@ -150,7 +150,7 @@ with Guide("bremen.map") as guide:
 
 * `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
 * `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
-* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
+* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances in meters as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
 * `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
 * `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
 * `Look` puts the last three together for one picture after the other:

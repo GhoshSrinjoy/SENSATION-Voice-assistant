@@ -116,9 +116,10 @@ void sensation_scene_reset(SensationScene *); /* after a change of the camera or
  * 0.25, such as a crosswalk with 0.01, is never the name of something in the way. */
 int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t *name, size_t len,
                               uint32_t group, float width_m, float height_m);
-/* A picture of distances for the newest picture: width * height numbers, line by line, in any unit, from a model or a
-   sensor. The street in it gives the scale. Belongs before sensation_scene_update for the same picture. Only distances
-   give warnings: without them, sensation_scene_say names things and never gets beyond level 1. */
+/* A picture of distances for the newest picture: width * height numbers, line by line, about in metres, from a model or a
+   sensor. The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far,
+   but divide millimetres by 1000. Belongs before sensation_scene_update for the same picture. Only distances give
+   warnings: without them, sensation_scene_say names things and never gets beyond level 1. */
 int32_t sensation_scene_depth(SensationScene *, uint64_t captured_ms, const float *depth, size_t len,
                               uint32_t width, uint32_t height);
 /* The most urgent thing in the way, after sensation_scene_update. */
@@ -126,8 +127,10 @@ int32_t sensation_scene_ahead(const SensationScene *, SensationAhead *out);
 /* Takes the output of sensation_track. Returns the number of entries in out. */
 int32_t sensation_scene_update(SensationScene *, uint64_t now_ms, const SensationTrack *tracks, size_t len, SensationSeen *out);
 /* The one sentence worth saying now. Returns its level 1 to 3 and leaves it in the text, or 0 for silence.
-   speaking is the level of the sentence that is being spoken, 0 for silence: only something more important interrupts it. */
-int32_t sensation_scene_say(SensationScene *, uint64_t now_ms, int32_t speaking);
+   speaking is the level of the sentence that is being spoken, 0 for silence: only something more important interrupts it.
+   about may be NULL and gets what the sentence is about: class_id is 0xffffffff if nobody has a name for it, and degrees is
+   not a number if it is not visible any more. */
+int32_t sensation_scene_say(SensationScene *, uint64_t now_ms, int32_t speaking, SensationSeen *about);
 int32_t sensation_scene_describe(SensationScene *);                /* everything in the newest picture */
 void sensation_scene_look_for(SensationScene *, int64_t class_id); /* lead to this class, negative to give up */
 const uint8_t *sensation_scene_text(const SensationScene *, size_t *len);

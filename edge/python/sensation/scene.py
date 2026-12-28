@@ -114,6 +114,9 @@ def thing(label: str) -> Thing:
     return THINGS.get(key) or Thing(key.split("/")[0])
 
 
+FRESH = 700  # milliseconds. Older distances say nothing about now, so they give no warnings
+
+
 @dataclass(frozen=True)
 class Seen:
     """One thing in the newest picture.
@@ -172,10 +175,20 @@ def view(picture) -> View:
 
 @dataclass(frozen=True)
 class Say:
-    """A sentence. A higher level may interrupt a lower one."""
+    """A sentence. A higher level may interrupt a lower one.
+
+    name, degrees and metres belong to the thing that it is about. name is empty if nobody has a name for it, and the
+    numbers are None if they are unknown."""
 
     level: int
     text: str
+    name: str = ""
+    degrees: float | None = None
+    metres: float | None = None
+
+
+def _known(value):
+    return None if math.isnan(value) else value
 
 
 class Scene(Handle):
@@ -189,7 +202,7 @@ class Scene(Handle):
     def __init__(self, labels=(), *, view_degrees=65.0, aspect=0.75, camera_metres=1.4, street=None):
         handle = n.scene_open(view_degrees, aspect, camera_metres, street or 0.0)
         if not handle:
-            raise ValueError("view_degrees must be from 20 to 150, aspect from 0.2 to 4 and camera_metres from 0.3 to 3")
+            raise ValueError("view_degrees must be from 10 to 150, aspect from 0.2 to 4 and camera_metres from 0.3 to 3")
         self._own(handle, n.scene_close)
         self.things = [t if isinstance(t, Thing) else thing(t) for t in labels]
         for i, t in enumerate(self.things):
@@ -197,8 +210,8 @@ class Scene(Handle):
             if n.scene_class(handle, i, name, len(name), GROUPS.index(t.group), t.width, t.height) != 0:
                 raise ValueError(f"Not a usable thing: {t}")
 
-    def _name(self, class_id):
-        return self.things[class_id].name if class_id < len(self.things) else "something"
+    def _name(self, class_id, nobody_knows="something"):
+        return self.things[class_id].name if class_id < len(self.things) else nobody_knows
 
     def reset(self):
         """After a change of the camera or the clock."""
@@ -206,10 +219,11 @@ class Scene(Handle):
             n.scene_reset(self._active())
 
     def depth(self, captured_ms: int, distances):
-        """Takes a picture of distances: numbers in the form (height, width), in any unit, from a model or a sensor.
+        """Takes a picture of distances: numbers in the form (height, width), about in metres, from a model or a sensor.
 
-        Belongs before update() for the same picture. Only distances give warnings. Without them, say() names things and
-        never gets beyond level 1. See vision.Distances for a model."""
+        The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far. But
+        divide the millimetres of a depth camera by 1000. Belongs before update() for the same picture. Only distances give
+        warnings. Without them, say() names things and never gets beyond level 1. See vision.Distances for a model."""
         import numpy
 
         a = numpy.ascontiguousarray(distances, numpy.float32)
@@ -227,8 +241,7 @@ class Scene(Handle):
         out = n.Ahead()
         with self._lock:
             n.scene_ahead(self._active(), out)
-        known = lambda v: None if math.isnan(v) else v
-        return Ahead(out.id, out.level, out.degrees, known(out.metres), known(out.seconds), out.x, out.y) if out.known else None
+        return Ahead(out.id, out.level, out.degrees, _known(out.metres), _known(out.seconds), out.x, out.y) if out.known else None
 
     def update(self, now_ms: int, tracks: list[Track]) -> list[Seen]:
         """Takes the tracks of the newest picture."""
@@ -242,8 +255,7 @@ class Scene(Handle):
             count = n.scene_update(self._active(), now_ms, raw, len(tracks), out)
         if count < 0:
             raise ValueError("At most 64 tracks per picture")
-        known = lambda v: None if math.isnan(v) else v
-        return [Seen(s.id, self._name(s.class_id), s.level, s.degrees, known(s.metres), known(s.seconds)) for s in out[:count]]
+        return [Seen(s.id, self._name(s.class_id), s.level, s.degrees, _known(s.metres), _known(s.seconds)) for s in out[:count]]
 
     def look_for(self, name: str | None) -> bool:
         """Leads to a thing: its direction is said whenever it changes. None ends it. False if nobody knows the name."""
@@ -256,9 +268,13 @@ class Scene(Handle):
     def say(self, now_ms: int, *, speaking=0) -> Say | None:
         """The one sentence that is worth saying now. speaking is the level of the sentence that is being spoken, 0 for
         silence. It holds back everything that is not more important."""
+        about = n.Seen()
         with self._lock:
-            level = n.scene_say(self._active(), now_ms, int(speaking))
-            return Say(level, n.text(n.scene_text, self._handle)) if level > 0 else None
+            level = n.scene_say(self._active(), now_ms, int(speaking), about)
+            text = n.text(n.scene_text, self._handle) if level > 0 else ""
+        if not text:
+            return None
+        return Say(level, text, self._name(about.class_id, ""), _known(about.degrees), _known(about.metres))
 
     def describe(self) -> str:
         """What is in front of me? Everything in the newest picture, the nearest first."""

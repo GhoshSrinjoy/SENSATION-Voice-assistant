@@ -338,7 +338,7 @@ def main(argv=None):
     sub = p.add_subparsers(dest="command", metavar="command")
 
     def carried(q):
-        q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees from left to right")
+        q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees along the longer side of its picture")
         q.add_argument("--height", type=float, default=1.4, metavar="M", help="how many metres the camera is above the ground, 1.4 on the chest")
 
     def add(name, work, text, *, as_json=True):

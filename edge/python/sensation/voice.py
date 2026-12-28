@@ -1,6 +1,7 @@
 """Speaks with the voice of the system, so nothing has to be installed. A warning interrupts everything else."""
 
 import base64
+import queue
 import shutil
 import subprocess
 import sys
@@ -32,6 +33,7 @@ class _Windows:
     """One helper process stays open, because starting it for every sentence would take half a second."""
 
     def __init__(self, rate, file=""):
+        self._how, self._answers = (rate, file), queue.Queue()
         script = _WINDOWS.replace("FILE", str(file).replace("'", "''"))
         code = base64.b64encode(script.encode("utf-16-le")).decode()
         self._p = subprocess.Popen(
@@ -42,9 +44,26 @@ class _Windows:
             creationflags=0x08000000,
             text=True,
         )
-        if self._p.stdout.readline().strip() != "ready":
+        threading.Thread(target=self._listen, name="voice helper", daemon=True).start()
+        if self._answer(30) != "ready":
+            self.close()
             raise OSError("Windows has no voice for me.")
         self._send(f"rate {max(-10, min(10, rate))}")
+
+    def _listen(self):
+        for line in self._p.stdout:
+            self._answers.put(line.strip())
+        self._answers.put(None)
+
+    def _answer(self, seconds):
+        """Whoever waits for a warning must not wait for a helper that hangs."""
+        try:
+            return self._answers.get(timeout=seconds)
+        except queue.Empty:
+            return None
+
+    def again(self):
+        return _Windows(*self._how)
 
     def _send(self, line):
         self._p.stdin.write(line + "\n")
@@ -58,12 +77,15 @@ class _Windows:
 
     def busy(self):
         self._send("state")
-        return self._p.stdout.readline().strip() == "Speaking"
+        state = self._answer(2)
+        if state is None:
+            raise OSError("The voice of Windows does not answer.")
+        return state == "Speaking"
 
     def close(self):
         try:
             self._p.stdin.close()
-            self._p.wait(3)
+            self._p.wait(1)
         except (OSError, subprocess.TimeoutExpired):
             self._p.kill()
 
@@ -73,6 +95,9 @@ class _Command:
 
     def __init__(self, command):
         self._command, self._p = command, None
+
+    def again(self):
+        return self
 
     def say(self, text):
         # The two dashes keep a sentence that starts with a dash from being an option.
@@ -126,10 +151,12 @@ def system_voice(rate=2, file=""):
 class Voice:
     """Decides what is spoken. Levels are 0 to 3 as in Scene, and answers to a question count as 2.
 
-    A higher level interrupts a lower one. What has to wait is thrown away if it is not true any more when its turn comes."""
+    A higher level interrupts a lower one. What has to wait is thrown away if it is not true any more when its turn comes.
+    If the program that speaks ends, it is started again. Until that works, problem says why nothing can be heard."""
 
     def __init__(self, engine=None):
         self._engine = engine or _Silent()
+        self.problem, self._again, self._next = "", None, 0.0
         self._lock, self._wake = threading.RLock(), threading.Event()
         self._level, self._waiting, self._open = 0, None, True
         self._thread = threading.Thread(target=self._run, name="voice", daemon=True)
@@ -139,19 +166,23 @@ class Voice:
     def speaking(self) -> int:
         """The level of the sentence that is being spoken or comes next, 0 for silence."""
         with self._lock:
-            if not self._engine.busy():
+            if not self._call("busy"):
                 return 0
             return max(self._level, self._waiting[1] if self._waiting else 0)
 
-    def say(self, text: str, level=1) -> bool:
-        """Speaks now, or as soon as the current sentence is over. False if something more important is waiting already."""
+    def say(self, text: str, level=1, *, wait=True) -> bool:
+        """Speaks now, or as soon as the current sentence is over. False if something more important is waiting already.
+
+        Without wait it is also False if something as important is being spoken. Whoever has to be heard tries it again."""
         with self._lock:
-            if not self._engine.busy():
+            if self.problem and time.monotonic() > self._next:
+                self._restart(self._again, self.problem)
+            if not self._call("busy"):
                 self._start(text, level)
             elif level > self._level:
-                self._engine.stop()
+                self._call("stop")
                 self._start(text, level)
-            elif self._waiting is None or level >= self._waiting[1]:
+            elif wait and (self._waiting is None or level >= self._waiting[1]):
                 self._waiting = (text, level, time.monotonic())
                 self._wake.set()
             else:
@@ -159,8 +190,30 @@ class Voice:
             return True
 
     def _start(self, text, level):
-        self._engine.say(text)
+        self._call("say", text)
         self._level = level
+
+    def _call(self, what, *args):
+        """The camera asks this for every picture, so a voice that breaks must never stop it."""
+        for again in (getattr(self._engine, "again", None), None):
+            try:
+                return getattr(self._engine, what)(*args)
+            except (OSError, ValueError) as e:  # its program or its pipe is gone
+                self._again = self._again or again
+                self._restart(again, f"The voice has stopped. {e}")
+        return getattr(self._engine, what)(*args)
+
+    def _restart(self, again, why):
+        try:
+            self._engine.close()
+        except (OSError, ValueError):
+            pass
+        self._engine, self.problem, self._next = _Silent(), why, time.monotonic() + 10
+        if again is not None:
+            try:
+                self._engine, self.problem = again(), ""
+            except OSError:
+                pass
 
     def _run(self):
         while self._open:
@@ -169,7 +222,7 @@ class Voice:
             with self._lock:
                 if self._waiting is None:
                     self._wake.clear()
-                elif not self._engine.busy():
+                elif not self._call("busy"):
                     (text, level, since), self._waiting = self._waiting, None
                     if time.monotonic() - since < (6 if level >= 2 else 3):
                         self._start(text, level)
@@ -178,11 +231,14 @@ class Voice:
         """Silence. The next sentence is spoken again."""
         with self._lock:
             self._waiting = None
-            self._engine.stop()
+            self._call("stop")
 
     def close(self):
         self._open = False
         self._wake.set()
         with self._lock:
             self._waiting = None
-            self._engine.close()
+            try:
+                self._engine.close()
+            except (OSError, ValueError):
+                pass

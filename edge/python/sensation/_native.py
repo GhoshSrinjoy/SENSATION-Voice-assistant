@@ -120,7 +120,7 @@ scene_update = _function("scene_update", _I32, _H, _U64, _P(Track), _SIZE, _P(Se
 scene_depth = _function("scene_depth", _I32, _H, _U64, _H, _SIZE, _U32, _U32)
 scene_ahead = _function("scene_ahead", _I32, _H, _P(Ahead))
 scene_look_for = _function("scene_look_for", None, _H, c.c_int64)
-scene_say = _function("scene_say", _I32, _H, _U64, _I32)
+scene_say = _function("scene_say", _I32, _H, _U64, _I32, _P(Seen))
 scene_describe = _function("scene_describe", _I32, _H)
 scene_text = _function("scene_text", _H, _H, _P(_SIZE))
 

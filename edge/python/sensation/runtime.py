@@ -200,8 +200,8 @@ def _measure(job):
 
     shots = pictures()
     if job["labels"] is None:  # a model for distances
-        # All test pictures get the same form, as with a camera.
-        shots = [s[:210, :280] for s in shots]
+        # All test pictures get the same form, the wide one of most cameras. A wide picture takes longer than a narrow one.
+        shots = [s[:157, :280] for s in shots]
 
         class Detector(Distances):
             def __init__(self, model, labels, *, backend="cpu", size=0, threads=0, minimum=0, limits=None):

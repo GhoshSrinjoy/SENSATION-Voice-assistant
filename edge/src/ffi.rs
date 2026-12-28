@@ -725,12 +725,13 @@ pub unsafe extern "C" fn sensation_scene_look_for(h: *mut SceneHandle, class_id:
     }
 }
 /// # Safety
-/// Pass an exclusive live scene.
+/// Pass an exclusive live scene. about is one writable result or null.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn sensation_scene_say(
     h: *mut SceneHandle,
     now: u64,
     speaking: i32,
+    about: *mut Seen,
 ) -> i32 {
     checked(|| {
         let Some(h) = (unsafe { h.as_mut() }) else {
@@ -738,6 +739,9 @@ pub unsafe extern "C" fn sensation_scene_say(
         };
         match h.scene.say(now, speaking.max(0) as u32) {
             Some(s) => {
+                if !about.is_null() {
+                    unsafe { about.write(s.about) };
+                }
                 h.text = s.text;
                 s.level as i32
             }

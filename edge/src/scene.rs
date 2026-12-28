@@ -43,7 +43,7 @@ pub struct Class {
 }
 
 /// One thing in the newest picture.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct Seen {
     pub id: u64,
@@ -85,6 +85,9 @@ pub struct Say {
     /// As in `Seen`. A higher level may interrupt the sentence of a lower one.
     pub level: u32,
     pub text: String,
+    /// What the sentence is about. Its class is `NAMELESS` if nobody has a name for it, and its direction is not a number
+    /// if it is not visible any more.
+    pub about: Seen,
 }
 
 /// Seconds and metres for a warning and for an early word. That is enough time to hear a word and to stop.
@@ -101,7 +104,7 @@ const SUDDEN_MS: u64 = 1500;
 /// Older distances say nothing about now.
 const FRESH_MS: u64 = 700;
 /// The number of things without a name instead of a class.
-const NAMELESS: u32 = u32::MAX;
+pub const NAMELESS: u32 = u32::MAX;
 
 struct Said {
     id: u64,
@@ -182,7 +185,7 @@ impl Scene {
     /// `camera` is how many metres the camera is above the street, and `street` what the distances usually say about it,
     /// see `Way::new`. Only distances from `depth` need them.
     pub fn new(view_degrees: f32, aspect: f32, camera: f32, street: f32) -> Option<Scene> {
-        let ok = (20.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect) && (0.3..=3.0).contains(&camera) && (0.0..=1e6).contains(&street);
+        let ok = (10.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect) && (0.3..=3.0).contains(&camera) && (0.0..=1e6).contains(&street);
         let focal = 0.5 / (view_degrees.to_radians() * 0.5).tan();
         ok.then(|| Scene {
             classes: HashMap::new(),
@@ -214,10 +217,11 @@ impl Scene {
         self.things.clear();
         self.nameless.clear();
         self.spoke = None;
+        self.wanted = self.wanted.map(|w| (w.0, None, 0));
     }
 
-    /// Takes a picture of distances, line by line and in any unit, from a model or a sensor. Only they give warnings.
-    /// Belongs before `update` for the same picture. False if it does not fit.
+    /// Takes a picture of distances, line by line and about in metres, from a model or a sensor, see `Way::picture`. Only
+    /// they give warnings. Belongs before `update` for the same picture. False if it does not fit.
     pub fn depth(&mut self, captured_ms: u64, depth: &[f32], width: usize, height: usize) -> bool {
         self.way.picture(captured_ms, depth, width, height)
     }
@@ -360,7 +364,8 @@ impl Scene {
                     Some(s) => format!("{} {}{}.", capital(self.name(class_id)), side_words(side(s.degrees)), about(s.metres)),
                     None => format!("I do not see the {} any more.", self.name(class_id)),
                 };
-                return Some(Say { level: 1, text });
+                let gone = Seen { id: 0, class_id, level: 1, degrees: f32::NAN, metres: f32::NAN, seconds: f32::NAN };
+                return Some(Say { level: 1, text, about: best.map_or(gone, |s| *s) });
             }
         }
         let mut order: Vec<(u64, Seen)> = self.nameless.clone();
@@ -398,7 +403,7 @@ impl Scene {
             }
             self.said.extend(covered);
             self.spoke = Some(now_ms);
-            return Some(Say { level: s.level, text });
+            return Some(Say { level: s.level, text, about: s });
         }
         None
     }
@@ -593,6 +598,41 @@ mod tests {
             s.said.push(Said { id: 1, thing: 1, class_id: 0, side: 0, level: said, metres: 4.0, t: 1000 });
             s.nameless.push((2, Seen { id: 0, class_id: NAMELESS, level, degrees: 0.0, metres, seconds: 1.5 }));
             assert_eq!(s.say(1000 + wait, 0).map(|w| w.text).as_deref(), expected, "level {level} at {metres} m, {wait} ms after level {said}");
+        }
+    }
+
+    #[test]
+    fn a_sentence_says_what_it_is_about() {
+        // Two posts at both edges of the way, one behind the other. Each gets its own direction.
+        let (mut s, mut right) = (scene(), false);
+        for i in 0..34u64 {
+            let (t, m) = (1000 + i * 80, 3.4 - 1.2 * i as f32 * 0.08);
+            let posts = [[(-0.34, -0.18), (0.0, 1.8), (m, m + 0.1)], [(0.18, 0.34), (0.0, 1.8), (m + 0.45, m + 0.55)]];
+            s.depth(t, &world(&posts, 2.0), SIZE.0, SIZE.1);
+            s.update(t, &[]);
+            if let Some(w) = s.say(t, 0) {
+                assert!(w.text.contains(side_words(side(w.about.degrees))) && w.about.class_id == NAMELESS, "{w:?}");
+                right |= w.text.contains("right");
+            }
+        }
+        assert!(right);
+        s.look_for(Some(9));
+        s.reset();
+        for (t, tracks, seen) in [(1000, &[still(4, 9, 0.5, 0.5)][..], true), (3000, &[], false)] {
+            s.update(t, tracks);
+            let about = s.say(t, 0).unwrap().about;
+            assert!(about.class_id == 9 && about.degrees.is_nan() != seen);
+        }
+    }
+
+    #[test]
+    fn a_new_clock_starts_everything_again() {
+        let mut s = scene();
+        s.look_for(Some(9));
+        for start in [600_000, 1000] {
+            s.reset();
+            s.update(start, &[still(4, 9, 0.5, 0.5)]);
+            assert_eq!(s.say(start, 0).unwrap().text, "Door ahead, about 4 meters.");
         }
     }
 

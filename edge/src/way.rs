@@ -213,7 +213,8 @@ impl Way {
         &self.things
     }
 
-    /// Takes the distances of the next picture, line by line and in any unit. False if the sizes do not fit.
+    /// Takes the distances of the next picture, line by line. They are about metres: all of them may be up to three times too
+    /// near or ten times too far, because the street gives the exact scale. False if the sizes do not fit.
     pub fn picture(&mut self, t: u64, depth: &[f32], width: usize, height: usize) -> bool {
         if width < 32 || height < 32 || width.checked_mul(height) != Some(depth.len()) || self.time.is_some_and(|l| t <= l) {
             return false;
@@ -332,7 +333,9 @@ impl Way {
 
     /// Finds out which of the things were there before, and how fast they come closer.
     fn follow(&mut self, t: u64, gap: u64, found: &mut [Thing]) {
-        self.pasts.retain(|p| p.samples.back().is_some_and(|s| t - s.0 <= LOST_MS.max(gap * 5 / 2)));
+        // Slow computers take fewer pictures. But after a long pause something else may stand there.
+        let lost = LOST_MS.max((gap * 5 / 2).min(LONGEST_MS));
+        self.pasts.retain(|p| p.samples.back().is_some_and(|s| t - s.0 <= lost));
         let mut pairs = vec![];
         for (i, p) in self.pasts.iter().enumerate() {
             let (last, d) = *p.samples.back().unwrap();
@@ -571,6 +574,17 @@ pub(crate) mod tests {
         w.picture(6000, &wall, SIZE.0, SIZE.1);
         assert!(!w.state().1 && w.things().is_empty());
         assert!(w.distance([0.4, 0.4, 0.6, 0.6]).is_nan());
+    }
+
+    #[test]
+    fn after_a_long_pause_it_is_something_else() {
+        for (pause, same) in [(1000, true), (5000, false)] {
+            let (mut w, there) = (way(), world(&[post(3.0)], 2.0));
+            (0..12u64).for_each(|i| assert!(w.picture(1000 + i * 83, &there, SIZE.0, SIZE.1)));
+            let before = w.things()[0].id;
+            w.picture(1913 + pause, &there, SIZE.0, SIZE.1);
+            assert_eq!(w.things()[0].id == before, same, "after {pause} ms");
+        }
     }
 
     #[test]
