@@ -700,8 +700,28 @@ class Setup(unittest.TestCase):
         self.assertEqual(maps._plain("München-Süd"), "munchen sud")
 
 
+class Clock:
+    """Stands for the module time. A machine that is busy sleeps longer than it should, and that must not change a test."""
+
+    now = 1000.0
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def monotonic(self):
+        return self.now
+
+    perf_counter = monotonic
+
+
 class Ways(unittest.TestCase):
     """Models that can run in more than one way on this computer."""
+
+    def setUp(self):
+        self.clock = Clock()
+        patch = mock.patch.object(sensation.runtime, "time", self.clock)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def make(self, does, ways=dict(nvidia=5, cpu=20, webgpu=90)):
         """does says what a picture does to each way: milliseconds, or an error."""
@@ -713,7 +733,7 @@ class Ways(unittest.TestCase):
             def model(picture):
                 if isinstance(does[way], Exception):
                     raise does[way]
-                time.sleep(does[way] / 1000)
+                self.clock.sleep(does[way] / 1000)
                 return way
 
             model.names = ["person"]
@@ -727,8 +747,9 @@ class Ways(unittest.TestCase):
         self.assertEqual(({model(None) for _ in range(30)}, model.names, self.opened), ({"nvidia"}, ["person"], ["nvidia"]), "fast enough")
         does["nvidia"] = 80
         found = []
-        while len(found) < 60 and "cpu" not in found:
+        while len(found) < 500 and "cpu" not in found:
             found.append(model(None))
+            time.sleep(0.002)  # the other one is opened on a thread
         self.assertEqual((found[-1], self.opened), ("cpu", ["nvidia", "cpu"]), "it was opened while the other one went on")
         self.assertGreaterEqual(len(found), 6, "a few slow pictures are nothing")
         self.assertEqual(self.told, ["The names now come from the processor, because NVIDIA graphics became slow."])
@@ -764,21 +785,20 @@ class Ways(unittest.TestCase):
     @unittest.skipIf(numpy is None, "needs numpy")
     def test_both_models_together(self):
         """The speed at the setup is the one of a device that has worked for some time."""
-        begin = time.monotonic()
+        clock, begin = self.clock, self.clock.now
 
         class Model:
             def __init__(self, *args, **more):
                 pass
 
             def __call__(self, picture, *, bgr=True):
-                warm = time.monotonic() - begin > 0.6
-                time.sleep((0.03 if warm else 0.004) * (1 if picture.shape[1] == 280 else 2))
+                clock.sleep((0.03 if clock.now - begin > 3 else 0.004) * (1 if picture.shape[1] == 280 else 2))
 
-        job = dict(model="", labels=["person"], backend="cpu", sizes=[512], threads=0, seconds=2.4, distances="far.onnx", distances_on="cpu")
+        job = dict(model="", labels=["person"], backend="cpu", sizes=[512], threads=0, seconds=12, distances="far.onnx", distances_on="cpu")
         with mock.patch.object(vision, "Detector", Model), mock.patch.object(vision, "Distances", Model), redirect_stdout(io.StringIO()) as out:
             sensation.runtime._measure(job)
         r = json.loads(out.getvalue())["together"]
-        self.assertTrue(28 < r["distance_ms"] < 60 and 56 < r["ms"] < 110 and r["p95"] > 80, r)
+        self.assertEqual(r, dict(distance_ms=30.0, ms=60.0, p95=90.0))
 
     def test_what_the_setup_keeps(self):
         """The best way, another one that is correct too, and the time that both models need together."""
