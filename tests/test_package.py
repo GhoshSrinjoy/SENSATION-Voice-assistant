@@ -381,6 +381,21 @@ class Looking(unittest.TestCase):
                 look(t, self.picture, lambda: t + 5)
                 self.assertEqual((len(measured), look.dropped, look.knows_the_way), (taken, 0, True), t)
 
+    def test_warnings_without_names(self):
+        """A slow computer has only the time for distances."""
+        with Look(None, lambda picture: street(metres)) as look:
+            heard = []
+            for i in range(20):
+                metres, t = 4 - i / 7, 100 * i
+                self.assertEqual(look(t, self.picture, lambda: t), [])
+                if say := look.say(t):
+                    heard.append((say.level, say.text, say.name))
+            self.assertIn((3, "Careful, something ahead!", ""), heard)
+            self.assertAlmostEqual(look.ahead.metres, metres, delta=0.2)
+            self.assertFalse(look.look_for("door"))
+        with self.assertRaisesRegex(ValueError, "finds nothing"):
+            Look(None)
+
     def test_a_camera_that_is_held_upright(self):
         """The same camera sees less from left to right then. The distance must not change."""
         for wide, high in ((224, 126), (126, 224)):
@@ -467,6 +482,9 @@ class Setup(unittest.TestCase):
         self.assertIsNone(install.open_distances(install.Config()))
         with self.assertRaisesRegex(install.SetupError, "sensation setup"):
             install.open_distances(install.Config(distances="cpu"), FOLDER.name)
+        self.assertIsNone(install.open_detector(install.Config(distances="cpu"), FOLDER.name), "this computer has no time for names")
+        with self.assertRaisesRegex(install.SetupError, "sensation setup"):
+            install.open_detector(install.Config(), FOLDER.name)
 
     @unittest.skipIf(numpy is None, "needs numpy")
     def test_a_hopeless_computer_needs_two_pictures(self):
@@ -804,11 +822,11 @@ class Ways(unittest.TestCase):
     def test_what_the_setup_keeps(self):
         """The best way, another one that is correct too, and the time that both models need together."""
 
-        def setup(together):
+        def setup(together, webgpu=(9, 7), cpu=(120, 150)):
             said = []
 
             def measure(model, labels, way, sizes, **more):
-                times = dict(webgpu=(9, 7), cpu=(120, 150))[way]
+                times = dict(webgpu=webgpu, cpu=cpu)[way]
                 return [Result(way, size, ok=True, ms=times[labels is None], same=20, total=20, plain_ms=130 if way == "webgpu" else 0) for size in sizes]
 
             model = Path(FOLDER.name) / "a.onnx"
@@ -819,10 +837,22 @@ class Ways(unittest.TestCase):
         config, said = setup(dict(ms=12.0, distance_ms=10.0, p95=30.0))
         self.assertEqual((config.backend, config.ms, config.distances, config.distance_ms, config.p95), ("webgpu", 12.0, "webgpu", 10.0, 30.0))
         self.assertEqual((config.spare, config.spare_ms, config.distance_spare, config.distance_spare_ms), ("cpu", 130, "cpu", 130))
-        for together, why in ((dict(ms=100.0, distance_ms=200.0, p95=900.0), "often take 900 ms"), (dict(ms=300.0, distance_ms=250.0, p95=600.0), "take 550 ms"), (None, "do not run together")):
+        self.assertNotIn("slow:", said)
+        # Too slow for both, so somebody is warned and does not hear about what.
+        for together, ms, why in ((dict(ms=100.0, distance_ms=210.0, p95=900.0), 210, "often take 900 ms"), (dict(ms=300.0, distance_ms=250.0, p95=600.0), 250, "take 550 ms"), (None, 7, "do not run together")):
             config, said = setup(together)
-            self.assertEqual((config.backend, config.distances), ("webgpu", ""))
-            self.assertRegex(said, f"{why}.*So the camera names things, but it does not warn you.")
+            self.assertEqual((config.option, config.camera, config.detector, config.distances, config.distance_ms, config.p95), ("standard", True, "", "webgpu", ms, 0))
+            self.assertRegex(said, f"{why}.*So the camera warns you about things in the way, but it does not say what they are.")
+            self.assertEqual("One picture takes" in said and "one of five warnings" in said, ms > 200, said)
+        config, said = setup(None, webgpu=(300, 120), cpu=(310, 480))
+        self.assertEqual((config.detector, config.distances, config.distance_ms, config.distance_spare, config.threads > 0), ("", "webgpu", 120, "cpu", True))
+        self.assertRegex(said, "names in one picture take 300 ms.*it does not say what they are.")
+        config, said = setup(None, webgpu=(30, 800), cpu=(120, 900))
+        self.assertEqual((config.camera, config.detector != "", config.ms, config.distances, config.distance_ms), (True, True, 30, "", 0))
+        self.assertRegex(said, "distances in one picture takes 800 ms.*So the camera names things, but it does not warn you.")
+        config, said = setup(None, webgpu=(300, 800), cpu=(400, 900))
+        self.assertEqual((config.option, config.camera), ("core", False))
+        self.assertRegex(said, "take 300 ms.*takes 800 ms.*the option core without the camera.")
 
 
 class Desktop(unittest.TestCase):
@@ -1181,6 +1211,19 @@ class Together(unittest.TestCase):
             off = nav.ask("Shut down the computer")
             self.assertEqual((off.text, off.proposal.tool, off.proposal.status), ("", "shutdown", "confirm"))
 
+    def test_a_computer_that_has_no_time_for_names(self):
+        picture = numpy.random.default_rng(8).integers(0, 255, (48, 64, 3), numpy.uint8)
+        with self.make(detector=False) as nav:
+            for metres in (4.0, 3.4, 2.8, 2.2, 1.8, 1.4, 1.2, 1.2):
+                self.measured = street(metres)
+                self.pictures.put(picture, now_ms())
+                time.sleep(0.1)
+            e = self.wait(lambda e: e.level == 3)
+            self.assertEqual((e.kind, e.text, nav.state()["warns"]), ("camera", "Careful, something ahead!", True))
+            self.assertRegex(nav.ask("What is in front of me?").text, "[Ss]omething.*1 meter")
+            self.assertIn("do not know how to recognize", nav.ask("Find the door").text)
+            self.assertFalse([e.text for e in self.events if e.kind == "problem"])
+
     def test_a_broken_part_is_heard(self):
         """And it is started again. Until it works, an old picture is no answer."""
         works = []
@@ -1377,6 +1420,10 @@ class CommandLine(unittest.TestCase):
                 said = ask(ready)[0]
                 self.assertEqual(len(said), 3, said)
                 self.assertTrue("has changed" in said[0] and "nano is missing or damaged" in said[1] and "distances is missing or damaged" in said[2], said)
+            warns = install.Config(option="edge", distances="cpu", machine=Setup.PC.key())
+            with mock.patch.object(install, "missing", return_value=[]):
+                every = [text for works, text in doctor.look_into(warns, FOLDER.name, camera="none", gps="none", map=MAP, voice=False)]
+                self.assertTrue("has no names for things" in every[0] and "distances is missing or damaged" in every[1], every)
             with mock.patch.object(doctor.walk, "positions") as positions_, mock.patch.object(doctor.time, "monotonic", side_effect=[0, 1, 99]):
                 positions_.return_value.next.return_value, positions_.return_value.problem = None, "There is no receiver."
                 self.assertEqual(ask(install.Config(machine=Setup.PC.key()), gps="auto")[0], ["There is no position. There is no receiver."])

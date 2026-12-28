@@ -186,8 +186,9 @@ int32_t sensation_ways_went(SensationWays *, uint32_t to, uint64_t now_ms);
    Does everything between your models and the sentences: tracks, old pictures, upright pictures, slow devices. For every
    picture: begin, distances if you measure them, names if begin asks for them, update, then say. */
 typedef struct SensationLook SensationLook;
-/* labels: one name in each line. measures: 1 if distances come, because only they give warnings. view_degrees: what the
-   camera sees along the longer side of its pictures. For the rest see sensation_scene_open. */
+/* labels: one name in each line, or none if there is no detector. measures: 1 if distances come, because only they give
+   warnings. view_degrees: what the camera sees along the longer side of its pictures. For the rest see
+   sensation_scene_open. */
 SensationLook *sensation_look_open(const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float street);
 void sensation_look_close(SensationLook *);
 /* 0 leave this picture out, because it is older than the last one, 1 only its distances are needed, 2 also names. Use the

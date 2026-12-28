@@ -195,7 +195,7 @@ def walk(args):
     elif config.option != "core" and config.machine != probe(install.home()).key():
         _note("This computer has changed since the setup. Please run: sensation setup")
     camera = None if args.camera == "none" or config.option == "core" and args.camera is None else args.camera or "0"
-    if camera is not None and not config.detector:
+    if camera is not None and not config.camera:
         raise install.SetupError("The option core has no camera. Another one has: sensation setup edge")
     gps = None if args.gps == "none" else args.gps or "auto"
     path = _open_map(args.map, config)
@@ -268,7 +268,7 @@ def _command(nav, line, as_json):
 def look(args):
     """One picture, for trying it out and for other programs."""
     config = install.Config.load()
-    if config is None or not config.detector:
+    if config is None or not config.camera:
         raise install.SetupError("The camera is not set up. Please run: sensation setup")
     import cv2
     import numpy
@@ -395,10 +395,10 @@ def bench(args):
     from . import runtime, vision
 
     config = install.Config.load()
-    there = install.model_of(config.detector) if config and config.detector else None
-    if there is None:
+    there = install.model_of(config.detector) if config and config.detector else ()
+    if config is None or there is None or not config.camera:
         raise install.SetupError("The camera is not set up. Please run: sensation setup")
-    jobs = [(config.detector, *there, config.backend, config.size, "things found")]
+    jobs = [(config.detector, *there, config.backend, config.size, "things found")] if there else []
     if config.distances:
         model = (install.home() / install.DISTANCES.to).with_name("distance.onnx")
         jobs.append(("distances", model, None, config.distances, vision.Distances.SHORT, "places measured"))
@@ -431,7 +431,7 @@ def validate(args):
     from . import trial
 
     config = install.Config.load()
-    if config is None or not config.detector:
+    if config is None or not config.camera:
         raise install.SetupError("The camera is not set up. Please run: sensation setup")
     try:
         marks = trial.read_marks(args.marks) if args.marks else []

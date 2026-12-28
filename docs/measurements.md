@@ -33,6 +33,14 @@ A slow computer misses more. These are all 47 encounters in 56 minutes:
 
 So it helps when only one part is slow, and it does no harm otherwise. Naming things less often or with the smaller model did not help slow computers: over four speeds from 170 to 520 ms, 137 and 136 of 188 encounters were announced in time instead of 133. So the program does neither.
 
+**When a device is too slow for both models,** the setup leaves out the names and keeps the distances, because only they give warnings. The same 47 encounters with simulated times, 420 ms for the distances and 130 ms for the names:
+
+| What runs | Said in time | At random moments | With an urgent warning |
+|---|---:|---:|---:|
+| only the distances | 60% | 37% | 43% |
+| both | 57% | 38% | 40% |
+| only the names | 34% | 22% | 0% |
+
 It does not work well indoors, where it warned 25 times in a minute, nor at night with a shaking camera. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
 **Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.

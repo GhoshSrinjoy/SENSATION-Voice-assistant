@@ -55,7 +55,8 @@ class Navigator(Handle):
         """camera: a number, a file, an address or a Pictures object that your program fills. gps: see Receiver, or walk.gpx.
         detector: anything that takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names.
         distances: anything that takes a picture and returns its distances in the form (height, width), about in metres,
-        see Scene.depth. None takes what the setup has installed. Without distances the camera names things and never warns.
+        see Scene.depth. For both, None takes what the setup has installed, and False goes without it. Without distances the
+        camera names things and never warns. Without a detector it warns and does not say about what.
         view_degrees: what the camera sees along the longer side of its pictures. camera_metres: how high it is above the ground.
         voice: a Voice, or None for text only. calm leaves out everything below level 2 from the camera.
         places: the file for named places, usually places.json in the data folder.
@@ -215,14 +216,14 @@ class Navigator(Handle):
         return n.navigator_look(self._active()) if ready else None
 
     def _watch(self):
-        detector = self._detector or install.open_detector(self.config)
-        distances = install.open_distances(self.config) if self._distances is None else self._distances
+        detector = install.open_detector(self.config) if self._detector is None else self._detector or None
+        distances = install.open_distances(self.config) if self._distances is None else self._distances or None
         for model in (detector, distances):
             if isinstance(model, Steady):  # nobody has to hear that, but a screen or a log can show it
                 model.tell = lambda text: self._publish(Event("status", text, 0))
-        look = Look(detector, distances or None, **self._form, _navigator=self)
+        look = Look(detector, distances, **self._form, _navigator=self)
         # The first picture takes longer, because a model is prepared for it. That says nothing about this computer.
-        cold = [m for m, given in ((detector, self._detector), (distances, self._distances)) if m and given is None]
+        cold = [m for m, given in ((detector, self._detector), (distances, self._distances)) if m is not None and given is None]
         while not self._stop.is_set():
             begin = time.monotonic()
             self._do(lambda nav: n.navigator_watch(nav, now_ms()))
