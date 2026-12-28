@@ -171,7 +171,7 @@ For phones and devices without Python, `cargo build --release --lib` makes a nat
 
 ## How well and how fast
 
-**Warning of what is in the way.** This was checked with recorded walks from eight towns, because nobody should try it with their own head first. 23 minutes of them were left untouched until the rules were fixed.
+**Warning of what is in the way.** This was checked with the level standard and recorded walks from eight towns, because nobody should try it with their own head first. 23 minutes of them were left untouched until the rules were fixed.
 
 | Something came closer than 2.5 meters in the way | 18 times | At random moments it would be |
 |---|---:|---:|
@@ -182,7 +182,7 @@ In time means from 4 seconds before that moment until half a second after it. On
 
 There were 5 urgent warnings in a minute in these busy streets. About 84% of them were about something that really was in the way, and 9% about nothing. The rest was unclear, mostly people who walk ahead at the same speed. All of this was judged with a second, finer measurement of distances and by looking at the pictures, not by somebody who walked there. So this is a first check and no proof of safety.
 
-Some rules are better since then. An urgent sentence interrupts a less urgent one, "something" is not said again where a person was just named, what hides the ground is a warning, whoever comes fast is announced from farther away, and walls are hardly ever called a bus or a train any more. With them it is 15 of 18 on the same recordings, with 6 urgent warnings in a minute. Apart from people and cars, 55 of 62 names in the warnings were right. But those recordings are not untouched any more.
+Some rules are better since then. An urgent sentence interrupts a less urgent one, "something" is not said again where a person was just named, what hides the ground is a warning, whoever comes fast is announced from farther away, and walls are hardly ever called a bus or a train any more. With them it is 15 of 18 on the same recordings, with 5.4 urgent warnings in a minute. But those recordings are not untouched any more. In 56 minutes of all recordings, 55 of 62 names in the warnings were right, apart from people and cars. With the level light it was about three of four.
 
 **Whoever comes fast** was only tried in simulated streets. A runner or a cyclist who comes closer with 5 meters a second is announced 1.8 seconds before, with only three pictures a second 0.8 seconds before. The detector has to recognize a person or a vehicle for that. A car with 10 meters a second, which is 36 km/h, is announced only 0.8 seconds before, and what comes from the side not before it is in front of you. So none of this helps you to cross a street. What the detector does not know at all and what is faster than 4.5 meters a second is announced half a second before or later, because it looks like a wall that slides by while the camera turns.
 
