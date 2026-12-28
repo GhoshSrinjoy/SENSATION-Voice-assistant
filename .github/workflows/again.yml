@@ -1,0 +1,33 @@
+name: Ask again for a machine
+
+# Now and then GitHub has no free machine for a job, most of all no Mac. Then the whole run is red without a fault of the
+# code. This starts the jobs again that never began. If only one of them has really failed, it changes nothing.
+on:
+  workflow_run:
+    workflows: [Build and test]
+    branches: [main]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  again:
+    name: Start again what never began
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      COMMIT: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - run: |
+          red=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs" --jq '[.jobs[] | select(.conclusion != "success")]')
+          jq -r '.[] | "\(.name): \(.conclusion) after \(.steps | length) steps"' <<< "$red"
+          jq -e 'length > 0 and all(.steps | length == 0)' <<< "$red" || exit 0
+          # An older run would stop the newest one.
+          [ "$(gh api "repos/$GH_REPO/commits/main" --jq .sha)" = "$COMMIT" ] || exit 0
+          gh run rerun "$RUN" --failed

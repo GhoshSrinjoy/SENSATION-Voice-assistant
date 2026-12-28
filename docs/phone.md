@@ -16,7 +16,7 @@ This page tells how to get the app for Android, what happens at the first start,
 <a href="https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk"><img src="images/download.png" width="340" alt="Download the app for Android 8 or newer"></a>
 
 1. Open this page on your phone and touch the button. The file has 44 MB. If the browser asks whether you want to keep it, choose "Download anyway" or "Keep". It asks that because the app does not come from a store.
-2. Open the file: touch "Open" in the message of the browser, or the file in the list of your downloads.
+2. Open the file: touch "Open" in the message of the browser. If it is gone already, take the file from the list of your downloads. The menu of the browser has it, and so has the app "Files".
 3. The first time, your phone says that it is not allowed to install apps from this source. Choose "Settings" and switch on "Allow from this source". Then the phone goes back to the app.
 4. Choose "Install" and then "Open". From here on the app speaks. You can switch "Allow from this source" off again.
 
@@ -104,7 +104,7 @@ Some phones close apps that work in the background, to save battery. Open the se
 * The whole first start by voice, by touch and with the gestures of TalkBack, and walks with questions, a locked screen, headphones with a button, no network, no position, no voice and a driver that hangs. All of that on virtual phones with Android 9 and 16.
 * The warnings with recorded walks, as they are and as upright cutouts like the picture of a phone around the neck. [How well and how fast](measurements.md) has the numbers.
 * Every change is built and started automatically on virtual phones with Android 8 and 16.
-* The version for real phones has another processor than a PC. It was only tried on a virtual phone that translates it, and never on such a processor itself.
+* The version for real phones has another processor than a PC. It was only tried on a virtual phone that translates it: the download with the button, the installation, the first start, the measuring and a walk. The translation has flaws, so the models needed a small change for that. It never ran on such a processor itself.
 * Not tested: any real phone, a real loudspeaker next to a real street, and above all people who depend on it. If you try it, please [tell what happened](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues).
 
 The app cannot read text aloud or describe a picture yet. The computer can, because it has more memory for a bigger model. There is no app for the iPhone yet.
