@@ -109,6 +109,7 @@ struct Said {
     class_id: u32,
     side: i32,
     level: u32,
+    metres: f32,
     t: u64,
 }
 
@@ -359,8 +360,9 @@ impl Scene {
             let k = side(s.degrees);
             let again = |level: u32, wait: u64| self.said.iter().any(|x| (s.id != 0 && x.id == s.id || thing != 0 && x.thing == thing) && x.level >= level && ago(x.t) < wait);
             // The next one of a group needs no sentence of its own right after the first, and "something" says nothing new
-            // where there was a person a moment ago.
-            let alike = |level: u32, wait: u64| self.said.iter().any(|x| (x.class_id == s.class_id || s.class_id == NAMELESS) && x.side == k && x.level >= level && ago(x.t) < wait);
+            // where there was a person a moment ago, unless it is nearer.
+            let covers = |x: &Said| x.class_id == s.class_id || s.class_id == NAMELESS && s.metres > x.metres - 1.0;
+            let alike = |level: u32, wait: u64| self.said.iter().any(|x| covers(x) && x.side == k && x.level >= level && ago(x.t) < wait);
             let words = capital(self.name(s.class_id));
             let text = match s.level {
                 // Two warnings at once are none.
@@ -378,7 +380,7 @@ impl Scene {
                 _ => continue,
             };
             // Everything that this sentence covers counts as said.
-            let one = |id: u64, thing: u64| Said { id, thing, class_id: s.class_id, side: k, level: s.level, t: now_ms };
+            let one = |id: u64, thing: u64| Said { id, thing, class_id: s.class_id, side: k, level: s.level, metres: s.metres, t: now_ms };
             let mut covered = vec![one(s.id, thing)];
             if s.level == 1 {
                 covered.extend(self.seen.iter().filter(|o| o.id != s.id && o.class_id == s.class_id && side(o.degrees) == k).map(|o| one(o.id, 0)));
@@ -534,6 +536,25 @@ mod tests {
         s.update(2200, &[]);
         assert_eq!(s.ahead().known, 0);
         assert_eq!(s.describe(), "I recognize nothing. That does not mean that the way is free.");
+    }
+
+    #[test]
+    fn a_name_does_not_cover_what_is_nearer() {
+        // Somebody was named 4 meters ahead, and now something without a name is there.
+        for (said, wait, level, metres, expected) in [
+            (2, 500, 2, 3.5, None),
+            (2, 500, 2, 2.4, Some("Something ahead, about 2 meters.")),
+            (2, 500, 3, 3.5, Some("Careful, something ahead!")),
+            (3, 1500, 3, 3.5, None),
+            (3, 1500, 3, 2.4, Some("Careful, something ahead!")),
+            (3, 500, 3, 2.4, None), // two warnings at once are none
+            (2, 3500, 2, 3.5, Some("Something ahead, about 4 meters.")),
+        ] {
+            let mut s = scene();
+            s.said.push(Said { id: 1, thing: 1, class_id: 0, side: 0, level: said, metres: 4.0, t: 1000 });
+            s.nameless.push((2, Seen { id: 0, class_id: NAMELESS, level, degrees: 0.0, metres, seconds: 1.5 }));
+            assert_eq!(s.say(1000 + wait, 0).map(|w| w.text).as_deref(), expected, "level {level} at {metres} m, {wait} ms after level {said}");
+        }
     }
 
     fn still(id: u64, class_id: u32, x: f32, height: f32) -> Track {

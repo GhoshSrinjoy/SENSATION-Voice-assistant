@@ -178,6 +178,8 @@ For phones and devices without Python, `cargo build --release --lib` makes a nat
 | said in time, usually 2.3 seconds before | 14 (78%) | 9 |
 | with an urgent warning | 11 (61%) | 6 |
 
+In time means from 4 seconds before that moment until half a second after it. Two rules of the voice are better since then: an urgent sentence interrupts a less urgent one, and "something" is not said again where a person was just named, unless it is nearer. With them it is 15 of 18 on the same recordings, but those are not untouched any more.
+
 There were 5 urgent warnings in a minute in these busy streets. About 84% of them were about something that really was in the way, and 9% about nothing. The rest was unclear, mostly people who walk ahead at the same speed. All of this was judged with a second, finer measurement of distances and by looking at the pictures, not by somebody who walked there. So this is a first check and no proof of safety.
 
 A slow computer misses more. These are all 47 encounters in 56 minutes:
@@ -209,7 +211,7 @@ It does not work well indoors, where it warned 25 times in a minute, nor at nigh
 
 On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. So do requests for places: the program knows about 340 ways to begin them and words for 150 kinds of places. One sentence takes about 10 microseconds.
 
-**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090. The time counts from the picture of the camera to the decision what to say.
+**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090. The time counts from the picture of the camera to the decision what to say, with names but without distances. The distances come on top: about 5 ms on NVIDIA graphics and 75 to 105 ms on the processor.
 
 | Way | Model and input | Median | 95% of the pictures |
 |---|---|---:|---:|
