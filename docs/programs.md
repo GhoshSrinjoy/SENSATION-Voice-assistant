@@ -43,7 +43,7 @@ with Look(install.open_detector(config), install.open_distances(config)) as look
             print(say.level, say.text, look.ahead)
 ```
 
-For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly.
+For phones and devices without Python, `cargo build --release --lib --manifest-path engine/Cargo.toml` makes a native library with the interface in [sensation.h](../engine/include/sensation.h). Rust programs can use the crate directly. [The app for Android](../platforms/android) shows how: a small bridge in `native` connects the crate with Kotlin, and the app only passes on what the camera, the satellites, the compass and the microphone give.
 
 The whole navigator is in this library. It has no clock, threads or devices of its own: your program passes the time, distances and boxes of the pictures, positions and questions, and gets back what to say and show. `sensation_ways` decides when it is time to run a model in another way, because the graphics processor has become slow or has failed.
 

@@ -1,6 +1,6 @@
 # On foot
 
-This page tells how to use SENSATION while you walk. [The main page](../README.md) tells how to install it.
+This page tells how to use the command on a computer that you carry while you walk. [The main page](../README.md) tells how to install it. For the app, see [On your phone](phone.md).
 
 Load a map of your region first. Any region of [Geofabrik](https://download.geofabrik.de) works.
 
