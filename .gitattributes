@@ -1,1 +1,6 @@
+# The same bytes on every system, because words and sentences are built into the engine.
+* text=auto eol=lf
 *.bin binary
+*.onnx binary
+*.png binary
+*.webp binary

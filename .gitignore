@@ -1,4 +1,13 @@
-/target
-/models
+target/
+build/
+dist/
+*.egg-info/
+__pycache__/
+*.pyc
+.venv/
+.ruff_cache/
+/python/sensation/native.*
+/python/sensation/desktop/
+/models/
 *.wav
 *.log
