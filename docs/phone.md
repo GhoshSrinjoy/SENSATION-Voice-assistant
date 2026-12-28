@@ -26,7 +26,7 @@ In January 2027 Google [begins to ask for a registered developer](https://develo
 
 Every page is spoken. If TalkBack is on, it reads the pages, and the app itself stays quiet until you walk. If not, the app speaks, and there are two ways to answer:
 
-* **Touch.** The button that I recommend is always at the bottom of the screen and as wide as the screen. The other choice is above it. Touch the text at the top to hear it again.
+* **Touch.** The recommended button is always at the bottom of the screen and as wide as the screen. The other choice is above it. Touch the text at the top to hear it again.
 * **Speak.** As soon as you have allowed the microphone, say the name of the button after the short sound, or "yes", or "repeat". German works as well.
 
 These pages come one after the other:
@@ -36,7 +36,7 @@ These pages come one after the other:
 3. **Your phone.** How many processor cores and how much memory it has, what the app recommends for it, and how much it has to load: 141 MB for the camera. If you do not use Wi-Fi at that moment, it says so.
 4. **The camera, your position, a notification.** One page for each, and it says why it needs it. You can go on without any of them.
 5. **The map.** "You are in Berlin, Germany. I load a file with 100 megabytes and make a map of everything within 15 kilometers around you."
-6. **I prepare everything.** It loads, makes the map and measures for one to three minutes how fast the phone is. The result is a sentence such as "The camera can warn you about things in the way and say what they are" or "This phone is too slow to warn you". If the network is gone, it waits and then goes on where it was.
+6. **I prepare everything.** It loads, makes the map and measures for one to three minutes how fast the phone is. The result is a sentence such as "The camera can warn you about things in the way and say what they are." or "The camera can say what is in front of you, but this phone is too slow to warn you." If the network is gone, it waits and then goes on where it was.
 7. **How to carry the phone.** See below.
 
 After pages 2 and 4 Android itself asks whether you allow it. These questions come from the phone and not from the app. **Only TalkBack reads them aloud.** So turn it on for the first start, or let somebody who can see press "Allow". For the position, choose the precise one.
