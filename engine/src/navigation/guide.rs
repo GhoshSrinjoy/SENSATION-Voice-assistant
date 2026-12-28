@@ -403,8 +403,9 @@ impl Guide {
         };
         let side = |right: f32| if right > 0.0 { "on the right" } else { "on the left" };
         let mut out: Vec<Ahead> = vec![];
-        // The streets that leave ahead: name, left, right, straight on, metres, place.
-        let mut streets: Vec<(&str, [bool; 3], f32, (i32, i32))> = vec![];
+        /// A street that leaves ahead: name; left, right, straight on; metres; place.
+        type Leaving<'a> = (&'a str, [bool; 3], f32, (i32, i32));
+        let mut streets: Vec<Leaving> = vec![];
         for s in tiles.iter().flat_map(|t| &t.spots) {
             if matches!(s.kind, Kind::House | Kind::Place) {
                 continue;
@@ -543,7 +544,7 @@ impl Guide {
     }
 
     /// "What comes next?" Also says again what was announced before.
-    pub fn next(&mut self) -> String {
+    pub fn coming(&mut self) -> String {
         let (Some(f), Some((heading, _))) = (self.fix, self.heading) else { return "I need a few steps to know your direction.".into() };
         let tiles = self.tiles();
         let me = self.metric(map::fixed(f.lat, f.lon));
@@ -602,7 +603,7 @@ pub fn walk(map: Map, track: &[Fix]) {
             println!("{:.0}\t{:.6}\t{:.6}\t{}\t{}", f.time - start, f.lat, f.lon, at.join(" "), n.text);
         }
     }
-    println!("here\t{}\nnext\t{}\naround\t{}", g.here(), g.next(), g.around());
+    println!("here\t{}\nnext\t{}\naround\t{}", g.here(), g.coming(), g.around());
     println!("time\t{:.3} ms per position, slowest {:.2} ms", clock.elapsed().as_secs_f64() * 1000.0 / track.len().max(1) as f64, slowest * 1000.0);
 }
 

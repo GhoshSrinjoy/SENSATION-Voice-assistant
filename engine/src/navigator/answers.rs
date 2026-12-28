@@ -96,7 +96,7 @@ impl Navigator {
             _ => return Event { detail: d.tool.clone(), proposal: Some(d), ..nothing() },
         }
         match (&mut self.guide, tool) {
-            (Some(g), "ahead" | "next") => answer(g.next()),
+            (Some(g), "ahead" | "next") => answer(g.coming()),
             (Some(g), "around") if !see => answer(g.around()),
             (Some(g), "where") => answer(g.here()),
             _ if self.set.camera && tool != "where" => answer(self.what_is_there(now)),

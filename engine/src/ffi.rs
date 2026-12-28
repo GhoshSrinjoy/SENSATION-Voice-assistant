@@ -296,7 +296,7 @@ pub unsafe extern "C" fn sensation_guide_ask(h: *mut Guide, question: u32) -> i3
         };
         h.text = match question {
             1 => h.here(),
-            2 => h.next(),
+            2 => h.coming(),
             3 => h.around(),
             4 => {
                 let (region, date) = h.about();
