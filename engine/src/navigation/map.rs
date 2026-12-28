@@ -737,6 +737,8 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
     let mut tracks: Vec<(bool, Vec<i64>)> = vec![];
     // Two opposite points of every way. Big buildings are made of several ways, and their middle is found with them.
     let mut rings: Vec<(i64, i64, i64)> = vec![];
+    // Houses name their street in its own alphabet only.
+    let mut voiced: HashMap<String, String> = HashMap::new();
     ElementReader::from_path(from).map_err(e)?.for_each(|x| {
         if let Element::Relation(r) = &x {
             let t: Tags = r.tags().collect();
@@ -768,6 +770,9 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
         }
         let name = called(&t).to_string();
         if let Some(h) = t.get("highway").copied() {
+            if let Some(own) = t.get("name").filter(|n| **n != name) {
+                voiced.insert(own.to_string(), name.clone());
+            }
             let way = match h {
                 "steps" => Way::Steps,
                 "footway" | "path" | "pedestrian" | "cycleway" | "bridleway" | "corridor" => Way::Path,
@@ -876,7 +881,12 @@ pub fn import(from: &Path, to: &Path, region: &str, around: Option<Around>, say:
 
     let mut tiles: HashMap<(i32, i32), Tile> = HashMap::new();
     let mut count: HashMap<Kind2, usize> = HashMap::new();
-    let mut add = |tiles: &mut HashMap<(i32, i32), Tile>, s: Spot| {
+    let mut add = |tiles: &mut HashMap<(i32, i32), Tile>, mut s: Spot| {
+        if s.kind == Kind::House
+            && let Some(name) = voiced.get(&s.name)
+        {
+            s.name.clone_from(name);
+        }
         *count.entry(Kind2(s.kind as u8)).or_default() += 1;
         tiles.entry(tile_of(s.at)).or_default().spots.push(s);
     };
