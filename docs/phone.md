@@ -81,7 +81,7 @@ It understands you with the speech recognition of your phone. Many phones with A
 
 ## What leaves the phone
 
-Nothing that you say to the app, where you are, or what the camera sees. Pictures are never kept, and your places and the map are not part of a backup. The app only loads: what the camera needs from [Hugging Face](https://huggingface.co), and the map from [Geofabrik](https://download.geofabrik.de). Like every website, these two see your internet address, and Geofabrik sees which region you load.
+The app itself sends nothing: not where you are, not what the camera sees, and not what you say. Only the speech recognition of some phones does, see above. Pictures are never kept, and your places and the map are not part of a backup. The app only loads: what the camera needs from [Hugging Face](https://huggingface.co), and the map from [Geofabrik](https://download.geofabrik.de). Like every website, these two see your internet address, and Geofabrik sees which region you load.
 
 The program that runs the models, ONNX Runtime, can tell its makers how it is used. The app leaves out the part that does this on Android, and switches it off in the rest.
 
