@@ -2,6 +2,8 @@ package io.github.ghoshsrinjoy.sensation
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
@@ -28,13 +30,33 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(kind).build()
-    private var ready = false
+
+    /** Can it speak? */
+    var ready = false
+        private set
     private var waiting: Pair<String, () -> Unit>? = null
     private var after: () -> Unit = {}
     private var number = 0
     private var until = 0L
     private var asked = 0L
     private val voice = TextToSpeech(context) { main.post { opened(it) } }
+
+    /**
+     * A screen reader has a volume of its own, so nobody may notice that the one for all other sounds is at zero. Then no
+     * warning could be heard. Every loudspeaker and every pair of headphones has its own volume, too. Android calls this at
+     * the beginning and whenever another one is connected. What somebody changes after that stays as it is.
+     */
+    private val outputs = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
+            if (added.none { it.isSink }) return
+            val third = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 3 // nobody hears that next to a street
+            if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) <= third) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, 2 * third, 0) }
+        }
+    }
+
+    init {
+        audio.registerAudioDeviceCallback(outputs, main)
+    }
 
     /** Does it speak now? A voice that never says that it has ended counts as silent after a while. */
     val speaks: Boolean get() = until > SystemClock.elapsedRealtime()
@@ -83,6 +105,7 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
             waiting = null
             after = then
             voice.stop()
+            audio.requestAudioFocus(focus)
             until = asked + long
             val id = (++number).toString()
             main.postDelayed({ ended(id) }, long)
@@ -129,6 +152,7 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
     }
 
     fun close() {
+        audio.unregisterAudioDeviceCallback(outputs)
         stop()
         voice.shutdown()
     }

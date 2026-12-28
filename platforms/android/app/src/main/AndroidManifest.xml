@@ -29,6 +29,7 @@
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/nothing_leaves"
         android:icon="@mipmap/ic_app"
         android:label="@string/app"
         android:theme="@style/App">

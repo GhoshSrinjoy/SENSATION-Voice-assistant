@@ -10,9 +10,10 @@
     <string name="touch">Touch the bottom of the screen for: %1$s.</string>
     <string name="touch_above">" Above that is: %1$s."</string>
     <string name="repeat_words">repeat|again|say it again|noch einmal|nochmal|wiederholen</string>
+    <string name="heard_nothing">I heard nothing. Touch the top of the screen to hear this again, or the bottom for: %1$s.</string>
     <string name="not_understood">I did not understand. You can say: %1$s. Or say: repeat.</string>
     <string name="allow">Allow it</string>
-    <string name="allow_words">allow|allow it|yes|ok|okay|continue|next|erlauben|ja|weiter</string>
+    <string name="allow_words">allow|allow it|hello|aloud|yes|ok|okay|continue|next|erlauben|ja|weiter</string>
     <string name="without">Go on without it</string>
     <string name="without_words">without|without it|go on without it|no|ohne|nein</string>
     <string name="retry">Try again</string>
@@ -110,7 +111,8 @@
     <string name="camera_error">The camera has a problem. Please start this phone again.</string>
     <string name="camera_off">The camera is off.</string>
     <string name="camera_starts">The camera starts.</string>
-    <string name="camera_names">The camera does not see the ground, so it cannot warn you now.</string>
+    <string name="camera_blind">The camera does not see the ground, so it cannot warn you now.</string>
+    <string name="camera_names">The camera says what is there, but this phone is too slow to warn you.</string>
     <string name="camera_warns">The camera can warn you now.</string>
     <string name="place_off">I do not know your position.</string>
     <string name="place_searched">I look for your position.</string>

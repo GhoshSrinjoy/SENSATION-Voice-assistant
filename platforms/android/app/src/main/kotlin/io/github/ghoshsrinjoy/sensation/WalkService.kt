@@ -332,11 +332,13 @@ class WalkService : LifecycleService() {
     fun state(): String {
         if (walk == 0L) return ""
         val s = numbers().split(' ')
-        return getString(
-            R.string.state,
-            getString(if (camera == null) R.string.camera_off else if (s[1] == "1") R.string.camera_warns else if (open) R.string.camera_names else R.string.camera_starts),
-            getString(if (place == null) R.string.place_off else if (s[4] == "1") R.string.place_known else R.string.place_searched),
-        )
+        val eye = when {
+            camera == null -> R.string.camera_off
+            !open -> R.string.camera_starts
+            storage.onlyNames -> R.string.camera_names
+            else -> if (s[1] == "1") R.string.camera_warns else R.string.camera_blind
+        }
+        return getString(R.string.state, getString(eye), getString(if (place == null) R.string.place_off else if (s[4] == "1") R.string.place_known else R.string.place_searched))
     }
 
     // ---- the notification, without which Android would end the walk ----
@@ -387,6 +389,7 @@ class WalkService : LifecycleService() {
     fun end() {
         if (walk == 0L) return stopSelf()
         close()
+        if (speaker?.ready != true) return stopSelf()
         speaker?.say(getString(R.string.over)) { stopSelf() }
         main.postDelayed(::stopSelf, 5000)
     }

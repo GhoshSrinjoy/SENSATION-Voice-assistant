@@ -79,7 +79,11 @@ class Ear(private val context: Context) {
             then()
         }
         r.setRecognitionListener(object : RecognitionListener {
-            override fun onResults(results: Bundle) = end { heard(results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter(String::isNotBlank)) }
+            override fun onResults(results: Bundle) = end {
+                val all = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter(String::isNotBlank)
+                WalkService.note("hears: $all")
+                heard(all)
+            }
             override fun onError(error: Int) = end {
                 when (error) {
                     SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> heard(emptyList())

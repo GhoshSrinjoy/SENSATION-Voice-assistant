@@ -68,6 +68,9 @@ class Storage(private val context: Context) {
     /** Has the trial found a way to use the camera? */
     val sees: Boolean get() = camera && (of("ways").isNotEmpty() || of("distances").isNotEmpty())
 
+    /** Is this phone too slow for distances? Without them the camera cannot warn anybody. */
+    val onlyNames: Boolean get() = of("distances").isEmpty()
+
     /** Is there while the models are opened and look at their first pictures. If it is still there later, they have crashed the app. */
     val opening: File get() = File(folder, "opening")
 

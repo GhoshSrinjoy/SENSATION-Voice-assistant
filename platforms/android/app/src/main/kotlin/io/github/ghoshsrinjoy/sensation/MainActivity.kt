@@ -184,7 +184,8 @@ class MainActivity : Activity() {
                 page !== p -> Unit
                 choice != null -> choice.go()
                 said.any { Choice.longest(getString(R.string.repeat_words), it) > 0 } -> speak(p)
-                said.isNotEmpty() && more > 0 -> say(getString(R.string.not_understood, names(p))) { answer(p, more - 1) }
+                said.isEmpty() -> say(getString(R.string.heard_nothing, p.choices.last().label)) // it does not listen forever
+                more > 0 -> say(getString(R.string.not_understood, names(p))) { answer(p, more - 1) }
             }
         }
     }
@@ -357,7 +358,7 @@ class MainActivity : Activity() {
             if (!sees && !Place.allowed(this)) return page(R.string.home_nothing, getString(R.string.home_nothing_text), more, Choice(getString(R.string.again), getString(R.string.again_words), Choice.Color.MAIN) { again() })
             val text = listOfNotNull(
                 getString(R.string.home_text),
-                if (sees) null else getString(R.string.home_no_camera),
+                if (!sees) getString(R.string.home_no_camera) else if (storage.onlyNames) getString(R.string.camera_names) else null,
                 if (storage.map.isEmpty()) getString(R.string.home_no_map) else null,
             ).joinToString("\n\n")
             if (quiet && page?.body?.text?.toString() == text) return

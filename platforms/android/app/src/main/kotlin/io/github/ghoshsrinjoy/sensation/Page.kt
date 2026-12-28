@@ -77,10 +77,11 @@ class Page(private val activity: Activity, title: String, text: String, val choi
         addView(ScrollView(activity).apply { addView(top); isFillViewport = true }, LayoutParams(MATCH_PARENT, 0, 1f))
         val bottom = LinearLayout(activity).apply { orientation = VERTICAL; setPadding(side, 0, side, side) }
         for (b in buttons) bottom.addView(b, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pixels(12) })
-        // On a small screen or with big letters the buttons may take at most two thirds, and the rest can be scrolled.
+        // On a small screen or with big letters the buttons may take at most two thirds. The most important one is the last, so
+        // that one is always there at first, and the others can be scrolled.
         addView(object : ScrollView(activity) {
             override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels * 2 / 3, MeasureSpec.AT_MOST))
-        }.apply { addView(bottom) }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }.apply { addView(bottom); post { scrollTo(0, bottom.height) } }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }
