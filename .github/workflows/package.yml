@@ -148,17 +148,23 @@ jobs:
         run: python3 platforms/licenses.py --check
       - name: Build the app
         run: |
-          (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" > /dev/null
+          for try in 1 2 3; do (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;29.0.14206865" > /dev/null && break; sleep 10; done
           cd platforms/android && ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+      - name: Does the app keep to itself where it was built?
+        run: |
+          unzip -p platforms/android/app/build/outputs/apk/debug/app-debug.apk 'lib/*/libsensation.so' > "$RUNNER_TEMP/library"
+          test -s "$RUNNER_TEMP/library"
+          ! grep -a -F "$HOME" "$RUNNER_TEMP/library"
       - name: Start it on the oldest version of the system that it supports, and on a new one
         run: |
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           export ANDROID_AVD_HOME="$RUNNER_TEMP/phones"
           mkdir -p "$ANDROID_AVD_HOME"
           sudo chmod a+rw /dev/kvm
+          get() { for try in 1 2 3; do (yes || true) | sdkmanager --install "$@" > /dev/null && return; sleep 10; done; return 1; } # now and then a file arrives broken
           for version in 26 36; do
             image="system-images;android-$version;google_apis;x86_64"
-            (yes || true) | sdkmanager --install emulator "$image" > /dev/null
+            get emulator "$image"
             echo no | avdmanager create avd -n "phone$version" -k "$image"
             emulator -avd "phone$version" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -camera-back emulated &
             timeout 400 bash -c 'until [ "$(adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ]; do sleep 2; done'

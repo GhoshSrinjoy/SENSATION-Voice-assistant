@@ -13,14 +13,24 @@ This page tells how to get the app for Android, what happens at the first start,
 
 ## Get the app
 
-It is in no store yet. There are two ways until then:
+<a href="https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk"><img src="images/download.png" width="340" alt="Download the app for Android 8 or newer"></a>
 
-* **Take a finished one.** GitHub builds the app after every change and keeps it for 90 days. Open the [newest builds](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml?query=branch%3Amain+is%3Asuccess), choose the first one and load "Android app" at the end of its page. You have to be signed in to GitHub for that. Unpack it, copy `app-debug.apk` to the phone and open it there. Android then asks whether it may install apps from this source.
-* **Build it yourself.** [Build and test](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#build-and-test) has the command.
+1. Open this page on your phone and touch the button. The file has 44 MB. If the browser asks whether you want to keep it, choose "Download anyway" or "Keep". It asks that because the app does not come from a store.
+2. Open the file: touch "Open" in the message of the browser, or the file in the list of your downloads.
+3. The first time, your phone says that it is not allowed to install apps from this source. Choose "Settings" and switch on "Allow from this source". Then the phone goes back to the app.
+4. Choose "Install" and then "Open". From here on the app speaks. You can switch "Allow from this source" off again.
 
-Every build on GitHub has another signature. So a newer one does not install over an older one: remove the old one first, and then set the app up again.
+If you read this on a computer, point the camera of your phone at this picture. It leads to the same file:
 
-In January 2027 Google [begins to ask for a registered developer](https://developer.android.com/blog/posts/android-developer-verification-2027) in all countries, first in the stores and over several months for apps from everywhere else too. SENSATION is not registered yet. After that, such an app can still be installed from a computer with `adb`, or after a [setting on the phone](https://developer.android.com/developer-verification/guides/faq) that takes a restart and a day of waiting.
+<img src="images/code.png" width="180" alt="A square code for the camera of a phone, with the address of the app.">
+
+**A newer version** installs over the old one and keeps your settings, your places and the map. The app does not look for one by itself. [All versions](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases) tells what is new.
+
+**Is it the right file?** `apksigner verify --print-certs SENSATION.apk` has to show this SHA-256 of the signature: `576b4efbce3718c1ec1c89fe036a15f14bdaf46320780a72af58fd896eb487a3`.
+
+**Between two versions** GitHub builds the app after every change and keeps it for 90 days. Open the [newest builds](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/actions/workflows/package.yml?query=branch%3Amain+is%3Asuccess), choose the first one and load "Android app" at the end of its page. You have to be signed in to GitHub for that. Each of these builds has another signature, so you have to remove the app before you can install one. You can also [build it yourself](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#build-and-test).
+
+The app is in no store yet. In January 2027 Google [begins to ask for a registered developer](https://developer.android.com/blog/posts/android-developer-verification-2027) in all countries, first in the stores and over several months for apps from everywhere else too. SENSATION is not registered yet. After that, such an app can still be installed from a computer with `adb`, or after a [setting on the phone](https://developer.android.com/developer-verification/guides/faq) that takes a restart and a day of waiting.
 
 ## The first start
 
