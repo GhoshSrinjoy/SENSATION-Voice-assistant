@@ -160,7 +160,7 @@ class WalkService : LifecycleService() {
         try {
             val file = detector?.let { File(storage.folder, it.file.to).path }.orEmpty()
             Native.runtime()
-            Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: 67f)
+            Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: Eye.USUAL)
             broken = ""
             looked = SystemClock.elapsedRealtime()
             open = true
@@ -176,7 +176,7 @@ class WalkService : LifecycleService() {
         busy = true
         val problem = try {
             looked = SystemClock.elapsedRealtime()
-            Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, captured, looked)
+            Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, camera?.view ?: Eye.USUAL, captured, looked)
             null
         } catch (e: RuntimeException) {
             e

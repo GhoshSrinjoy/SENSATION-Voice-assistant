@@ -35,7 +35,7 @@ class EngineTest {
                     picture.put(line)
                     val begin = System.nanoTime()
                     Native.watch(walk, 1000L + 250 * i)
-                    Native.look(walk, picture, width, height, width * 4, 1000L + 250 * i, 1000L + 250 * i)
+                    Native.look(walk, picture, width, height, width * 4, 65f, 1000L + 250 * i, 1000L + 250 * i)
                     times += (System.nanoTime() - begin) / 1_000_000
                     generateSequence { Native.event(walk) }.forEach { out.appendLine("$i ${it.replace('\u001f', '|')}") }
                     generateSequence { Native.order(walk) }.count()

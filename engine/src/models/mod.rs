@@ -259,13 +259,15 @@ impl Eyes {
     }
 
     /// Looks at the picture from the time `captured`, and the navigator says what is worth it. Returns the level of that
-    /// sentence. `clock` gives milliseconds like `captured`. The navigator is locked for moments only, so questions and
+    /// sentence. `view` is what the camera saw along the longer side of the picture, in degrees, see `Look::sees`. `clock`
+    /// gives milliseconds like `captured`. The navigator is locked for moments only, so questions and
     /// positions do not have to wait for the models.
-    pub fn look(&mut self, navigator: &Mutex<Navigator>, picture: Picture, captured: u64, clock: impl Fn() -> u64) -> Answer<u32> {
+    pub fn look(&mut self, navigator: &Mutex<Navigator>, picture: Picture, view: f32, captured: u64, clock: impl Fn() -> u64) -> Answer<u32> {
         let nav = || navigator.lock().unwrap_or_else(PoisonError::into_inner);
         const NONE: &str = "The navigator has no camera.";
         nav().picture(clock());
-        let view = View::of(picture.pixels, picture.width, picture.height, picture.stride, picture.channels).ok_or(FORM)?;
+        let light = View::of(picture.pixels, picture.width, picture.height, picture.stride, picture.channels).ok_or(FORM)?;
+        nav().look().ok_or(NONE)?.sees(view);
         let time = nav().look().ok_or(NONE)?.begin(captured, picture.width, picture.height);
         if let Some(time) = time {
             if let Some(d) = &mut self.distances {
@@ -283,6 +285,6 @@ impl Eyes {
             }
             nav().look().ok_or(NONE)?.update(clock());
         }
-        Ok(nav().looked(captured, view.blind(), clock()))
+        Ok(nav().looked(captured, light.blind(), clock()))
     }
 }

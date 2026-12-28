@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import android.util.SizeF
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -15,6 +16,7 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,8 +62,19 @@ class EyeTest : LifecycleOwner {
             lifecycle.currentState = Lifecycle.State.DESTROYED
         }
         thread.shutdown()
-        Log.i("sensation", "pictures of $shapes, ages $ages ms, view ${camera.view} degrees ${camera.problem}")
+        Log.i("sensation", "pictures of $shapes, ages $ages ms, lens ${camera.lens} mm, view ${camera.view} degrees ${camera.problem}")
         assertTrue("only ${ages.size} pictures. ${camera.problem}", came)
         assertTrue("old pictures: $ages", ages.sorted()[ages.size / 2] < 200)
+        assertTrue("The pictures do not say which lens has made them.", camera.lens > 0)
+    }
+
+    /** A phone lists its lenses from wide to long, and the pictures come from one in the middle. */
+    @Test
+    fun lenses() {
+        val chip = SizeF(5.6f, 4.2f)
+        assertEquals(65.2f, Eye.angle(chip, 4.38f)!!, 0.1f)
+        assertEquals(65.2f, Eye.usual(chip, floatArrayOf(2.2f, 4.38f, 9f))!!, 0.1f)
+        assertEquals("a wide chip only gives its middle", 61.9f, Eye.angle(SizeF(6.4f, 3.6f), 4f)!!, 0.1f)
+        assertEquals("no camera of a phone sees that", null, Eye.usual(chip, floatArrayOf(0f, 0.5f, 60f)))
     }
 }

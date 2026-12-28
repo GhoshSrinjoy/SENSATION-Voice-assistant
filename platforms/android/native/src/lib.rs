@@ -185,9 +185,10 @@ native! {
 }
 
 native! {
-    /// Looks at a picture: red, green, blue and something else for every point. Returns the level of the sentence about it.
+    /// Looks at a picture: red, green, blue and something else for every point. `view` is as in `eyes`, because a phone with
+    /// several lenses can change them. Returns the level of the sentence about it.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_look(
-        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, captured: jlong, now: jlong
+        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, view: jfloat, captured: jlong, now: jlong
     ) -> jint {
         let walk = walk(number)?;
         let (start, count) = (env.get_direct_buffer_address(&pixels)?, env.get_direct_buffer_capacity(&pixels)?);
@@ -197,7 +198,7 @@ native! {
         let begin = Instant::now();
         let clock = || now as u64 + begin.elapsed().as_millis() as u64;
         let eyes = lock(&walk.eyes).clone().ok_or("The models are not open.")?;
-        Ok(lock(&eyes).look(&walk.navigator, picture, captured as u64, clock)? as jint)
+        Ok(lock(&eyes).look(&walk.navigator, picture, view, captured as u64, clock)? as jint)
     }
 }
 
