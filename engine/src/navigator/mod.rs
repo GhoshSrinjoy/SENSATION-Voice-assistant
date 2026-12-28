@@ -154,7 +154,9 @@ pub struct Navigator {
     /// Percent, and whether it is charging. After `low` percent somebody has heard about it.
     battery: Option<(u32, bool)>,
     low: u32,
+    /// The last sentence, and when there was one that did not come from the camera.
     said: String,
+    said_at: Option<u64>,
     guiding: bool,
     mute: bool,
     fix: Option<Fix>,
@@ -197,6 +199,7 @@ impl Navigator {
             battery: None,
             low: u32::MAX,
             said: String::new(),
+            said_at: None,
             guiding: true,
             mute: false,
             fix: None,
@@ -313,7 +316,7 @@ impl Navigator {
     fn emit(&mut self, e: Event, now: u64) {
         if e.level > 0 && !e.text.is_empty() {
             if e.kind != Kind::Status {
-                self.said = e.text.clone();
+                self.has_said(&e, now);
             }
             self.voice.say(&e, true, now);
         }
@@ -325,9 +328,21 @@ impl Navigator {
         if !self.voice.say(&e, false, now) {
             return false;
         }
-        self.said = e.text.clone();
+        self.has_said(&e, now);
         self.publish(e);
         true
+    }
+
+    /// For somebody who asks what was said. Next to a busy street that would always be a warning, which is over already, and
+    /// never the way to the station. So what the camera sees counts only if there was nothing else for a minute.
+    fn has_said(&mut self, e: &Event, now: u64) {
+        let seen = e.kind == Kind::Camera;
+        if !seen || self.said_at.is_none_or(|t| now.saturating_sub(t) > 60_000) {
+            self.said = e.text.clone();
+        }
+        if !seen {
+            self.said_at = Some(now);
+        }
     }
 
     /// How full the battery is, about twice in a minute. Somebody has to know before it is empty, because after that nothing
@@ -725,6 +740,21 @@ mod tests {
             assert!(nav.ask(text, 0, 1500).text.starts_with("I cannot tell") && nav.question().is_none(), "{text}");
         }
         assert!(nav.ask("Read the text", 0, 9000).text.starts_with("I have no picture now"));
+    }
+
+    #[test]
+    fn what_was_said() {
+        let mut nav = navigator(true, false);
+        let seen = Event::new(Kind::Camera, "Careful, person ahead!", 3);
+        assert_eq!(nav.ask("Say that again", 0, 0).text, "I have said nothing yet.");
+        nav.said_at = None;
+        nav.emit(seen.clone(), 1000);
+        assert_eq!(nav.ask("Say that again", 0, 2000).text, "Careful, person ahead!");
+        let time = nav.ask("What time is it?", 9 * 3600, 3000).text;
+        nav.emit(seen.clone(), 4000);
+        assert_eq!((nav.ask("Say that again", 0, 5000).text, time.as_str()), (time.clone(), "It is 09:00."));
+        nav.emit(seen, 66_000);
+        assert_eq!(nav.ask("Say that again", 0, 67_000).text, "Careful, person ahead!", "nobody means a sentence from a minute ago");
     }
 
     #[test]

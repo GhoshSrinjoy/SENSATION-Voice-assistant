@@ -32,7 +32,7 @@ impl Navigator {
 
     /// Somebody waits for this, so a warning only holds it up.
     fn reply(&mut self, e: Event, keep: u64, now: u64) {
-        self.said = e.text.clone();
+        self.has_said(&e, now);
         self.voice.answer(&e.text, keep, now);
         self.publish(e);
     }
