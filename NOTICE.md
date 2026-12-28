@@ -38,11 +38,11 @@ The setup loads the original file for the distances with its weights. `python/se
 
 | What | From | License |
 |---|---|---|
-| Voice | [Kristin](https://brycebeattie.com/files/tts/) by Bryce Beattie for [Piper](https://github.com/rhasspy/piper), made from recordings of [LibriVox](https://librivox.org) that are in the public domain | MIT License |
-| Pronunciations | the word list of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache License 2.0 |
+| Voice | [Kristin](https://brycebeattie.com/files/tts/) by Bryce Beattie for [Piper](https://github.com/rhasspy/piper), made from recordings of [LibriVox](https://librivox.org) | public domain, as the author says |
+| Pronunciations | the [word list](https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) `lexicon-en-us.txt` for sherpa-onnx. It names the CMU Pronouncing Dictionary and a list `en_list` as its sources | not stated for this file |
 | Detecting speech | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT License |
 | Wake word | [keyword spotting models](https://github.com/pkufool/keyword-spotting-models), trained with GigaSpeech | Apache License 2.0 |
-| First recognition | the community model of [Kroko ASR](https://huggingface.co/Banafo/Kroko-ASR) for English by Banafo | [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/) |
+| First recognition | the community model of [Kroko ASR](https://huggingface.co/Banafo/Kroko-ASR) for English by Banafo | CC BY-SA, as its page says, without a version |
 | Second recognition | [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 All of them are run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache License 2.0, which is built into the voice assistant.

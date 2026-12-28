@@ -55,4 +55,16 @@ On top of that, 249 everyday sentences such as "Where am I?" always work, becaus
 | processor, 4 threads | nano, 416 | 175 ms | 230 ms |
 | processor, 2 threads | nano, 416 | 281 ms | 324 ms |
 
-The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors. For 64-bit ARM, its tests and both models gave the same results in an emulator, but nobody has tried it on a real device yet. Nobody has tried it on macOS either. Nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
+These are other machines, as the setup measured them. They are virtual computers in data centers without a graphics card, and only the Apple M1 can use its graphics. The option was edge.
+
+| Machine | Model and input | Names | Distances | Together |
+|---|---|---:|---:|---:|
+| Apple M1, macOS | nano, 640 | 36 ms | 72 ms | 108 ms |
+| ARM, 4 cores, Linux | nano, 416 | 53 ms | 325 ms | 377 ms |
+| ARM, 4 cores, Windows | nano, 416 | 52 ms | 343 ms | 395 ms |
+| x86, 2 cores, Linux | nano, 416 | 53 ms | 396 ms | 449 ms |
+| Intel Core i7-8700B, 4 cores, macOS | nano, 416 | 173 ms | 962 ms | 1,135 ms |
+
+So a computer with only a few processor cores is too slow for all warnings, and the setup says so. Measuring distances takes most of the time.
+
+The package was tried by hand on Windows 11 and on Ubuntu 24.04, both with x86 processors. Every change is also installed, set up and tested automatically on Linux, Windows and macOS, each with x86 and ARM processors, and the same picture gives the same sentences there. Nobody has walked with any of them yet, and nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
