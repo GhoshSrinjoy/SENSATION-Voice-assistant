@@ -36,8 +36,11 @@ internal object Native {
     @JvmStatic external fun plan(crossing: ByteArray, distances: String, models: String, log: String, seconds: Float): String
     @JvmStatic external fun eyes(walk: Long, plan: String, names: String, labels: String, distances: String, view: Float)
     @JvmStatic external fun watch(walk: Long, now: Long)
+
+    /** [right], [down] and [ahead] say which way is up in the picture, see [Level]. */
     @JvmStatic external fun look(
-        walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, view: Float, captured: Long, now: Long,
+        walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, view: Float, right: Float, down: Float, ahead: Float,
+        captured: Long, now: Long,
     ): Int
     @JvmStatic external fun blind(walk: Long, problem: String, now: Long)
 

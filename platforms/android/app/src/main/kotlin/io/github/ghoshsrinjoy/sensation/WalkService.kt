@@ -57,6 +57,7 @@ class WalkService : LifecycleService() {
     private var camera: Eye? = null
     private var place: Place? = null
     private var compass: Compass? = null
+    private var level: Level? = null
     private var awake: PowerManager.WakeLock? = null
     private var button: MediaSession? = null
     private var fix: Location? = null
@@ -125,7 +126,10 @@ class WalkService : LifecycleService() {
         places = Native.changes(walk)
         awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "sensation:walk").apply { acquire(12 * 3600 * 1000L) }
         openMap()
-        if (sees) camera = newCamera()
+        if (sees) {
+            level = Level(this).also(Level::start)
+            camera = newCamera()
+        }
         if (finds) {
             compass = Compass(this) { if (walk != 0L) Native.facing(walk, it) }.also(Compass::start)
             place = Place(this) { fix = it; compass?.at(it) }.also { p ->
@@ -193,7 +197,9 @@ class WalkService : LifecycleService() {
         busy = true
         val problem = try {
             looked = SystemClock.elapsedRealtime()
-            Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, camera?.view ?: Eye.USUAL, captured, looked)
+            val felt = camera?.takeIf { Eye.known == null }?.let { level?.at(captured, it.rotation) } // a film does not feel the phone
+            val (right, down, ahead) = felt ?: FloatArray(3)
+            Native.look(walk, plane.buffer, picture.width, picture.height, plane.rowStride, camera?.view ?: Eye.USUAL, right, down, ahead, captured, looked)
             null
         } catch (e: RuntimeException) {
             e
@@ -461,6 +467,7 @@ class WalkService : LifecycleService() {
         camera?.stop()
         place?.stop()
         compass?.stop()
+        level?.stop()
         button?.release()
         if (awake?.isHeld == true) awake?.release()
         models.shutdown()

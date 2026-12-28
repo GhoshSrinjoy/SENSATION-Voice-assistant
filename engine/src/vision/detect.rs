@@ -58,19 +58,15 @@ fn overlap(a: [f32; 4], b: [f32; 4]) -> f32 {
     if w <= 0.0 || h <= 0.0 { 0.0 } else { w * h / (area(a) + area(b) - w * h) }
 }
 
-/// The colours as the model for distances has learned them: what to take away and what to divide by.
-pub const MEAN: [f32; 3] = [0.485, 0.456, 0.406];
-pub const SPREAD: [f32; 3] = [0.229, 0.224, 0.225];
-/// Points on the short side of a picture for the model for distances. Fewer are faster, but then they are often wrong by a third.
-pub const SHORT: usize = 252;
-/// What that model says about a level street one picture height below the horizon. It does not know the lens, so this is
-/// nearly the same for all of them: 3.6 to 4.3 on walks in seven towns with seven forms and sizes of the picture.
-pub const STREET: f32 = 4.1;
+/// Points on the long side of a picture for the model for distances.
+pub const LONG: usize = 384;
+/// How far the distances of that model are usually wrong, all of a picture together, as a part of them.
+pub const OFF: f32 = 0.12;
 
-/// Height and width for the model for distances: nearly the form of the picture, in steps of 14 points.
+/// Height and width for the model for distances: nearly the form of the picture, in steps of 32 points.
 pub fn distance_size(width: usize, height: usize) -> (usize, usize) {
-    let long = |a: usize, b: usize| ((SHORT as f64 * (a as f64 / b as f64) / 14.0).round_ties_even() as usize).clamp(18, 56) * 14;
-    if width >= height { (SHORT, long(width, height)) } else { (long(height, width), SHORT) }
+    let short = |a: usize, b: usize| ((LONG as f64 * (a as f64 / b as f64) / 32.0).round_ties_even() as usize * 32).clamp(LONG / 2, LONG);
+    if width >= height { (short(height, width), LONG) } else { (LONG, short(width, height)) }
 }
 
 #[cfg(test)]
@@ -98,6 +94,6 @@ mod tests {
 
     #[test]
     fn sizes_for_distances() {
-        assert_eq!([distance_size(640, 480), distance_size(1280, 720), distance_size(720, 1280), distance_size(500, 400), distance_size(4000, 100)], [(252, 336), (252, 448), (448, 252), (252, 308), (252, 784)]);
+        assert_eq!([distance_size(640, 480), distance_size(1280, 720), distance_size(720, 1280), distance_size(500, 400), distance_size(4000, 100)], [(288, 384), (224, 384), (384, 224), (320, 384), (192, 384)]);
     }
 }

@@ -12,7 +12,7 @@ use sensation_engine::models::{Eyes, Runtime};
 use sensation_engine::navigation::map::{self, Around, Map};
 use sensation_engine::navigation::{guide::Guide, place::Fix};
 use sensation_engine::navigator::{Navigator, Order, Part, Settings, Words, warnings};
-use sensation_engine::vision::{detect::STREET, prepare::Picture, things};
+use sensation_engine::vision::{detect::OFF, prepare::Picture, things};
 use std::collections::BTreeMap;
 use std::ffi::c_int;
 use std::path::Path;
@@ -176,7 +176,7 @@ native! {
         let eyes = Eyes::open(runtime()?, &plan, (Path::new(&names), &labels), Path::new(&distances))?;
         let list = if plan.names.is_empty() { vec![] } else { labels_of(&labels) };
         let usual = plan.ways.first().map_or(0.0, |w| w.1) + plan.distances.first().map_or(0.0, |d| d.1);
-        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.4, STREET, usual as f64) {
+        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.3, OFF, usual as f64) {
             return Err("The camera of this phone sees an angle that cannot be right.".into());
         }
         *lock(&walk.eyes) = Some(Arc::new(Mutex::new(eyes)));
@@ -186,9 +186,11 @@ native! {
 
 native! {
     /// Looks at a picture: red, green, blue and something else for every point. `view` is as in `eyes`, because a phone with
-    /// several lenses can change them. Returns the level of the sentence about it.
+    /// several lenses can change them. The next three say which way was up in it, and zeros that nobody knows. Returns the
+    /// level of the sentence about it.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_look(
-        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, view: jfloat, captured: jlong, now: jlong
+        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, view: jfloat, right: jfloat, down: jfloat,
+        ahead: jfloat, captured: jlong, now: jlong
     ) -> jint {
         let walk = walk(number)?;
         let (start, count) = (env.get_direct_buffer_address(&pixels)?, env.get_direct_buffer_capacity(&pixels)?);
@@ -198,7 +200,7 @@ native! {
         let begin = Instant::now();
         let clock = || now as u64 + begin.elapsed().as_millis() as u64;
         let eyes = lock(&walk.eyes).clone().ok_or("The models are not open.")?;
-        Ok(lock(&eyes).look(&walk.navigator, picture, view, captured as u64, clock)? as jint)
+        Ok(lock(&eyes).look(&walk.navigator, picture, view, [right, down, ahead], captured as u64, clock)? as jint)
     }
 }
 

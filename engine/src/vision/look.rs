@@ -11,9 +11,9 @@ pub struct Look {
     /// Which of them stand only in buildings, and whether the user is outside now.
     inside: Vec<bool>,
     outside: bool,
-    street: f32,
     view: f32,
     camera: f32,
+    off: f32,
     /// Do distances come? Only they give warnings.
     measures: bool,
     tracker: Tracker,
@@ -34,17 +34,17 @@ pub struct Look {
 
 impl Look {
     /// `labels` are the names of the detector in the order of its numbers. `view_degrees` is what the camera sees along the
-    /// longer side of its pictures, so it stays the same if somebody turns the camera upright. For `camera_metres` and
-    /// `street` see `Scene::new`. None if one of the numbers cannot be right.
-    pub fn new<S: AsRef<str>>(labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, street: f32) -> Option<Look> {
-        Scene::new(view_degrees, 0.75, camera_metres, street)?;
+    /// longer side of its pictures, so it stays the same if somebody turns the camera upright. For `camera_metres` and `off`
+    /// see `Scene::new`. None if one of the numbers cannot be right.
+    pub fn new<S: AsRef<str>>(labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, off: f32) -> Option<Look> {
+        Scene::new(view_degrees, 0.75, camera_metres, off)?;
         Some(Look {
             classes: labels.iter().map(|l| thing(l.as_ref())).collect(),
             inside: labels.iter().map(|l| only_inside(l.as_ref())).collect(),
             outside: false,
-            street,
             view: view_degrees,
             camera: camera_metres,
+            off,
             measures,
             tracker: Tracker::default(),
             scene: None,
@@ -62,7 +62,7 @@ impl Look {
     }
 
     /// What the camera sees along the longer side of its pictures now, in degrees. A phone with several lenses can change them
-    /// on the way. Then everything begins again, because with a wrong angle the street looks like a wall.
+    /// on the way. Then everything begins again, because with a wrong angle the ground looks like a wall.
     pub fn sees(&mut self, view_degrees: f32) {
         if (view_degrees - self.view).abs() > 1.0 && (10.0..=150.0).contains(&view_degrees) {
             self.view = view_degrees;
@@ -84,9 +84,12 @@ impl Look {
         if self.form != (width, height) {
             let turned = |v: f32| 2.0 * ((v.to_radians() / 2.0).tan() * width as f32 / height as f32).atan().to_degrees();
             let view = if width >= height { self.view } else { turned(self.view) };
-            let mut scene = Scene::new(view, height as f32 / width as f32, self.camera, self.street)?;
+            let mut scene = Scene::new(view, height as f32 / width as f32, self.camera, self.off)?;
             for (i, c) in self.classes.iter().enumerate() {
                 scene.class(i as u32, c.clone());
+            }
+            if let Some(before) = &self.scene {
+                scene.carry(before.carried());
             }
             self.scene = Some(scene);
             self.look_for(self.wanted.clone().as_deref());
@@ -96,6 +99,19 @@ impl Look {
             self.tracker.reset();
         }
         Some(captured)
+    }
+
+    /// Which way is up, as the device felt it when this picture was made: x to the right in it, y down and z ahead. So the
+    /// ground is known too while something hides it. Belongs before the distances. Zeros if nobody knows.
+    pub fn up(&mut self, captured: u64, up: [f32; 3]) {
+        if let Some(s) = &mut self.scene {
+            s.up(captured, up);
+        }
+    }
+
+    /// How high the camera is above the ground, in metres, as far as the distances have shown it.
+    pub fn carried(&self) -> f32 {
+        self.scene.as_ref().map_or(self.camera, |s| s.carried().metres())
     }
 
     /// The distances of this picture. False if they do not fit, see `Scene::depth`.
@@ -233,7 +249,7 @@ mod tests {
     #[test]
     fn another_lens_sees_another_angle() {
         for (width, height) in [(224, 168), (168, 224)] {
-            let mut look = Look::new(&["person"], true, 65.0, 1.4, 0.0).unwrap();
+            let mut look = Look::new(&["person"], true, 65.0, 1.4, f32::INFINITY).unwrap();
             let post = |look: &mut Look, view: f32, t: u64| {
                 let t = look.begin(t, 4 * width, 4 * height).unwrap();
                 assert!(look.distances(t, &street(view, width, height), width, height));
@@ -257,7 +273,7 @@ mod tests {
 
     #[test]
     fn no_refrigerators_in_a_street() {
-        let mut look = Look::new(&["person", "refrigerator"], false, 65.0, 1.4, 0.0).unwrap();
+        let mut look = Look::new(&["person", "refrigerator"], false, 65.0, 1.4, f32::INFINITY).unwrap();
         let boxes = [0, 1].map(|c| Detection { class_id: c, confidence: 0.9, xyxy: [0.1 + 0.4 * c as f32, 0.2, 0.4 + 0.4 * c as f32, 0.8] });
         let mut names = |outside: bool, wanted: Option<&str>, t: u64| {
             look.outside(outside);

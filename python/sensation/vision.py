@@ -4,6 +4,7 @@ Needs numpy and onnxruntime, which `sensation setup` installs."""
 
 import ctypes as c
 import json
+import math
 import weakref
 from pathlib import Path
 
@@ -129,15 +130,15 @@ def _prepare(picture, bgr, mean, spread, out):
 
 
 class Distances:
-    """How far away is every point of a picture? Returns numbers in the form (height, width).
+    """How far away is every point of a picture? Returns metres in the form (height, width), for every second point of what
+    the model sees.
 
-    Their unit is not reliable, because one camera cannot know it. Scene.depth finds the street in them, and with it the
-    unit. The model belongs next to its file with the weights, as `sensation setup` puts them."""
+    One camera cannot see that exactly. Usually everything in a picture is too near or too far by the same part, about OFF.
+    Scene.depth finds the ground in it and makes that better."""
 
-    SHORT = 252  # points on the short side. Fewer are faster, but then the distances are often wrong by a third.
-    # What the model says about a level street one picture height below the horizon. It does not know the lens, so this is
-    # nearly the same for all of them: 3.6 to 4.3 on walks in seven towns with seven forms and sizes of the picture.
-    STREET = 4.1
+    LONG = 384  # points on the long side
+    OFF = 0.12
+    OWN = True  # it wants to know what the camera sees
 
     def __init__(self, model, *, backend="cpu", threads=0, cache=None):
         import numpy
@@ -145,22 +146,28 @@ class Distances:
         self._np, self.backend = numpy, backend
         self._open = lambda sizes: runtime.session(model, backend, sizes=sizes, threads=threads, cache=cache)
         self._session, self._picture = None, numpy.empty((0, 0, 0, 0))
-        # The colours as the model has learned them.
-        self._mean, self._spread = (c.c_float * 3)(0.485, 0.456, 0.406), (c.c_float * 3)(0.229, 0.224, 0.225)
+        self._zero, self._one = (c.c_float * 3)(0, 0, 0), (c.c_float * 3)(1, 1, 1)
 
     @classmethod
     def size(cls, width, height) -> tuple[int, int]:
-        """Height and width for the model: nearly the form of the picture, in steps of 14 points."""
-        long = lambda ratio: min(56, max(18, round(cls.SHORT * ratio / 14))) * 14
-        return (cls.SHORT, long(width / height)) if width >= height else (long(height / width), cls.SHORT)
+        """Height and width for the model: nearly the form of the picture, in steps of 32 points."""
+        short = lambda ratio: min(cls.LONG, max(cls.LONG // 2, round(cls.LONG * ratio / 32) * 32))
+        return (short(height / width), cls.LONG) if width >= height else (cls.LONG, short(width / height))
 
-    def __call__(self, picture, *, bgr=True):
-        """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow.
-
-        The first picture of every form takes longer, because the model is prepared for it."""
+    def covers(self, picture, *, bgr=True):
+        """The logarithm of how many metres one point of its picture covers. The model does not know the lens, and that is what
+        it can see without it."""
         high, wide = self.size(picture.shape[1], picture.shape[0])
         if self._picture.shape[2:] != (high, wide):
             self._session = self._open(dict(batch_size=1, height=high, width=wide))
             self._picture = self._np.empty((1, 3, high, wide), self._np.float32)
-        _prepare(picture, bgr, self._mean, self._spread, self._picture)
-        return self._session.run(["depth"], {"pixel_values": self._picture})[0][0]
+        _prepare(picture, bgr, self._zero, self._one, self._picture)
+        return self._session.run(["covers"], {"pixel_values": self._picture})[0][0]
+
+    def __call__(self, picture, *, view_degrees=65.0, bgr=True):
+        """picture has the form (height, width, 3) with bytes. bgr is right for OpenCV, use False for Pillow. view_degrees is
+        what the camera sees along the longer side of its pictures.
+
+        The first picture of every form takes longer, because the model is prepared for it."""
+        focal = 0.5 * self.LONG / math.tan(math.radians(view_degrees) / 2)
+        return self._np.exp(self.covers(picture, bgr=bgr) + self._np.float32(math.log(focal)))

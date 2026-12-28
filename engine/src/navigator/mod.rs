@@ -449,8 +449,8 @@ impl Navigator {
     /// The models for the camera are ready. `labels` are the names of the detector in the order of its numbers.
     /// `measures` says whether distances come, because only they give warnings. `usual_ms` is what a picture needs on this
     /// device, 0 if nobody knows. For the rest see `Look::new`. False if one of the numbers cannot be right.
-    pub fn camera<S: AsRef<str>>(&mut self, labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, street: f32, usual_ms: f64) -> bool {
-        let Some(mut look) = Look::new(labels, measures, view_degrees, camera_metres, street) else { return false };
+    pub fn camera<S: AsRef<str>>(&mut self, labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, off: f32, usual_ms: f64) -> bool {
+        let Some(mut look) = Look::new(labels, measures, view_degrees, camera_metres, off) else { return false };
         look.look_for(self.wanted.as_deref());
         self.look = Some(look);
         self.busy = None;
@@ -583,6 +583,7 @@ fn place(name: &str, at: (i32, i32)) -> Goal {
 mod tests {
     use super::*;
     use crate::Detection;
+    use crate::vision::detect::OFF;
 
     fn navigator(camera: bool, eye: bool) -> Navigator {
         Navigator::new(Settings { words: &TERMINAL, camera, calm: false, no_steps: false, eye, alone: false }).unwrap()
@@ -630,7 +631,7 @@ mod tests {
     #[test]
     fn a_problem_waits_until_it_can_be_heard() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         nav.speaks(Some(false));
         nav.voice.say("Careful, person ahead!", 3, true, false, 0);
         nav.no_picture("", 100);
@@ -660,7 +661,7 @@ mod tests {
     fn pictures_warnings_and_answers() {
         let mut nav = navigator(true, false);
         assert_eq!(nav.ask("What is in front of me?", 0, 0).text, "I have no picture yet.");
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..70 {
             look(&mut nav, 1000 + 33 * i, 30, Some(8.0 - i as f32 / 10.0), false);
         }
@@ -682,7 +683,7 @@ mod tests {
     #[test]
     fn a_device_that_is_too_slow_says_so() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..40 {
             look(&mut nav, 1000 + 900 * i, if i % 2 == 1 { 850 } else { 640 }, None, false);
         }
@@ -693,7 +694,7 @@ mod tests {
     #[test]
     fn a_slow_start_is_nothing_and_a_model_that_hangs_is_heard() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         look(&mut nav, 1000, 2500, None, false);
         for i in 0..30 {
             look(&mut nav, 3600 + 100 * i, 30, None, false);
@@ -717,11 +718,11 @@ mod tests {
     #[test]
     fn a_camera_without_distances_and_a_dark_one() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], false, 65.0, 1.4, 0.0, 30.0) && !nav.camera(&["person"], true, 5.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], false, 65.0, 1.4, OFF, 30.0) && !nav.camera(&["person"], true, 5.0, 1.4, OFF, 30.0));
         nav.watch(0);
         nav.watch(100);
         assert_eq!(news(&mut nav), [(Kind::Status, 2, TERMINAL.no_warnings.into())]);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..40 {
             look(&mut nav, 10_000 + 100 * i, 30, None, true);
         }
@@ -732,7 +733,7 @@ mod tests {
     #[test]
     fn the_model_for_pictures() {
         let mut nav = navigator(true, true);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         look(&mut nav, 1000, 30, None, false);
         for (text, question) in [
             ("Read the text", Question { text: None, read: true }),

@@ -1,6 +1,7 @@
 package io.github.ghoshsrinjoy.sensation
 
 import android.content.Context
+import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -11,8 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.util.Size
-import android.util.SizeF
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -33,6 +34,7 @@ import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.tan
 
 /**
  * The camera on the back. [seen] gets its pictures upright and one after the other on [thread]. While it works on one, the
@@ -52,9 +54,16 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
         private set
     private var provider: ProcessCameraProvider? = null
     private var analysis: ImageAnalysis? = null
-    private var rotation = Surface.ROTATION_0
+
+    /** How the phone is turned, as Android counts it. The pictures are upright for it. */
+    @Volatile var rotation = Surface.ROTATION_0
+        private set
     private var realtime = false
-    @Volatile private var chip: SizeF? = null
+    @Volatile private var chip: Chip? = null
+
+    /** What the usual lens of this camera shows without zoom, and if there is a wider one next to it. */
+    @Volatile private var usual: Float? = null
+    @Volatile private var wider = false
 
     /** Somebody may carry the phone on its side. Then the pictures have to be turned too, but not at every small movement. */
     private val turned = object : OrientationEventListener(context) {
@@ -78,16 +87,23 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
      * and it does not tell when they change.
      */
     private val made = object : CameraCaptureSession.CaptureCallback() {
-        private var by = ""
+        private var last = emptyList<Any?>()
 
         override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
             val now = result[CaptureResult.LENS_FOCAL_LENGTH] ?: return
-            val camera = if (Build.VERSION.SDK_INT >= 29) result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID] else null
-            if (now == lens && by == camera.orEmpty()) return
+            val part = if (Build.VERSION.SDK_INT >= 29) result[CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID] else null
+            val zoom = if (Build.VERSION.SDK_INT >= 30) result[CaptureResult.CONTROL_ZOOM_RATIO] ?: 1f else 1f
+            val cut = result[CaptureResult.SCALER_CROP_REGION]
+            val new = listOf(now, part, zoom, cut)
+            if (new == last) return
+            last = new
             lens = now
-            by = camera.orEmpty()
-            val chip = (if (camera == null) null else chipOf(camera)) ?: chip ?: return
-            angle(chip, now)?.let { view = known ?: it }
+            val whole = chip ?: return
+            val own = part?.let(::chipOf) ?: whole
+            // For something near, a phone may take its wide lens. It cuts that picture, so it shows as much as before.
+            val shows = own.view(now).takeUnless { v -> part != null && wider && usual?.let { v == null || v / it !in 0.85f..1.18f } == true } ?: usual ?: return
+            view = known ?: smaller(shows, (cut?.let(whole::share) ?: 1f) / zoom)
+            Log.i("sensation", "camera: lens $now mm of ${part ?: "one"}, zoom $zoom, $cut of $whole, view $view degrees")
         }
     }
 
@@ -149,14 +165,15 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
         val all = context.getSystemService(CameraManager::class.java)
         val of = all.cameraIdList.map(all::getCameraCharacteristics).firstOrNull { it[CameraCharacteristics.LENS_FACING] == CameraCharacteristics.LENS_FACING_BACK } ?: return
         realtime = of[CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE] == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
-        chip = of[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]
-        val lenses = of[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS]
-        view = known ?: chip?.let { usual(it, lenses ?: return@let null) } ?: USUAL
+        chip = Chip.of(of)
+        usual = chip?.usual(of[CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS] ?: floatArrayOf())
+        wider = Build.VERSION.SDK_INT >= 30 && of[CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE]?.let { it.lower < 0.95f } == true
+        view = known ?: usual ?: USUAL
     }
 
-    /** How big the chip of a camera is, in millimeters. A phone with several lenses has a camera with a chip for each of them. */
+    /** A phone with several lenses has a camera with a chip for each of them. */
     private fun chipOf(camera: String) = try {
-        context.getSystemService(CameraManager::class.java).getCameraCharacteristics(camera)[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE]
+        Chip.of(context.getSystemService(CameraManager::class.java).getCameraCharacteristics(camera))
     } catch (_: Exception) {
         null
     }
@@ -175,14 +192,8 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
         /** Tests show pictures that another camera has made. */
         internal var known: Float? = null
 
-        /** What a lens shows along the longer side of a picture. The picture is four to three, out of the middle of the chip. */
-        internal fun angle(chip: SizeF, lens: Float): Float? {
-            val long = min(max(chip.width, chip.height), min(chip.width, chip.height) * 4 / 3)
-            return Math.toDegrees(2 * atan(long / 2.0 / lens)).toFloat().takeIf { it in 30f..120f }
-        }
-
-        /** The same for the lens in a list that somebody uses if nothing else is chosen: neither the wide nor the long one. */
-        internal fun usual(chip: SizeF, lenses: FloatArray) = lenses.asList().mapNotNull { angle(chip, it) }.minByOrNull { abs(it - USUAL) }
+        /** What is left of a [view] if a picture only shows a [share] of its longer side. */
+        internal fun smaller(view: Float, share: Float) = Math.toDegrees(2 * atan(share * tan(Math.toRadians(view / 2.0)))).toFloat()
     }
 
     private fun words(e: CameraState.StateError) = context.getString(
@@ -194,4 +205,36 @@ class Eye(private val context: Context, private val owner: LifecycleOwner, priva
             else -> R.string.camera_error
         },
     )
+}
+
+/**
+ * What makes the pictures of a camera: a chip with [wide] times [high] points, of which a millimeter has [dense]. Some makers
+ * have measured how far in front of it the middle of the lens is, and tell it as [measured] points.
+ */
+internal data class Chip(val wide: Int, val high: Int, val dense: Float, val measured: Float? = null) {
+    /** The longer side of a picture that is four to three, out of the middle of so many points. */
+    private fun long(w: Int, h: Int) = min(max(w, h).toFloat(), min(w, h) * 4 / 3f)
+
+    /** What a lens of so many millimeters shows along the longer side of a picture, in degrees. */
+    fun view(lens: Float): Float? {
+        val told = lens * dense
+        val focal = measured?.takeIf { it / told in 0.85f..1.15f } ?: told // some tell it for another size of the picture
+        return Math.toDegrees(2 * atan(long(wide, high) / 2.0 / focal)).toFloat().takeIf { it in 30f..120f }
+    }
+
+    /** The same for the lens in a list that somebody uses if nothing else is chosen: neither the wide nor the long one. */
+    fun usual(lenses: FloatArray) = lenses.asList().mapNotNull(::view).minByOrNull { abs(it - Eye.USUAL) }
+
+    /** How much of its longer side a picture keeps if the phone only uses this part of the chip. */
+    fun share(cut: Rect) = (long(cut.width(), cut.height()) / long(wide, high)).takeIf { it in 0.1f..1f } ?: 1f
+
+    companion object {
+        fun of(camera: CameraCharacteristics): Chip? {
+            val size = camera[CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE] ?: return null
+            val all = camera[CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE] ?: return null // this many are on that size,
+            val used = camera[CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE] // but some at the edge see nothing
+            if (size.width <= 0 || all.width <= 0) return null
+            return Chip(used?.width() ?: all.width, used?.height() ?: all.height, all.width / size.width, camera[CameraCharacteristics.LENS_INTRINSIC_CALIBRATION]?.firstOrNull())
+        }
+    }
 }

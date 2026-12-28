@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Surface
 import kotlin.math.abs
 import kotlin.math.atan2
 
@@ -122,6 +123,58 @@ class Compass(context: Context, private val turned: (Float) -> Unit) : SensorEve
             val flat = abs(m[8]) > 0.8f
             val (east, north) = if (flat) m[1] to m[4] else -m[2] to -m[5]
             return Math.toDegrees(atan2(east, north).toDouble()).toFloat()
+        }
+    }
+}
+
+/**
+ * Which way is up, as the phone feels it. So the engine knows where the floor is, also while furniture hides it. A picture
+ * is some moments old when it arrives, and a phone on a chest swings with every step. So this keeps the last second.
+ */
+class Level(context: Context) : SensorEventListener {
+    private val manager = context.getSystemService(SensorManager::class.java)
+    private val past = ArrayDeque<Pair<Long, FloatArray>>()
+    private var smooth: FloatArray? = null
+
+    fun start() {
+        // Phones without a gyroscope only feel every step as well.
+        val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    fun stop() = manager.unregisterListener(this)
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val now = SystemClock.elapsedRealtime()
+        val time = (event.timestamp / 1_000_000).takeIf { now - it in 0..500 } ?: now // some phones use another clock
+        val new = event.values.copyOf(3)
+        if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+            smooth = smooth?.let { old -> FloatArray(3) { old[it] + 0.04f * (new[it] - old[it]) } } ?: new // the last half second
+        }
+        synchronized(past) {
+            past.addLast(time to (smooth ?: new))
+            while (time - past.first().first > 1500) past.removeFirst()
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    /** Up at this [time] in a picture that was upright for this [rotation], or zeros if nobody knows. */
+    fun at(time: Long, rotation: Int): FloatArray {
+        val best = synchronized(past) { past.minByOrNull { abs(it.first - time) } }?.takeIf { abs(it.first - time) < 200 } ?: return FloatArray(3)
+        return inPicture(best.second, rotation)
+    }
+
+    companion object {
+        /** From the axes of the phone to those of a picture of the camera on its back: right, down and ahead. */
+        fun inPicture(up: FloatArray, rotation: Int): FloatArray {
+            val (x, y, z) = up
+            return when (rotation) {
+                Surface.ROTATION_90 -> floatArrayOf(-y, -x, -z)
+                Surface.ROTATION_180 -> floatArrayOf(-x, y, -z)
+                Surface.ROTATION_270 -> floatArrayOf(y, x, -z)
+                else -> floatArrayOf(x, -y, -z)
+            }
         }
     }
 }

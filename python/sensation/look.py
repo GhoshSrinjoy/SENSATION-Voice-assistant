@@ -1,6 +1,7 @@
 """What happens with one picture: distances, names, tracks, and the one sentence that is worth saying."""
 
 import ctypes as c
+import math
 
 from . import _native as n
 from .camera import now_ms
@@ -11,20 +12,22 @@ class Look(Sight):
     """Takes one picture after the other. The live camera and the test with recorded walks both use it.
 
     detector takes a picture and returns (class_id, confidence, x1, y1, x2, y2), with .names. distances takes a picture
-    and returns its distances, about in metres, see Scene.depth. One of them can be None: only distances give warnings, and
-    only a detector says what something is. view_degrees is what the camera sees along the longer side of its pictures, so it
-    stays the same if somebody turns the camera upright."""
+    and returns its distances in metres, see Scene.depth. If it has a number OFF, that says how far they are usually wrong
+    together, see Scene. One of the two can be None: only distances give warnings, and only a detector says what something
+    is. view_degrees is what the camera sees along the longer side of its pictures, so it stays the same if somebody turns
+    the camera upright. up, if there is one, takes the time of a picture and says which way was up, see Scene.up."""
 
     _part = "look"
 
-    def __init__(self, detector, distances=None, *, view_degrees=65.0, camera_metres=1.4, _navigator=None):
+    def __init__(self, detector, distances=None, *, view_degrees=65.0, camera_metres=1.3, up=None, _navigator=None):
         if detector is None and distances is None:
             raise ValueError("A camera without a detector and without distances finds nothing.")
-        self.detector, self.distances, self.seen = detector, distances, []
+        self.detector, self.distances, self.up, self.seen = detector, distances, up, []
+        self._more = dict(view_degrees=view_degrees) if getattr(distances, "OWN", False) else {}
         labels = [] if detector is None else list(detector.names)
         self._names = [thing(name).name for name in labels]
         names = "\n".join(labels).encode()
-        form = (names, len(names), distances is not None, view_degrees, camera_metres, getattr(distances, "STREET", None) or 0.0)
+        form = (names, len(names), distances is not None, view_degrees, camera_metres, getattr(distances, "OFF", None) or math.inf)
         handle = _navigator._camera(*form) if _navigator else n.look_open(*form)
         if not handle:
             raise ValueError("view_degrees must be from 10 to 150 and camera_metres from 0.3 to 3")
@@ -43,8 +46,10 @@ class Look(Sight):
         if todo == 0:
             return self.seen
         if self.distances is not None:
-            a = _numbers(self.distances(picture))
+            a, up = _numbers(self.distances(picture, **self._more)), self.up and self.up(captured)
             with self._lock:
+                if up is not None:
+                    n.look_up(self._active(), t.value, *up)
                 code = n.look_distances(self._active(), t.value, a.ctypes.data, a.size, a.shape[1], a.shape[0])
             if code != 0:
                 raise ValueError("The distances are too few, or not newer than the last ones")

@@ -138,17 +138,11 @@ fn same_boxes(reference: &[Detection], found: &[Detection]) -> [u32; 3] {
     [same as u32, sure.len() as u32, extra as u32]
 }
 
-/// The same for distances: at how many of 100 places are they within three percent of each other?
+/// The same for distances: at how many of 100 places are they within four percent of each other?
 fn same_distances(reference: &Depth, found: &Depth) -> [u32; 3] {
-    let (a, b) = (&reference.metres, &found.metres);
-    if a.len() != b.len() || a.is_empty() || b.iter().any(|v| !v.is_finite()) {
-        return [0, 100, 0];
-    }
-    // The same factor everywhere does no harm, because the street gives the scale. So it is not counted as a mistake.
-    let ratio: Vec<f32> = a.iter().zip(b).map(|(a, b)| b / a.max(1e-6)).collect();
-    let usual = middle(&mut ratio.clone(), 50);
-    let near = ratio.iter().filter(|r| (**r - usual).abs() < 0.03 * usual.abs()).count();
-    [if usual > 0.0 { (100 * near / ratio.len()) as u32 } else { 0 }, 100, 0]
+    let (a, b) = (&reference.covers, &found.covers);
+    let near = a.iter().zip(b).filter(|(a, b)| (**a - **b).abs() < 0.04).count(); // what is not a number is never near
+    [if a.len() == b.len() { (100 * near / a.len().max(1)) as u32 } else { 0 }, 100, 0]
 }
 
 /// A model for names that can be tried.
@@ -538,11 +532,14 @@ mod tests {
         let sure = [b(0, 0.9, 0.1), b(3, 0.6, 0.5), b(4, 0.5, 0.7)];
         assert_eq!(same_boxes(&sure, &sure), [2, 2, 0], "what is not sure does not count");
         assert_eq!(same_boxes(&sure, &[b(0, 0.8, 0.105), b(2, 0.7, 0.5), b(9, 0.55, 0.0)]), [1, 2, 1], "another name is wrong and too much");
-        let d = |f: &dyn Fn(usize) -> f32| Depth { metres: (0..1000).map(f).collect(), width: 100, height: 10 };
-        let far = d(&|i| 2.0 + i as f32 / 50.0);
-        assert_eq!(same_distances(&far, &d(&|i| 1.3 * (2.0 + i as f32 / 50.0))), [100, 100, 0], "the same factor does no harm");
-        assert_eq!(same_distances(&far, &d(&|i| (2.0 + i as f32 / 50.0) * if i < 100 { 1.05 } else { 1.0 }))[0], 90);
+        let d = |f: &dyn Fn(usize) -> f32| Depth { covers: (0..1000).map(f).collect(), width: 100, height: 10, long: 200 };
+        let far = d(&|i| i as f32 / 500.0 - 6.0);
+        assert_eq!(same_distances(&far, &d(&|i| i as f32 / 500.0 - 5.98)), [100, 100, 0]);
+        assert_eq!(same_distances(&far, &d(&|i| i as f32 / 500.0 - 5.9)), [0, 100, 0], "ten percent more everywhere is wrong too");
+        assert_eq!(same_distances(&far, &d(&|i| i as f32 / 500.0 - if i < 100 { 6.05 } else { 6.0 }))[0], 90);
         assert_eq!(same_distances(&far, &d(&|_| f32::NAN)), [0, 100, 0]);
+        // One hundredth of a metre for a point is two metres, if the longer side is 200 points and as long as the distance.
+        assert!((d(&|_| 0.01f32.ln()).metres(53.13)[0] - 2.0).abs() < 1e-3);
         assert_eq!(Shots::new(&[7; 360_000]).unwrap().wide().get(6).pixels.len(), 280 * 157 * 3);
         assert!(Shots::new(&[7; 100]).is_err());
     }

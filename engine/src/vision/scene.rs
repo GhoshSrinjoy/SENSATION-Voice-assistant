@@ -6,7 +6,7 @@
 //! is free or that somebody can cross.
 
 use crate::Track;
-use crate::vision::way::{LOW, Past, Way, motion};
+use crate::vision::way::{Carried, LOW, Past, Way, motion};
 use std::collections::{HashMap, VecDeque};
 
 /// What a class of the detector means for somebody who walks.
@@ -64,7 +64,7 @@ pub struct Seen {
 pub struct Ahead {
     /// The track that it belongs to, 0 if nobody has a name for it.
     pub id: u64,
-    /// 1 if the street is visible. With 0 nobody knows what is ahead, and that does not mean that nothing is there.
+    /// 1 if it is known where the ground is. With 0 nobody knows what is ahead, and that does not mean that nothing is there.
     pub known: u32,
     /// As in `Seen`.
     pub level: u32,
@@ -108,7 +108,7 @@ const TOUCH: f32 = 1.1;
 /// Something that has just appeared this close is a warning or an early word, before anybody can know its speed.
 const SUDDEN: (f32, f32) = (1.6, 2.5);
 const SUDDEN_MS: u64 = 1500;
-/// Something this near that hides the street is a warning.
+/// Something this near that hides the ground is a warning.
 const HIDES: f32 = 3.0;
 /// Older distances say nothing about now.
 const FRESH_MS: u64 = 700;
@@ -205,10 +205,10 @@ fn about(metres: f32) -> String {
 
 impl Scene {
     /// `view_degrees` is what the camera sees from left to right, `aspect` the height of the picture divided by its width.
-    /// `camera` is how many metres the camera is above the street, and `street` what the distances usually say about it,
-    /// see `Way::new`. Only distances from `depth` need them.
-    pub fn new(view_degrees: f32, aspect: f32, camera: f32, street: f32) -> Option<Scene> {
-        let ok = (10.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect) && (0.3..=3.0).contains(&camera) && (0.0..=1e6).contains(&street);
+    /// `camera` is about how many metres the camera is above the ground, and `off` how far the distances of a picture are
+    /// usually wrong together, see `Way::new`. Only distances from `depth` need them.
+    pub fn new(view_degrees: f32, aspect: f32, camera: f32, off: f32) -> Option<Scene> {
+        let ok = (10.0..=150.0).contains(&view_degrees) && (0.2..=4.0).contains(&aspect) && (0.3..=3.0).contains(&camera) && off > 0.0;
         let focal = 0.5 / (view_degrees.to_radians() * 0.5).tan();
         ok.then(|| Scene {
             classes: HashMap::new(),
@@ -220,7 +220,7 @@ impl Scene {
             said: vec![],
             spoke: None,
             wanted: None,
-            way: Way::new(focal, aspect, camera, street),
+            way: Way::new(focal, aspect, Carried::new(camera), off),
             ahead: NOBODY_KNOWS,
             things: vec![],
             nameless: vec![],
@@ -249,8 +249,22 @@ impl Scene {
         self.wanted = self.wanted.map(|w| (w.0, None, 0));
     }
 
-    /// Takes a picture of distances, line by line and about in metres, from a model or a sensor, see `Way::picture`. Only
-    /// they give warnings. Belongs before `update` for the same picture. False if it does not fit.
+    /// How high the camera is, as far as somebody knows it now. It stays the same if only the form of the pictures changes.
+    pub fn carried(&self) -> Carried {
+        self.way.carried()
+    }
+
+    pub fn carry(&mut self, carried: Carried) {
+        self.way.carry(carried);
+    }
+
+    /// Which way is up, as the device felt it at this time, see `Way::up`. Belongs before `depth`.
+    pub fn up(&mut self, t: u64, up: [f32; 3]) {
+        self.way.up(t, up);
+    }
+
+    /// Takes a picture of distances, line by line and in metres, from a model or a sensor, see `Way::picture`. Only they give
+    /// warnings. Belongs before `update` for the same picture. False if it does not fit.
     pub fn depth(&mut self, captured_ms: u64, depth: &[f32], width: usize, height: usize) -> bool {
         self.way.picture(captured_ms, depth, width, height)
     }
@@ -270,9 +284,11 @@ impl Scene {
         self.seen.clear();
         self.boxes.clear();
         self.certain.clear();
-        let (time, street) = self.way.state();
+        let (time, known) = self.way.state();
         let age = time.map_or(u64::MAX, |t| now_ms.saturating_sub(t));
-        let measured = street && age <= FRESH_MS;
+        let measured = known && age <= FRESH_MS;
+        // Also where nobody knows what is in the way, a model or a sensor knows how far away something is.
+        let metric = measured || self.way.measures() && age <= FRESH_MS;
         for t in tracks {
             let b = t.observation.xyxy;
             let class = self.classes.get(&t.observation.class_id);
@@ -281,7 +297,7 @@ impl Scene {
             let whole = b[1] >= 0.01 && b[3] <= 0.99;
             let size = class.map_or(0.0, |c| c.height);
             let guess = if whole && size >= LOW { self.focal * size / ((b[3] - b[1]) * self.aspect) } else { f32::NAN };
-            let metres = if measured { self.way.distance(b) } else { guess };
+            let metres = if metric { self.way.distance(b) } else { guess };
             let beside = (metres * degrees.to_radians().tan()).abs() - class.map_or(0.0, |c| c.width * 0.5);
             let level = match class.map_or(Group::Quiet, |c| c.group) {
                 _ if t.observations < 3 => 0, // seen once can be a mistake of the detector
@@ -485,7 +501,7 @@ impl Scene {
         if order.is_empty() && out.is_empty() {
             out.push("I recognize nothing. That does not mean that the way is free.".into());
         }
-        if self.ahead.known == 1 {
+        if self.ahead.known == 1 || self.way.measures() {
             order.sort_by(|a, b| self.seen[*a].metres.total_cmp(&self.seen[*b].metres));
         } else {
             order.sort_by(|a, b| self.boxes[*b][3].total_cmp(&self.boxes[*a][3]));
@@ -528,7 +544,7 @@ mod tests {
     use crate::vision::way::tests::{Block, SIZE, post, seen, turned, world};
 
     fn scene() -> Scene {
-        let mut s = Scene::new(65.0, 0.75, 1.4, 0.0).unwrap();
+        let mut s = Scene::new(65.0, 0.75, 1.4, f32::INFINITY).unwrap();
         let mut class = |id, name: &str, group, width, height| s.class(id, Class { name: name.into(), group, width, height });
         class(0, "person", Group::Person, 0.5, 1.7);
         class(2, "car", Group::Vehicle, 1.8, 1.5);
@@ -835,6 +851,6 @@ mod tests {
         assert_eq!([plural("sneakers"), plural("glass"), plural("scissors")], ["sneakers", "glasses", "scissors"]);
         assert_eq!([plural("person"), plural("bus"), plural("bench"), plural("lorry"), plural("stairs"), plural("door")], ["people", "buses", "benches", "lorries", "stairs", "doors"]);
         assert_eq!([about(0.7), about(4.4), about(17.0), about(80.0), about(f32::NAN)], [", about 1 meter", ", about 4 meters", ", about 15 meters", ", far away", ""]);
-        assert!(Scene::new(5.0, 0.75, 1.4, 0.0).is_none() && Scene::new(65.0, f32::NAN, 1.4, 0.0).is_none() && Scene::new(65.0, 0.75, 1.4, f32::NAN).is_none());
+        assert!(Scene::new(5.0, 0.75, 1.4, 0.1).is_none() && Scene::new(65.0, f32::NAN, 1.4, 0.1).is_none() && Scene::new(65.0, 0.75, 1.4, f32::NAN).is_none());
     }
 }

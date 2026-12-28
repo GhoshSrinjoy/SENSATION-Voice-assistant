@@ -165,10 +165,10 @@ fn labels_in(text: &str) -> Vec<&str> {
 /// # Safety
 /// labels must point to len readable UTF-8 bytes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sensation_look_open(labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, street: f32) -> *mut Look {
+pub unsafe extern "C" fn sensation_look_open(labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, off: f32) -> *mut Look {
     give(|| {
         let names = labels_in(unsafe { text(labels, len) }?);
-        Look::new(&names, measures != 0, view_degrees, camera_m, street)
+        Look::new(&names, measures != 0, view_degrees, camera_m, off)
     })
 }
 /// # Safety
@@ -196,6 +196,14 @@ pub unsafe extern "C" fn sensation_look_begin(h: *mut Look, captured_ms: *mut u6
             None => 0,
         }
     })
+}
+/// # Safety
+/// Pass an exclusive live handle or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_look_up(h: *mut Look, captured_ms: u64, x: f32, y: f32, z: f32) {
+    if let Some(h) = unsafe { h.as_mut() } {
+        h.up(captured_ms, [x, y, z]);
+    }
 }
 /// # Safety
 /// Pass an exclusive live handle and len readable numbers.
@@ -463,10 +471,10 @@ pub unsafe extern "C" fn sensation_navigator_received(h: *mut Navigator, fix: *c
 /// Pass an exclusive live handle and len readable UTF-8 bytes.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn sensation_navigator_camera(h: *mut Navigator, labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, street: f32, usual_ms: f64) -> i32 {
+pub unsafe extern "C" fn sensation_navigator_camera(h: *mut Navigator, labels: *const u8, len: usize, measures: i32, view_degrees: f32, camera_m: f32, off: f32, usual_ms: f64) -> i32 {
     checked(|| {
         let (h, labels) = (live!(h), words!(labels, len));
-        if h.camera(&labels_in(labels), measures != 0, view_degrees, camera_m, street, usual_ms) { 0 } else { -1 }
+        if h.camera(&labels_in(labels), measures != 0, view_degrees, camera_m, off, usual_ms) { 0 } else { -1 }
     })
 }
 /// # Safety
