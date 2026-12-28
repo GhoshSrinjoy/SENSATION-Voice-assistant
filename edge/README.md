@@ -91,7 +91,7 @@ This is what the map suggests. It does not know building sites, parked cars or l
 
 ### When something is missing
 
-It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow. While that lasts, it says it again after half a minute and then less and less often. A part that has crashed is started again.
+It says when it cannot help: no position, a dark or covered lens, a camera that gives no pictures or does not see the ground, or a computer that has become too slow. While that lasts, it says it again after half a minute and then less and less often. A part that has crashed is started again. If the program cannot start at all, it says why. And if its packages are gone, for example after an update of Python, it installs them again.
 
 ### Connect it to another program
 
@@ -226,7 +226,7 @@ On top of that, 249 everyday sentences such as "Where am I?" always work, becaus
 | processor, 4 threads | nano, 416 | 175 ms | 230 ms |
 | processor, 2 threads | nano, 416 | 281 ms | 324 ms |
 
-The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors, and not yet on ARM or macOS. Nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
+The setup measures your own computer. The package was tried on Windows 11 and on Ubuntu 24.04, both with x86 processors. For 64-bit ARM, its tests and both models gave the same results in an emulator, but nobody has tried it on a real device yet. Nobody has tried it on macOS either. Nothing was measured on a phone. `--calm` leaves out everything from the camera that is not a warning.
 
 ## Build and test
 

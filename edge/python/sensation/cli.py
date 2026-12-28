@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -35,6 +36,25 @@ def _note(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def _aloud(text, rate):
+    """Whoever starts this without a screen has to hear why it has ended."""
+    from .voice import system_voice
+
+    try:
+        voice, start = system_voice(rate), time.monotonic()
+        voice.say(text)
+        while time.monotonic() - start < 1 or voice.busy() and time.monotonic() - start < 30:
+            time.sleep(0.1)
+        voice.close()
+    except OSError:
+        pass  # there is no voice, and the text is written already
+
+
+def _alone() -> bool:
+    """Is nobody there who could answer a question, for example in a service?"""
+    return not (sys.stdin and sys.stdin.isatty())
+
+
 def check(args):
     s = probe(install.home())
     advice = levels.recommend(s)
@@ -55,7 +75,7 @@ def check(args):
 
 
 def setup(args):
-    install.setup(args.level, models=args.model or (), yes=args.yes or not sys.stdin.isatty(), say=_say)
+    install.setup(args.level, models=args.model or (), yes=args.yes or _alone(), say=_say)
 
 
 def _open_map(name, config):
@@ -73,13 +93,20 @@ def run(args):
     from .voice import Voice, system_voice
 
     config = install.Config.load()
+    # Another program that reads the events cannot do anything with other lines, and it answers no questions.
+    how = dict(yes=args.json or _alone(), say=_note if args.json else _say)
     if args.camera == "none" and not (config and config.ready):
         config = config or install.Config()  # the map alone needs no setup
     elif config is None or not config.ready:
-        config = install.setup(yes=not sys.stdin.isatty(), say=_say)
+        config = install.setup(**how)
+    elif args.camera != "none" and (gone := install.lacks(config)):
+        how["say"](f"The setup has to run again, because this Python does not have {install.names(gone)}.")
+        config = install.setup(config.level, **how)
     elif config.level != "core" and config.machine != probe(install.home()).key():
         _note("This computer has changed since the setup. Please run: sensation-edge setup")
     camera = None if args.camera == "none" or config.level == "core" and args.camera is None else args.camera or "0"
+    if camera is not None and not config.detector:
+        raise install.SetupError("The level core has no camera. Another one has: sensation-edge setup --level light")
     gps = None if args.gps == "none" else args.gps or "auto"
     path = _open_map(args.map, config)
     voice = None
@@ -404,11 +431,14 @@ def main(argv=None):
         args.work(args)
     except KeyboardInterrupt:
         return 130
-    except (install.SetupError, OSError, RuntimeError) as e:
+    except (install.SetupError, OSError, RuntimeError, ModuleNotFoundError) as e:
         if isinstance(e, BrokenPipeError) or isinstance(e, OSError) and e.errno == 22 and not e.filename:
             # The program that read the output has ended. Windows calls that an invalid argument.
             sys.stdout = open(os.devnull, "w")
             return 0
-        _note(str(e))
+        text = f"The package {e.name} is missing. Please run: sensation-edge setup" if isinstance(e, ModuleNotFoundError) else str(e)
+        _note(text)
+        if args.work is run and not (args.quiet or args.json):
+            _aloud(text, args.rate)
         return 1
     return 0

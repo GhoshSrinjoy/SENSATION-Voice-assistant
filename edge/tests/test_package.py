@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 import zipfile
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from pathlib import Path
 from unittest import mock
@@ -21,7 +21,7 @@ sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, import_map, install, levels, maps, navigator, positions, thing, trial, vision
+from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, cli, import_map, install, levels, maps, navigator, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
 from sensation.runtime import Result
@@ -612,6 +612,18 @@ class Setup(unittest.TestCase):
                 (Path(folder) / "edge.json").write_text(broken)
                 self.assertIsNone(install.Config.load(folder), broken)
 
+    def test_another_python_has_other_packages(self):
+        """The setup lies in the data folder, but after an update of Python its packages are gone."""
+        gone = lambda **c: install.names(install.lacks(install.Config(**c)))
+        util, about = install.importlib.util, install.importlib.metadata
+        with mock.patch.object(util, "find_spec", return_value=None), mock.patch.object(about, "version", side_effect=about.PackageNotFoundError):
+            self.assertEqual(gone(level="core"), "")
+            self.assertEqual(gone(level="light", backend="cpu", distances="cpu"), "numpy, onnxruntime, opencv-python-headless")
+            self.assertIn("onnxruntime-ep-webgpu, onnxruntime-ep-openvino", gone(level="standard", backend="webgpu", distances="openvino"))
+        with mock.patch.object(util, "find_spec", return_value=object()), mock.patch.object(about, "version", return_value="0.1.0"):
+            self.assertEqual(gone(level="light", backend="cpu", distances="cpu"), "")
+            self.assertEqual(gone(level="standard", backend="webgpu"), "onnxruntime-ep-webgpu")  # from an older release
+
     def test_a_map_before_the_setup(self):
         """Somebody who only chose a map still gets the setup at the first start, and keeps the map."""
         with tempfile.TemporaryDirectory() as folder:
@@ -1044,6 +1056,38 @@ class CommandLine(unittest.TestCase):
         self.assertIn("Now on Main Street.", [e.get("text") for e in events])
         self.assertTrue(any(e["kind"] == "answer" and "Main Street" in e["text"] for e in events))
         self.assertEqual(events[-1]["kind"], "state")
+
+    def test_a_start_that_fails_is_heard(self):
+        """Without a screen nobody reads an error. If the packages are gone, the setup of the same level runs again."""
+
+        class Engine:
+            heard = []
+
+            def say(self, text):
+                self.heard.append(text)
+
+            def busy(self):
+                return False
+
+            def close(self):
+                pass
+
+        install.Config(level="light", detector="nano", machine="this one").save()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), mock.patch("sensation.voice.system_voice", return_value=Engine()):
+            with mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
+                self.assertEqual((cli.main(["run", "--quiet"]), Engine.heard), (1, []))
+                self.assertIn("because this Python does not have onnxruntime.", out.getvalue())
+                before = out.getvalue()
+                self.assertEqual((cli.main(["--json"]), Engine.heard, out.getvalue()), (1, [], before))
+                self.assertEqual((cli.main([]), Engine.heard), (1, ["There is no connection."]))
+                self.assertEqual({c.args for c in setup.call_args_list}, {("light",)})
+            with mock.patch.dict(sys.modules, {"cv2": None}):
+                self.assertEqual(cli.main(["look", "street.jpg"]), 1)
+            self.assertIn("The package cv2 is missing. Please run: sensation-edge setup", err.getvalue())
+            install.Config(machine="this one").save()
+            self.assertEqual(cli.main(["run", "--camera", "0", "--quiet"]), 1)
+            self.assertIn("The level core has no camera", err.getvalue())
 
     def test_errors_are_sentences(self):
         for args in (("walk", "nowhere", "walk.gpx"), ("look", "none.jpg")):

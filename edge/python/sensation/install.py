@@ -21,7 +21,7 @@ import zipfile
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-from . import levels, vision
+from . import levels, runtime, vision
 from .catalog import DETECTORS, DISTANCES, EYE, SERVER, Detector, File
 from .system import System, probe
 
@@ -163,6 +163,10 @@ def _unpack(archive: Path, to: Path):
     shutil.rmtree(new, ignore_errors=True)
 
 
+def names(packages) -> str:
+    return ", ".join(n.split("=")[0].strip("<>") for n in packages)
+
+
 def missing(packages) -> list[str]:
     """Which of these requirements are not installed? Other builds of the same module count, because two of them
     in one environment overwrite each other."""
@@ -182,6 +186,15 @@ def missing(packages) -> list[str]:
         if found is None or "==" in need and found != need.split("==")[1]:
             out.append(need)
     return out
+
+
+def lacks(config: Config) -> list[str]:
+    """What this setup needs and this Python does not have. The setup lies in the data folder, but the packages
+    are gone after an update of Python, or in another environment."""
+    if config.level == "core":
+        return []
+    ways = [runtime.BACKENDS[b].needs for b in (config.backend, config.distances) if b in runtime.BACKENDS]
+    return missing([*levels.RUNTIME, *dict.fromkeys(filter(None, ways))])
 
 
 def pip(packages, say=print):
@@ -316,7 +329,7 @@ def setup(level=None, *, models=(), folder=None, yes=False, say=print, ask=input
     config = Config(level=level, machine=s.key(), map=old.map if old else "")
     if x.detectors:
         if new := missing(needs):
-            say(f"Installing {', '.join(n.split('=')[0].strip('<>') for n in new)}.")
+            say(f"Installing {names(new)}.")
             # The plug-ins are a bonus. Without one of them the rest still works.
             must = [n for n in new if n in levels.RUNTIME]
             if must:
@@ -335,8 +348,6 @@ def setup(level=None, *, models=(), folder=None, yes=False, say=print, ask=input
 
 
 def _camera(config: Config, x: levels.Level, s: System, folder: Path, say) -> Config:
-    from . import runtime
-
     there, threads = runtime.installed(), levels.threads(s)
     ways = [w for w in levels.backends(s, x.name) if w in there]
     # Somebody who has CUDA installed already can use it.
