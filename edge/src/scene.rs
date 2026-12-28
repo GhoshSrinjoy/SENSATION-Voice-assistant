@@ -6,8 +6,8 @@
 //! is free or that somebody can cross.
 
 use crate::Track;
-use crate::way::{LOW, Way};
-use std::collections::HashMap;
+use crate::way::{LOW, Past, Way, motion};
+use std::collections::{HashMap, VecDeque};
 
 /// What a class of the detector means for somebody who walks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,9 +93,13 @@ pub struct Say {
 /// Seconds and metres for a warning and for an early word. That is enough time to hear a word and to stop.
 const CLOSE: (f32, f32) = (2.0, 4.0);
 const COMING: (f32, f32) = (4.0, 5.0);
+/// Two people who walk towards each other come closer with this speed at most, and vehicles with this one.
+const FASTEST: (f32, f32) = (3.5, 12.0);
 /// Something that drives counts from farther away, if it certainly drives: faster than somebody walks towards it.
 const DRIVES: f32 = 2.5;
 const CLOSE_DRIVING: f32 = 10.0;
+/// Everybody whose box alone certainly comes closer faster than this runs or rides, whatever the detector calls it.
+const RUNS: f32 = 3.0;
 /// What is closer than this and comes closer is a warning in any case.
 const TOUCH: f32 = 1.1;
 /// Something that has just appeared this close is a warning or an early word, before anybody can know its speed.
@@ -138,6 +142,8 @@ pub struct Scene {
     nameless: Vec<(u64, Seen)>,
     /// The nearest thing in the way in the last picture, and its number.
     nearest: Option<(u64, Seen)>,
+    /// How far away the boxes were in the last pictures.
+    pasts: Vec<Past>,
 }
 
 /// -2 left, -1 slightly left, 0 ahead, 1 slightly right, 2 right.
@@ -205,6 +211,7 @@ impl Scene {
             things: vec![],
             nameless: vec![],
             nearest: None,
+            pasts: vec![],
         })
     }
 
@@ -222,6 +229,7 @@ impl Scene {
         self.things.clear();
         self.nameless.clear();
         self.nearest = None;
+        self.pasts.clear();
         self.spoke = None;
         self.wanted = self.wanted.map(|w| (w.0, None, 0));
     }
@@ -275,12 +283,34 @@ impl Scene {
         self.nameless.clear();
         let last = self.nearest.take();
         if measured {
+            self.remember(time.unwrap());
             self.look_ahead(age as f32 * 0.001);
         } else if let Some((thing, s)) = last.filter(|l| self.way.hidden() && l.1.metres < HIDES) {
             // Something like a wall or the side of a lorry fills the view. This is the last moment to say it.
             self.nameless.push((thing, Seen { level: 3, seconds: f32::NAN, ..s }));
         }
         &self.seen
+    }
+
+    /// Keeps the distance of every box. That gives a speed which does not depend on what else is in the way.
+    fn remember(&mut self, t: u64) {
+        self.pasts.retain(|p| p.samples.back().is_some_and(|s| t.saturating_sub(s.0) <= SUDDEN_MS));
+        for s in self.seen.iter().filter(|s| s.metres.is_finite()) {
+            let i = self.pasts.iter().position(|p| p.id == s.id).unwrap_or(self.pasts.len());
+            if i == self.pasts.len() {
+                self.pasts.push(Past { id: s.id, samples: VecDeque::new() });
+            }
+            // There may be new boxes more often than new distances.
+            if self.pasts[i].samples.back().is_none_or(|b| b.0 < t) {
+                self.pasts[i].add(t, s.metres);
+            }
+        }
+    }
+
+    /// Does this box alone certainly come closer faster than somebody who walks?
+    fn runs(&self, id: u64) -> bool {
+        let past = self.pasts.iter().find(|p| p.id == id).map(|p| &p.samples).filter(|s| s.len() >= 5 && s[s.len() - 1].0 - s[0].0 >= 400);
+        past.and_then(motion).is_some_and(|(_, slope, unsure)| -slope - 2.0 * unsure > RUNS)
     }
 
     /// Gives names to the things in the way and decides which of them are urgent.
@@ -303,16 +333,15 @@ impl Scene {
                 .max_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|o| o.1);
             let group = owner.map_or(Group::Quiet, |i| self.group(self.seen[i].class_id));
-            // What seems to come closer faster than it can is something else each time, for example along a wall.
-            let drives = group == Group::Vehicle && thing.certain > DRIVES && thing.count >= 5 && thing.since >= 400;
-            let (fastest, close, coming) = match group {
-                Group::Vehicle if drives => (12.0, CLOSE_DRIVING, CLOSE_DRIVING),
-                Group::Person => (3.5, CLOSE.1, COMING.1),
-                _ => (2.2, CLOSE.1, COMING.1),
-            };
-            let speed = if thing.speed < 1.3 * fastest { thing.speed.min(fastest) } else { 0.0 };
+            let moves = group == Group::Vehicle || owner.is_some_and(|i| self.runs(self.seen[i].id));
+            let drives = moves && thing.certain > DRIVES && thing.count >= 5 && thing.since >= 400;
+            let (fastest, close, coming) = if drives { (FASTEST.1, CLOSE_DRIVING, CLOSE_DRIVING) } else { (FASTEST.0, CLOSE.1, COMING.1) };
+            // What seems to come closer faster than it can is something else each time, for example along a wall while the
+            // camera turns. So it counts like something that has just appeared.
+            let changes = thing.speed >= 1.3 * fastest;
+            let speed = if changes { 0.0 } else { thing.speed.min(fastest) };
             let seconds = if speed > 0.0 { (thing.metres / speed - age).max(0.0) } else { f32::NAN };
-            let sudden = !thing.steady && (thing.count >= 2 || thing.metres < SUDDEN.0) && thing.since <= SUDDEN_MS;
+            let sudden = changes || !thing.steady && (thing.count >= 2 || thing.metres < SUDDEN.0) && thing.since <= SUDDEN_MS;
             let level = match thing.metres {
                 m if speed > 0.0 && (m < TOUCH || m < close && seconds < CLOSE.0) => 3,
                 m if sudden && m < SUDDEN.0 => 3,
@@ -535,6 +564,35 @@ mod tests {
         let said = approach(&[2], |m| [(-0.9, 0.9), (0.0, 1.5), (m, m + 4.0)], 40.0, 8.0, true);
         let warning = said.iter().find(|w| w.1 == 3).expect("a warning");
         assert!(warning.0 > 5.0 && warning.2 == "Careful, car ahead!", "{said:?}");
+    }
+
+    #[test]
+    fn whoever_comes_fast_is_a_warning_in_time() {
+        // Somebody in a hurry, a runner and a cyclist. The detector may call all of them a person, or not know them at all.
+        for (names, speed, seconds) in [(&[0u32][..], 3.2, 1.0), (&[0], 4.6, 1.3), (&[0], 5.5, 1.3), (&[0], 7.0, 1.0), (&[], 2.9, 1.0), (&[], 3.5, 0.9), (&[], 4.3, 0.7)] {
+            let said = approach(names, body, 16.0, speed, true);
+            let warning = said.iter().find(|w| w.1 == 3).unwrap_or_else(|| panic!("{names:?} with {speed} m/s: {said:?}"));
+            assert!(warning.0 / speed > seconds, "{names:?} with {speed} m/s, {} s before: {said:?}", warning.0 / speed);
+        }
+        // Without a name nobody can tell it from a wall while the camera turns, but it is not silent in the end.
+        let said = approach(&[], body, 16.0, 6.0, true);
+        assert!(said.iter().any(|w| w.1 >= 2 && w.0 > 1.4) && said.iter().all(|w| w.0 < 3.0), "{said:?}");
+    }
+
+    #[test]
+    fn whoever_stands_does_not_come_fast_while_the_camera_turns() {
+        // The view goes over people of whom each one stands nearer than the last, and in the end over somebody with a name.
+        let (mut s, mut quick) = (scene(), 0);
+        for i in 0..14u64 {
+            let (t, beside) = (1000 + i * 83, (2.2 - 0.2 * i as f32).max(0.0));
+            let near = [(beside - 0.25, beside + 0.25), (0.0, 1.75), (3.5, 3.8)];
+            let blocks = if i < 9 { vec![near, body(10.0 - 0.75 * i as f32)] } else { vec![near] };
+            s.depth(t, &world(&blocks, 2.0), SIZE.0, SIZE.1);
+            s.update(t, &[track(1, 0, seen(near))]);
+            quick += s.way.things().iter().filter(|x| x.speed > 1.3 * FASTEST.0 && x.metres < CLOSE.1).count();
+            assert!(s.say(t, 0).is_none_or(|w| w.level < 3), "at {t} ms");
+        }
+        assert!(quick > 1, "it seems to come fast");
     }
 
     #[test]

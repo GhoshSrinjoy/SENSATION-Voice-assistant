@@ -84,9 +84,19 @@ impl Street {
     }
 }
 
-struct Past {
-    id: u64,
-    samples: VecDeque<(u64, f32)>,
+/// The distances of one thing or box in the last pictures.
+pub(crate) struct Past {
+    pub(crate) id: u64,
+    pub(crate) samples: VecDeque<(u64, f32)>,
+}
+
+impl Past {
+    pub(crate) fn add(&mut self, t: u64, metres: f32) {
+        if self.samples.len() == 60 {
+            self.samples.pop_front();
+        }
+        self.samples.push_back((t, metres));
+    }
 }
 
 pub struct Way {
@@ -181,7 +191,7 @@ fn median(values: impl Iterator<Item = f32>) -> f32 {
 }
 
 /// Distance now, speed (negative comes closer) and the uncertainty of the speed, from a straight line through the last second.
-fn motion(samples: &VecDeque<(u64, f32)>) -> Option<(f32, f32, f32)> {
+pub(crate) fn motion(samples: &VecDeque<(u64, f32)>) -> Option<(f32, f32, f32)> {
     let now = samples.back()?.0;
     let from = samples.len() - samples.iter().rev().enumerate().take_while(|(i, s)| now - s.0 <= WINDOW_MS || *i < 3 && now - s.0 <= LONGEST_MS).count();
     let points = samples.iter().skip(from).map(|s| (-((now - s.0) as f32) * 0.001, s.1));
@@ -394,13 +404,10 @@ impl Way {
                 self.next += 1;
                 self.pasts.push(Past { id: f.id, samples: VecDeque::new() });
             }
-            let past = &mut self.pasts.iter_mut().find(|p| p.id == f.id).unwrap().samples;
-            if past.len() == 60 {
-                past.pop_front();
-            }
-            past.push_back((t, f.metres));
-            (f.count, f.since) = (past.len(), t - past[0].0);
-            if let Some((now, slope, unsure)) = motion(past) {
+            let past = self.pasts.iter_mut().find(|p| p.id == f.id).unwrap();
+            past.add(t, f.metres);
+            (f.count, f.since) = (past.samples.len(), t - past.samples[0].0);
+            if let Some((now, slope, unsure)) = motion(&past.samples) {
                 if slope < -0.3 && -slope > 2.0 * unsure {
                     (f.metres, f.speed, f.certain) = (now.max(0.1), -slope, -slope - 2.0 * unsure);
                 }
@@ -424,7 +431,8 @@ impl Way {
         if all > 0 { inside as f32 / all as f32 } else { 0.0 }
     }
 
-    /// How far away is what fills the middle of this box, in metres? Not a number without a street.
+    /// How far away is what fills the middle of this box, in metres? Not a number without a street, or if that was not
+    /// measured or is farther than a sensor can see.
     pub fn distance(&self, xyxy: [f32; 4]) -> f32 {
         let (w, h) = self.size;
         if !self.known || w == 0 {
@@ -436,9 +444,9 @@ impl Way {
             first..((b * n as f32).ceil() as usize).clamp(first + 1, n)
         };
         let (xs, ys) = (part(xyxy[0], xyxy[2], 0.25, 0.75, w), part(xyxy[1], xyxy[3], 0.2, 0.7, h));
-        let mut v: Vec<f32> = ys.step_by(2).flat_map(|y| xs.clone().step_by(2).map(move |x| (x, y))).map(|(x, y)| self.depth[y * w + x]).filter(|z| z.is_finite()).collect();
+        let mut v: Vec<f32> = ys.step_by(2).flat_map(|y| xs.clone().step_by(2).map(move |x| (x, y))).map(|(x, y)| self.depth[y * w + x]).filter(|z| *z > 0.0).collect();
         v.sort_by(f32::total_cmp);
-        v.get(v.len() * 35 / 100).map_or(f32::NAN, |z| z * self.scale)
+        v.get(v.len() * 35 / 100).filter(|z| z.is_finite()).map_or(f32::NAN, |z| z * self.scale)
     }
 }
 
@@ -628,6 +636,20 @@ pub(crate) mod tests {
         }
         // Whoever knows that nothing is there says so.
         assert!(known(&[], 0.12, f32::INFINITY).unwrap().is_nan());
+        // The distance of a box comes from the points that were measured.
+        for (value, every, metres) in [(0.0, 2, 3.0), (-1.0, 2, 3.0), (f32::NAN, 2, 3.0), (0.0, 1, f32::NAN), (f32::INFINITY, 1, f32::NAN)] {
+            let (mut w, b) = (way(), seen(body(3.0)));
+            let mut d = world(&[body(3.0)], 1.0);
+            for (i, v) in d.iter_mut().enumerate() {
+                let (x, y) = (i % SIZE.0, i / SIZE.0);
+                let inside = (b[0]..b[2]).contains(&(x as f32 / SIZE.0 as f32)) && (b[1]..b[3]).contains(&(y as f32 / SIZE.1 as f32));
+                *v = if inside && (x / 2 + y / 2) % every == 0 { value } else { *v };
+            }
+            assert!(w.picture(1000, &world(&[], 1.0), SIZE.0, SIZE.1) && w.picture(1100, &d, SIZE.0, SIZE.1));
+            w.known = true; // this is about the box, whatever the way says
+            let found = w.distance(b);
+            assert!(found.is_nan() == metres.is_nan() && !((found - metres).abs() > 0.2), "{value} at every {every}: {found}");
+        }
         // Something very close is close, and not nothing.
         let wall = |metres: f32| [(-9.0, 9.0), (0.0, 9.0), (metres, metres + 0.1)];
         for metres in [0.2, 0.38, 0.45] {
