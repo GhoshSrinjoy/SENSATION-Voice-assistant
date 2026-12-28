@@ -3,9 +3,9 @@
 //!
 //! This is what the map suggests. It is not a promise that the way is free or that a street can be crossed.
 
-use crate::map::{self, Kind, Map, Tile, Way};
-use crate::places::Goal;
-use crate::scene::capital;
+use crate::navigation::map::{self, Kind, Map, Tile, Way};
+use crate::navigation::places::Goal;
+use crate::vision::scene::capital;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 
@@ -905,7 +905,7 @@ mod tests {
         Goal { name: "the bakery".into(), what: String::new(), at: town::at(east, north), metres: 0.0, street: String::new(), door: false, exact: true }
     }
 
-    use crate::map::town::{self, Town, line, spot};
+    use crate::navigation::map::town::{self, Town, line, spot};
     const PLAIN_ROAD: u16 = map::PAVEMENT;
 
     #[test]

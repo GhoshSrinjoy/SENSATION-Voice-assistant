@@ -336,7 +336,7 @@ def setup(option=None, *, models=(), folder=None, yes=False, say=print, ask=inpu
     for line in options.describe(s):
         say(line)
     if not option and not yes:
-        from .assistant import about
+        from .desktop import about
 
         for x in options.possible(s):
             say(options.one(s, x))

@@ -1,6 +1,6 @@
-"""The voice assistant: a program of its own for the desktop. It listens and speaks, controls the computer and describes pictures.
+"""The voice assistant for the desktop: a program of its own that listens and speaks, controls the computer and describes pictures.
 
-Some packages bring it ready to use. All of them bring its sources, and `sensation setup assistant` builds it if somebody
+Some packages bring it ready to use. All of them bring its sources, and `sensation setup desktop` builds it if somebody
 wants it. Nothing else ever starts that, because it takes minutes and some gigabytes, which is too much for a small device."""
 
 import os
@@ -14,8 +14,8 @@ from . import __version__
 from .install import SetupError
 from .system import System
 
-NAME = "sensation-assistant" + (".exe" if sys.platform == "win32" else "")
-OWN = Path(__file__).with_name("desktop")  # what the package brings
+NAME = "sensation-desktop" + (".exe" if sys.platform == "win32" else "")
+OWN = Path(__file__).with_name("assistant")  # what the package brings
 ROOM = 4000  # MB of disk space, only while it is built
 SPEECH, PICTURES = 202, 612  # MB of models that it loads
 
@@ -31,7 +31,7 @@ def problem(s: System) -> str:
 
 def program(folder) -> Path | None:
     """The program, if it is there. One that belongs to another version of this package does not count."""
-    for path in (OWN / NAME, Path(folder) / "assistant" / __version__ / NAME):
+    for path in (OWN / NAME, Path(folder) / "desktop" / __version__ / NAME):
         if path.is_file():
             if not os.access(path, os.X_OK):
                 with suppress(OSError):  # then the start says what is wrong
@@ -42,17 +42,17 @@ def program(folder) -> Path | None:
 
 def about(s: System, folder) -> str:
     """One line about it, after the options."""
-    text = "Extra assistant: The voice assistant for a desktop computer. It listens and speaks, controls the computer, reads text aloud and describes pictures. It understands English."
+    text = "Extra desktop: A voice assistant for this computer. It listens and speaks, controls the computer, reads text aloud and describes pictures. It understands English."
     if why := problem(s):
         return f"{text} It cannot be used here. {why}"
     if program(folder) and (Path(folder) / "models/voice/tokens.txt").is_file():
-        return f"{text} It is installed. Start: sensation assistant"
+        return f"{text} It is installed. Start: sensation desktop"
     pictures = 0 if (Path(folder) / "models/eye/server/ready.txt").is_file() else PICTURES
-    return f"{text} Loads up to {SPEECH + pictures} MB. Add it with: sensation setup assistant"
+    return f"{text} Loads up to {SPEECH + pictures} MB. Add it with: sensation setup desktop"
 
 
 def command(there: Path, words) -> list[str]:
-    """What is started for `sensation assistant` and the words behind it. Only `run` and `text real` carry something out,
+    """What is started for `sensation desktop` and the words behind it. Only `run` and `text real` carry something out,
     and nothing in here ever adds them."""
     return [str(there), *(words or ["help"])]
 
@@ -65,7 +65,7 @@ def start(words, folder) -> int:
     """Hands over to the program and returns what it returns."""
     there = program(folder)
     if there is None:
-        raise SetupError("The voice assistant is not installed. Add it with: sensation setup assistant")
+        raise SetupError("The voice assistant is not installed. Add it with: sensation setup desktop")
     what = command(there, words)
     sys.stdout.flush()
     if sys.platform != "win32":
@@ -89,14 +89,14 @@ def setup(folder, s: System, say=print):
         if line:
             say(line)
     if process.wait():
-        raise SetupError("The voice assistant is not complete. Please run this again: sensation setup assistant")
-    say("The voice assistant is ready. Try it with: sensation assistant practice. Then it only says what it would do. With sensation assistant run it does it.")
+        raise SetupError("The voice assistant is not complete. Please run this again: sensation setup desktop")
+    say("The voice assistant is ready. Try it with: sensation desktop practice. Then it only says what it would do. With sensation desktop run it does it.")
 
 
 def _cargo() -> str:
     there = shutil.which("cargo") or Path.home() / ".cargo/bin" / ("cargo.exe" if sys.platform == "win32" else "cargo")
     if not Path(there).is_file():
-        raise SetupError("The voice assistant has to be built on this computer, and that needs Rust. Please install it from https://rustup.rs and run this again: sensation setup assistant")
+        raise SetupError("The voice assistant has to be built on this computer, and that needs Rust. Please install it from https://rustup.rs and run this again: sensation setup desktop")
     return str(there)
 
 
@@ -114,7 +114,7 @@ def build(folder, s: System, say=print) -> Path:
         if not tool or subprocess.run([tool, "--exists", "alsa"], stdin=subprocess.DEVNULL).returncode:
             raise SetupError("Building the voice assistant needs pkg-config and the headers of ALSA. On Debian, Ubuntu and Raspberry Pi: sudo apt install pkg-config libasound2-dev")
     say("Building the voice assistant. This takes some minutes.")
-    to = Path(folder) / "assistant"
+    to = Path(folder) / "desktop"
     to.mkdir(parents=True, exist_ok=True)
     made, log = to / "build", to / "build.txt"
     try:

@@ -21,7 +21,7 @@ sys.path.append(str(Path(__file__).parent))
 from village import position, village
 
 import sensation
-from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, assistant, cli, import_map, install, maps, navigator, options, positions, thing, trial, vision
+from sensation import Fix, Guide, Look, Navigator, Place, Scene, Sensation, cli, desktop, doctor, import_map, install, maps, navigator, options, positions, thing, trial, vision
 from sensation.camera import Pictures, now_ms
 from sensation.catalog import DETECTORS, File
 from sensation.runtime import Result
@@ -205,7 +205,7 @@ class Walking(unittest.TestCase):
                 count += walk.next(1.0) is not None
             self.assertEqual(count, 115)
             self.assertLess(time.monotonic() - start, 5)
-        self.assertRegex(run("walk", MAP, gpx).splitlines()[0], r"^0:0\d Now on Main Street\.$")
+        self.assertRegex(run("replay", MAP, gpx).splitlines()[0], r"^0:0\d Now on Main Street\.$")
 
     def test_receiver(self):
         """A receiver that sends sentences over the network."""
@@ -577,8 +577,8 @@ class Setup(unittest.TestCase):
         self.assertEqual(done, "full")
         starts = [line.split(":")[0] for line in said]
         shown = starts.index("Option core")
-        self.assertEqual(starts[shown : shown + 7], ["Option core", "Option edge", "Option standard", "Option full", "Extra assistant", "Recommended for this computer", "Press Enter for full, or type core, edge or standard. Type no to stop"])
-        self.assertTrue(all(line.endswith((".", ": ", "sensation setup assistant")) for line in said), said)
+        self.assertEqual(starts[shown : shown + 7], ["Option core", "Option edge", "Option standard", "Option full", "Extra desktop", "Recommended for this computer", "Press Enter for full, or type core, edge or standard. Type no to stop"])
+        self.assertTrue(all(line.endswith((".", ": ", "sensation setup desktop")) for line in said), said)
         self.assertEqual(choose("Edge ")[0], "edge")
         done, said, left = choose("big", "standard", "")
         self.assertEqual((done, left), ("standard", [""]), "asked once more, and not again after the answer")
@@ -695,16 +695,16 @@ class Setup(unittest.TestCase):
         self.assertEqual(maps._plain("München-Süd"), "munchen sud")
 
 
-class Assistant(unittest.TestCase):
+class Desktop(unittest.TestCase):
     """The voice assistant can shut a computer down. So nothing here ever starts the real one."""
 
     PC = Setup.PC
 
     def test_only_the_word_run_carries_something_out(self):
         there = Path("program")
-        self.assertEqual(assistant.command(there, []), ["program", "help"], "nothing starts without a word")
-        self.assertEqual(assistant.command(there, ["text"]), ["program", "text"])
-        self.assertEqual(assistant.command(there, ["look", "a b.jpg", "What is it?"]), ["program", "look", "a b.jpg", "What is it?"])
+        self.assertEqual(desktop.command(there, []), ["program", "help"], "nothing starts without a word")
+        self.assertEqual(desktop.command(there, ["text"]), ["program", "text"])
+        self.assertEqual(desktop.command(there, ["look", "a b.jpg", "What is it?"]), ["program", "look", "a b.jpg", "What is it?"])
 
     def test_the_words_reach_the_program(self):
         """With a small program instead that writes down what it got."""
@@ -714,23 +714,23 @@ class Assistant(unittest.TestCase):
             start = f"""
 import sys
 from pathlib import Path
-from sensation import assistant, cli
-assistant.program = lambda folder: Path(sys.executable)
-real = assistant.command
-assistant.command = lambda there, words: [str(there), {str(stub)!r}, *real(there, words)[1:]]
+from sensation import cli, desktop
+desktop.program = lambda folder: Path(sys.executable)
+real = desktop.command
+desktop.command = lambda there, words: [str(there), {str(stub)!r}, *real(there, words)[1:]]
 sys.exit(cli.main(sys.argv[1:]))"""
             for words, passed, code in (((), ["help"], 0), (("practice",), ["practice"], 3), (("look", "a b.jpg", "--read"), ["look", "a b.jpg", "--read"], 0)):
-                done = subprocess.run([sys.executable, "-c", start, "assistant", *words], capture_output=True, encoding="utf8", timeout=60)
+                done = subprocess.run([sys.executable, "-c", start, "desktop", *words], capture_output=True, encoding="utf8", timeout=60)
                 self.assertEqual((done.returncode, json.loads(heard.read_text())), (code, [passed, FOLDER.name]), done.stderr)
 
     def test_it_is_only_added_when_somebody_asks_for_it(self):
         out, calls = io.StringIO(), []
-        with redirect_stdout(out), mock.patch.object(install, "setup", side_effect=lambda *a, **k: calls.append(("navigator", *a))), mock.patch.object(assistant, "setup", side_effect=lambda *a: calls.append("assistant")):
+        with redirect_stdout(out), mock.patch.object(install, "setup", side_effect=lambda *a, **k: calls.append(("navigator", *a))), mock.patch.object(desktop, "setup", side_effect=lambda *a: calls.append("desktop")):
             for words, wanted in (
                 (["setup", "--yes"], [("navigator",)]),
                 (["setup", "edge", "--yes"], [("navigator", "edge")]),
-                (["setup", "assistant"], ["assistant"]),
-                (["setup", "assistant", "edge"], [("navigator", "edge"), "assistant"]),
+                (["setup", "desktop"], ["desktop"]),
+                (["setup", "desktop", "edge"], [("navigator", "edge"), "desktop"]),
             ):
                 calls.clear()
                 self.assertEqual((cli.main(words), calls), (0, wanted), words)
@@ -739,47 +739,47 @@ sys.exit(cli.main(sys.argv[1:]))"""
             self.assertIn("only one", err.getvalue())
 
     def test_what_is_missing_is_said(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(assistant, "OWN", Path(folder) / "package"):
-            with self.assertRaisesRegex(install.SetupError, "not installed. Add it with: sensation setup assistant"):
-                assistant.start(["practice"], folder)
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desktop, "OWN", Path(folder) / "package"):
+            with self.assertRaisesRegex(install.SetupError, "not installed. Add it with: sensation setup desktop"):
+                desktop.start(["practice"], folder)
             for system, why in ((replace(self.PC, os="macOS"), "does not exist for macOS"), (replace(self.PC, machine="armv7l"), "64 bit")):
-                self.assertIn(why, assistant.about(system, folder))
+                self.assertIn(why, desktop.about(system, folder))
                 with self.assertRaisesRegex(install.SetupError, why):
-                    assistant.setup(folder, system)
-            self.assertIn("Loads up to 814 MB. Add it with", assistant.about(self.PC, folder))
+                    desktop.setup(folder, system)
+            self.assertIn("Loads up to 814 MB. Add it with", desktop.about(self.PC, folder))
             (Path(folder) / "package").mkdir()
             (Path(folder) / "package/Cargo.toml").touch()
-            with mock.patch.object(assistant.shutil, "which", return_value=None), mock.patch.object(assistant.Path, "home", return_value=Path(folder)):
+            with mock.patch.object(desktop.shutil, "which", return_value=None), mock.patch.object(desktop.Path, "home", return_value=Path(folder)):
                 with self.assertRaisesRegex(install.SetupError, "needs Rust"):
-                    assistant.build(folder, self.PC)
-            with mock.patch.object(assistant.shutil, "which", return_value=sys.executable), self.assertRaisesRegex(install.SetupError, "Only 100 MB"):
-                assistant.build(folder, replace(self.PC, disk_mib=100))
+                    desktop.build(folder, self.PC)
+            with mock.patch.object(desktop.shutil, "which", return_value=sys.executable), self.assertRaisesRegex(install.SetupError, "Only 100 MB"):
+                desktop.build(folder, replace(self.PC, disk_mib=100))
 
     def test_a_build_that_fails_leaves_nothing_behind(self):
         """And everything else goes on working. The reason stays in a file."""
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(assistant, "OWN", Path(folder) / "package"), mock.patch.object(assistant, "_cargo", return_value=sys.executable):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desktop, "OWN", Path(folder) / "package"), mock.patch.object(desktop, "_cargo", return_value=sys.executable):
             (Path(folder) / "package").mkdir()
             (Path(folder) / "package/Cargo.toml").touch()
             install.Config(option="edge", machine="this one").save(folder)
             with self.assertRaisesRegex(install.SetupError, "could not be built"):  # Python cannot build it, of course
-                assistant.setup(folder, self.PC, say=lambda t: None)
-            self.assertIsNone(assistant.program(folder))
-            self.assertEqual([p.name for p in (Path(folder) / "assistant").iterdir()], ["build.txt"])
+                desktop.setup(folder, self.PC, say=lambda t: None)
+            self.assertIsNone(desktop.program(folder))
+            self.assertEqual([p.name for p in (Path(folder) / "desktop").iterdir()], ["build.txt"])
             self.assertEqual(install.Config.load(folder).option, "edge")
 
     def test_a_program_of_an_older_version_does_not_count(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(assistant, "OWN", Path(folder) / "package"):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(desktop, "OWN", Path(folder) / "package"):
             for version in ("1.0.0", sensation.__version__):
-                self.assertIsNone(assistant.program(folder))
-                there = Path(folder) / "assistant" / version / assistant.NAME
+                self.assertIsNone(desktop.program(folder))
+                there = Path(folder) / "desktop" / version / desktop.NAME
                 there.parent.mkdir(parents=True)
                 there.touch()
-            self.assertEqual(assistant.program(folder), there)
+            self.assertEqual(desktop.program(folder), there)
             self.assertTrue(os.access(there, os.X_OK))
-            self.assertNotIn("is installed", assistant.about(self.PC, folder), "its models are missing")
+            self.assertNotIn("is installed", desktop.about(self.PC, folder), "its models are missing")
             (Path(folder) / "models/voice").mkdir(parents=True)
             (Path(folder) / "models/voice/tokens.txt").touch()
-            self.assertIn("It is installed. Start: sensation assistant", assistant.about(self.PC, folder))
+            self.assertIn("It is installed. Start: sensation desktop", desktop.about(self.PC, folder))
 
     def test_one_version_for_everything(self):
         repository = HERE.parent
@@ -1188,7 +1188,7 @@ class CommandLine(unittest.TestCase):
             if ready:
                 install.Config(machine="this one").save()
             lines = run("check").splitlines()
-            for name in ("Option core", "Extra assistant", "Recommended for this computer", last):
+            for name in ("Option core", "Extra desktop", "Recommended for this computer", last):
                 self.assertEqual(sum(line.startswith(name) for line in lines), 1, name)
         found = json.loads(run("check", "--json"))
         self.assertTrue(found["options"][found["recommended"]]["possible"])
@@ -1199,7 +1199,7 @@ class CommandLine(unittest.TestCase):
         """Positions and questions come in and events go out, one JSON object in each line."""
         lines = [json.dumps({"fix": [f.lat, f.lon, f.accuracy, f.time]}) for f in up_the_street(end=85)]
         install.Config(machine="this one").save()
-        out = run("run", "--json", "--camera", "none", "--gps", "none", "--map", "village", text="\n".join([*lines, '{"ask": "Where am I?"}', "not a command", "quit"]) + "\n")
+        out = run("walk", "--json", "--camera", "none", "--gps", "none", "--map", "village", text="\n".join([*lines, '{"ask": "Where am I?"}', "not a command", "quit"]) + "\n")
         events = [json.loads(line) for line in out.splitlines()]
         self.assertIn("Now on Main Street.", [e.get("text") for e in events])
         self.assertTrue(any(e["kind"] == "answer" and "Main Street" in e["text"] for e in events))
@@ -1224,7 +1224,7 @@ class CommandLine(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err), mock.patch("sensation.voice.system_voice", return_value=Engine()):
             with mock.patch.object(install, "missing", return_value=["onnxruntime>=1.20,<2"]), mock.patch.object(install, "setup", side_effect=install.SetupError("There is no connection.")) as setup:
-                self.assertEqual((cli.main(["run", "--quiet"]), Engine.heard), (1, []))
+                self.assertEqual((cli.main(["walk", "--quiet"]), Engine.heard), (1, []))
                 self.assertIn("because this Python does not have onnxruntime.", out.getvalue())
                 before = out.getvalue()
                 self.assertEqual((cli.main(["--json"]), Engine.heard, out.getvalue()), (1, [], before))
@@ -1234,11 +1234,40 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(cli.main(["look", "street.jpg"]), 1)
             self.assertIn("The package cv2 is missing. Please run: sensation setup", err.getvalue())
             install.Config(machine="this one").save()
-            self.assertEqual(cli.main(["run", "--camera", "0", "--quiet"]), 1)
+            self.assertEqual(cli.main(["walk", "--camera", "0", "--quiet"]), 1)
             self.assertIn("The option core has no camera", err.getvalue())
 
+    def test_the_doctor(self):
+        """Every part is looked at, and a problem comes with what to do about it. Uses no camera and no voice here."""
+
+        def ask(config, **more):
+            how = dict(camera="none", gps="none", map=MAP, voice=False) | more
+            return [text for works, text in doctor.look_into(config, FOLDER.name, **how) if not works], how
+
+        with mock.patch.object(doctor, "probe", return_value=Setup.PC):
+            self.assertEqual(ask(None)[0], ["Nothing is set up yet. Please run: sensation setup"])
+            self.assertEqual(ask(install.Config(machine=Setup.PC.key()))[0], [], "the map alone needs nothing else")
+            self.assertIn("cannot be used", ask(install.Config(machine=Setup.PC.key()), map="atlantis")[0][0])
+            ready = install.Config(option="edge", detector="nano", size=416, backend="cpu", ms=40, distances="cpu", machine="another one")
+            with mock.patch.object(install, "missing", return_value=["numpy>=1.24"]):
+                self.assertEqual(ask(ready)[0], ["This Python does not have numpy. Please run: sensation setup"])
+            with mock.patch.object(install, "missing", return_value=[]):
+                said = ask(ready)[0]
+                self.assertEqual(len(said), 3, said)
+                self.assertTrue("has changed" in said[0] and "nano is missing or damaged" in said[1] and "distances is missing or damaged" in said[2], said)
+            with mock.patch.object(doctor.walk, "positions") as positions_, mock.patch.object(doctor.time, "monotonic", side_effect=[0, 1, 99]):
+                positions_.return_value.next.return_value, positions_.return_value.problem = None, "There is no receiver."
+                self.assertEqual(ask(install.Config(machine=Setup.PC.key()), gps="auto")[0], ["There is no position. There is no receiver."])
+        usual = lambda ms, **more: doctor._speed("It", 40, Result("cpu", 416, **{"ok": True, "ms": ms} | more))
+        self.assertEqual([usual(60)[0], usual(101)[0], usual(40, ok=False)[0], usual(0, error="no driver")[0]], [True, False, False, False])
+        self.assertIn("hot", usual(101)[1])
+        code = "import sys; from sensation import cli; sys.exit(cli.main(['doctor', '--camera', 'none', '--gps', 'none', '--quiet', '--map', sys.argv[1]]))"
+        install.Config(machine=probe(FOLDER.name).key()).save()
+        done = subprocess.run([sys.executable, "-c", code, str(MAP)], capture_output=True, encoding="utf8", timeout=60)
+        self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["The map of Test Village is from 2026-12-27.", "Everything works."]), done.stderr)
+
     def test_errors_are_sentences(self):
-        for args in (("walk", "nowhere", "walk.gpx"), ("look", "none.jpg")):
+        for args in (("replay", "nowhere", "walk.gpx"), ("look", "none.jpg")):
             done = subprocess.run([sys.executable, "-m", "sensation", *args], capture_output=True, encoding="utf8", timeout=60)
             self.assertEqual(done.returncode, 1)
             self.assertNotIn("Traceback", done.stderr)

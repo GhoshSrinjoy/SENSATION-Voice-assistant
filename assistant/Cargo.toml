@@ -1,5 +1,5 @@
 [package]
-name = "sensation-assistant"
+name = "sensation-desktop"
 version = "2.1.0"
 edition = "2024"
 rust-version = "1.94"

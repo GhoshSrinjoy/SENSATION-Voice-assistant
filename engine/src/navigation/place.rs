@@ -67,7 +67,7 @@ pub fn gpx(text: &str) -> Vec<Fix> {
             rest[1..].split(rest.chars().next()?).next()?.parse::<f64>().ok()
         };
         let tag = |name: &str| p.split(&format!("<{name}>")).nth(1)?.split('<').next().map(str::trim);
-        let time = crate::clock::seconds(tag("time")?)?;
+        let time = crate::navigation::clock::seconds(tag("time")?)?;
         Some(Fix { lat: attribute("lat")?, lon: attribute("lon")?, accuracy: tag("hdop").and_then(|h| h.parse::<f32>().ok()).map_or(8.0, |h| (h * 5.0).max(3.0)), time })
     }).collect()
 }

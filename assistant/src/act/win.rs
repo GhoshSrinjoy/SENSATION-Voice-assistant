@@ -523,7 +523,7 @@ mod tests {
     /// Only asks the check. A test never gets near the call that ends programs.
     #[test]
     fn protected_programs_are_never_ended() {
-        assert!(PROTECTED.iter().chain(&["sensation", "sensation-assistant"]).all(|p| may_end(p).is_err()));
+        assert!(PROTECTED.iter().chain(&["sensation", "sensation-desktop"]).all(|p| may_end(p).is_err()));
         assert!(may_end("notepad").is_ok());
     }
 }

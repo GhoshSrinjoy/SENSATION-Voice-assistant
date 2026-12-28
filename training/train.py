@@ -54,7 +54,7 @@ def spoken(pattern):
 
 def load(folder, most=14):
     """The table and the walking patterns, without the sentences that the tests use."""
-    tests = (folder.parents[1] / "tests/sentences.tsv").read_text(encoding="utf8").splitlines()
+    tests = (folder.parent / "tests/sentences.tsv").read_text(encoding="utf8").splitlines()
     tests = {normal(line.split("\t")[2]) for line in tests}
     rows = []
     for line in (folder / "sentences.tsv").read_text(encoding="utf8").splitlines():
@@ -253,7 +253,7 @@ def train(parts, profile, device, dest):
 def main():
     parser = argparse.ArgumentParser()
     here = Path(__file__).resolve().parent
-    parser.add_argument("--dest", type=Path, default=here.parent / "models")
+    parser.add_argument("--dest", type=Path, default=here.parent / "engine/models")
     args = parser.parse_args()
     args.dest.mkdir(exist_ok=True, parents=True)
     parts = split(load(here))

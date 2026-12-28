@@ -1,6 +1,6 @@
 //! SENSATION offline intent proposals. Rust 2024, standard library only.
 //! No tool invocation. Load once and reuse on final transcripts.
-use crate::slots;
+use crate::language::slots;
 use std::{
     collections::HashMap,
     env, fs,
@@ -108,8 +108,8 @@ impl Router {
     }
     pub fn bundled(profile: &str) -> io::Result<Self> {
         let bytes: &[u8] = match profile {
-            "compact" => include_bytes!("../models/compact.bin"),
-            "standard" => include_bytes!("../models/standard.bin"),
+            "compact" => include_bytes!("../../models/compact.bin"),
+            "standard" => include_bytes!("../../models/standard.bin"),
             _ => return Err(invalid()),
         };
         Self::decode(bytes, profile)

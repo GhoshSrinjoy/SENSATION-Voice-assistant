@@ -1,26 +1,36 @@
 //! The engine of SENSATION: maps, positions, ways, warnings, tracks and commands. It works offline and needs no Python.
 //! `include/sensation.h` describes the same for C and every other language.
-mod clock;
 pub mod ffi;
-pub mod fusion;
-pub mod guide;
-pub mod map;
-pub mod place;
-pub mod places;
-pub mod prepare;
-pub mod route;
-mod router;
-pub mod scene;
-pub mod sight;
-mod slots;
-pub mod tracking;
-pub mod way;
-pub mod wish;
-pub use router::{Decision, Router, free_mib};
-pub use wish::{Wish, wish};
+
+/// Where somebody is, what comes next and how to get to a place: positions, offline maps and ways on foot.
+pub mod navigation {
+    mod clock;
+    pub mod guide;
+    pub mod map;
+    pub mod place;
+    pub mod places;
+    pub mod route;
+}
+/// What the camera sees: pictures, tracks, distances and the one sentence that is worth saying.
+pub mod vision {
+    pub mod fusion;
+    pub mod prepare;
+    pub mod scene;
+    pub mod sight;
+    pub mod tracking;
+    pub mod way;
+}
+/// What somebody wants, in English or German.
+pub mod language {
+    pub(crate) mod router;
+    mod slots;
+    pub mod wish;
+}
+pub use language::router::{Decision, Router, free_mib};
+pub use language::wish::{Wish, wish};
 use std::io;
 use std::path::Path;
-pub use tracking::{Detection, FrameError, LatestFrame, MAX_BOXES, Profile, Track, Tracker};
+pub use vision::tracking::{Detection, FrameError, LatestFrame, MAX_BOXES, Profile, Track, Tracker};
 
 /// One session per independent video stream. Use separate sessions for parallel workers.
 pub struct Session {

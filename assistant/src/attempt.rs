@@ -1,4 +1,4 @@
-//! `sensation assistant try <wav files>`: the whole program with recordings instead of a
+//! `sensation desktop try <wav files>`: the whole program with recordings instead of a
 //! microphone and in practice mode. Prints for every file what was understood and how long the user would have waited.
 
 use crate::act::Practice;
@@ -82,7 +82,7 @@ pub fn run(files: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// `sensation assistant say <speed> <wav file> [text]`, or lines from the input, each into its own file.
+/// `sensation desktop say <speed> <wav file> [text]`, or lines from the input, each into its own file.
 pub fn say(args: &[String]) -> Result<(), String> {
     let t = Instant::now();
     let mut v = crate::voice::Voice::new(&crate::settings::home().join("models"), threads())?;

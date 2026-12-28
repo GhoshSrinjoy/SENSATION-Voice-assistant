@@ -1,72 +1,89 @@
-name: Navigation package
+name: Build and test
 
-# Builds the wheel for every system, installs it into a fresh Python and lets it find, name and say things there.
-# Nothing is published. The wheels are kept with each run.
+# Builds the package for every system, installs it into a fresh Python and lets it find, name and say things there.
+# Nothing is published. The packages are kept with each run.
 on:
   push:
     branches: [main]
-    paths: ["edge/**", ".github/workflows/edge.yml"]
   pull_request:
-    paths: ["edge/**", ".github/workflows/edge.yml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: edge-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: "1"
+
 jobs:
-  wheel:
+  package:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Linux x86_64, runner: ubuntu-latest, linux: x86_64 }
-          - { name: Linux arm64, runner: ubuntu-24.04-arm, linux: aarch64 }
+          - { name: Linux x86_64, runner: ubuntu-latest, linux: x86_64, desktop: true }
+          - { name: Linux arm64, runner: ubuntu-24.04-arm, linux: aarch64, desktop: true }
+          - { name: Windows x86_64, runner: windows-latest, desktop: true }
+          - { name: Windows arm64, runner: windows-11-arm, desktop: true }
           - { name: macOS arm64, runner: macos-latest }
           - { name: macOS x86_64, runner: macos-26-intel }
-          - { name: Windows x86_64, runner: windows-latest }
-          - { name: Windows arm64, runner: windows-11-arm }
-    defaults:
-      run:
-        shell: bash
     env:
-      PYTHONUTF8: "1"
       SENSATION_HOME: ${{ github.workspace }}/data
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: Test the Rust part
-        working-directory: edge
+      - name: Newest Rust
+        run: rustup update stable --no-self-update
+      - name: Test the engine
         run: |
-          rustup update stable --no-self-update
-          cargo test --locked
-          cargo test --locked --features import,location
-      - name: Build the wheel
+          cargo test --locked --manifest-path engine/Cargo.toml
+          cargo test --locked --manifest-path engine/Cargo.toml --features import,location
+      - name: Test the voice assistant for the desktop
+        if: ${{ matrix.desktop }}
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev pkg-config; fi
+          cargo test --locked --manifest-path assistant/Cargo.toml
+      - name: Build the package
         if: ${{ !matrix.linux }}
-        run: python -m pip wheel ./edge --no-deps -w dist
-      - name: Build the wheel for old and new distributions
+        run: |
+          if [ "${{ matrix.desktop }}" = true ]; then
+            cargo build --release --locked --manifest-path assistant/Cargo.toml
+            export SENSATION_DESKTOP="$PWD/assistant/target/release/sensation-desktop.exe"
+          fi
+          python -m pip wheel . --no-deps -w dist
+      - name: Build the package for old and new distributions
         if: ${{ matrix.linux }}
         run: |
-          docker run --rm -v "$PWD:/io" -w /io quay.io/pypa/manylinux_2_28_${{ matrix.linux }} bash -c '
-            curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal && . ~/.cargo/env &&
-            python3.12 -m pip wheel ./edge --no-deps -w raw && auditwheel repair raw/*.whl -w dist'
-      - name: Test the wheel in a fresh Python
+          docker run --rm -v "$PWD:/io" -w /io quay.io/pypa/manylinux_2_28_${{ matrix.linux }} bash -ec '
+            yum install -y -q alsa-lib-devel
+            curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
+            . ~/.cargo/env
+            export CARGO_TARGET_DIR=/tmp/target
+            cargo build --release --locked --manifest-path assistant/Cargo.toml
+            export SENSATION_DESKTOP=/tmp/target/release/sensation-desktop
+            python3.12 -m pip wheel . --no-deps -w raw
+            auditwheel repair --exclude libasound.so.2 raw/*.whl -w dist'
+      - name: Test the package in a fresh Python
         run: |
           python -m pip install dist/*.whl
-          cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/edge/tests/test_package.py"
+          cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/tests/test_package.py"
       - name: Check, set up and look at a picture
         run: |
           cd "$RUNNER_TEMP"
-          sensation-edge check
-          sensation-edge setup --yes --level light
+          sensation check
+          sensation setup edge --yes
           python - <<'END'
           import zlib
           import cv2, numpy, sensation
@@ -74,13 +91,20 @@ jobs:
           data = zlib.decompress(Path(sensation.__file__).with_name("crossing.bin").read_bytes())
           cv2.imwrite("crossing.png", numpy.frombuffer(data, numpy.uint8).reshape(300, 400, 3)[:, :, ::-1])
           END
-          sensation-edge look crossing.png
-          sensation-edge bench
+          sensation look crossing.png
+          sensation bench
+      - name: Start the voice assistant without letting it do anything
+        if: ${{ matrix.desktop }}
+        run: |
+          cd "$RUNNER_TEMP"
+          sensation desktop
+          echo "what time is it" | sensation desktop understand
       - name: Test again with everything installed
-        run: cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/edge/tests/test_package.py"
+        run: cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/tests/test_package.py"
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
-          name: wheel ${{ matrix.name }}
+          name: ${{ matrix.name }}
           path: dist
 
   source:
@@ -95,10 +119,10 @@ jobs:
       - run: |
           rustup update stable --no-self-update
           python -m pip install build
-          python -m build --sdist ./edge -o dist
+          python -m build --sdist -o dist
           python -m pip install dist/*.tar.gz
-          cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/edge/tests/test_package.py"
+          cd "$RUNNER_TEMP" && python "$GITHUB_WORKSPACE/tests/test_package.py"
       - uses: actions/upload-artifact@v7
         with:
-          name: source
+          name: Source
           path: dist

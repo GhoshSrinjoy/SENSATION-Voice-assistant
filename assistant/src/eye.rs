@@ -164,7 +164,7 @@ impl Eye {
             self.server = None;
         }
         if !self.installed() {
-            return Err("The picture model is not installed. Run the setup with: sensation setup assistant.".into());
+            return Err("The picture model is not installed. Run the setup with: sensation setup desktop.".into());
         }
         // A free port and a key, so that no other program on this computer can use it.
         let port = TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| format!("No free port: {e}"))?.port();

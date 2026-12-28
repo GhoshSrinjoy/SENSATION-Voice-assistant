@@ -1,8 +1,8 @@
 //! Sentences with a place or a thing in them: "Take me to the nearest pharmacy", "Wo ist die nächste Haltestelle?",
 //! "Remember this place as home". The words after the known beginning are the argument, whatever they are.
 
-use crate::places::{clean, is_kind};
-use crate::router::{Decision, Router, normal, polite};
+use crate::navigation::places::{clean, is_kind};
+use crate::language::router::{Decision, Router, normal, polite};
 use std::sync::OnceLock;
 
 /// What somebody wants, and the place or the thing: `goto`, `find`, `remember`, `forget`, `places`, `far` or `leave`.
@@ -167,7 +167,7 @@ mod tests {
             }
         }
         // The everyday sentences stay what they are.
-        for (words, _) in crate::router::phrases() {
+        for (words, _) in crate::language::router::phrases() {
             assert_eq!(wish(words), None, "{words}");
         }
     }

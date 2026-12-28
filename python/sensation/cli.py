@@ -11,22 +11,23 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from . import __version__, assistant, install, maps, options
+from . import __version__, desktop, install, maps, options
 from .system import probe
 
 ABOUT = """Helps blind people to find their way on foot and to use a computer. Works offline, without any window.
 
-  sensation                          sets up what is missing and starts the navigator
+  sensation                          sets up what is missing and starts to guide you
   sensation check                    what is this computer, and which option suits it best?
   sensation setup                    shows the options, and installs the one that you choose
   sensation setup edge               installs this option: core, edge, standard or full
   sensation map bremen               loads an offline map of a region
+  sensation walk                     guides you on foot, with camera, positions and map
   sensation way --from 53.076,8.807 pharmacy     the way to a place
   sensation look picture.jpg         what is in this picture?
-  sensation setup assistant          adds the voice assistant for a desktop computer
-  sensation assistant                what the voice assistant can do
+  sensation desktop                  the voice assistant that controls a computer
+  sensation doctor                   finds out what does not work
 
-While the navigator runs, type a question and press Enter, for example: where am I, or: take me to the nearest pharmacy.
+While you walk, type a question and press Enter, for example: where am I, or: take me to the nearest pharmacy.
 An empty line asks what is in front of you.
 It never says that a way is free or that you can cross. Keep using your cane, your dog and your ears."""
 
@@ -63,36 +64,36 @@ def check(args):
     s, config = probe(folder), install.Config.load()
     advice, there = options.recommend(s), config.option if config and config.ready else ""
     if args.json:
-        why = assistant.problem(s)
+        why = desktop.problem(s)
         found = dict(system=s.as_dict(), recommended=advice.option, reasons=advice.reasons, installed=there, backends=options.backends(s, advice.option))
         found["options"] = {n: dict(possible=n in options.possible(s), megabytes=options.megabytes(s, n), gives=x.gives) for n, x in options.OPTIONS.items()}
-        found["assistant"] = dict(possible=not why, problem=why, installed=assistant.program(folder) is not None)
+        found["desktop"] = dict(possible=not why, problem=why, installed=desktop.program(folder) is not None)
         return _say(json.dumps(found))
     for line in options.describe(s):
         _say(line)
     for name in options.possible(s):
         _say(options.one(s, name))
-    _say(assistant.about(s, folder))
+    _say(desktop.about(s, folder))
     _say(f"Recommended for this computer: {advice.option}. {' '.join(advice.reasons)}")
     _say(f"Installed: {there}, in {folder}." if there else "Nothing is set up yet. Start: sensation setup")
 
 
 def setup(args):
     names = [n.lower() for n in args.what]
-    chosen = [n for n in names if n != "assistant"]
+    chosen = [n for n in names if n != "desktop"]
     if len(chosen) > 1:
         raise install.SetupError(f"Please name only one of {', '.join(options.OPTIONS)}.")
-    # The assistant alone changes nothing about the navigator.
-    if chosen or args.model or "assistant" not in names:
+    # The voice assistant alone changes nothing about the rest.
+    if chosen or args.model or "desktop" not in names:
         install.setup(*chosen, models=args.model or (), yes=args.yes or _alone(), say=_say)
-    if "assistant" in names:
+    if "desktop" in names:
         folder = install.home()
-        assistant.setup(folder, probe(folder), _say)
+        desktop.setup(folder, probe(folder), _say)
 
 
-def assistant_(args):
-    """The voice assistant is a program of its own. It gets the words behind its name."""
-    return assistant.start(args.words, install.home())
+def desktop_(args):
+    """The voice assistant for the desktop is a program of its own. It gets the words behind its name."""
+    return desktop.start(args.words, install.home())
 
 
 def _open_map(name, config):
@@ -105,7 +106,7 @@ def _open_map(name, config):
     return there[0] if len(there) == 1 else None
 
 
-def run(args):
+def walk(args):
     from .navigator import Navigator
     from .voice import Voice, system_voice
 
@@ -227,7 +228,7 @@ def look(args):
         eyes.close()
 
 
-def walk(args):
+def replay(args):
     """What would the map have said on a recorded walk?"""
     from .walk import Guide, read_gpx
 
@@ -340,6 +341,20 @@ def bench(args):
             _say(f"{name} with {r.size} pixels on {runtime.BACKENDS[r.backend].title}: {r.ms:.1f} ms for a picture, {r.p95:.1f} ms in the slowest twentieth, {r.cpu_ms:.0f} ms of processor time. {r.same} of {r.total} {what} as they should be.")
 
 
+def doctor(args):
+    """What does not work? One sentence for each part, and what to do about it."""
+    from .doctor import look_into
+
+    found = []
+    for works, text in look_into(install.Config.load(), install.home(), camera=args.camera, gps=args.gps, map=args.map, voice=not args.quiet):
+        found.append(dict(works=works, text=text))
+        if not args.json:
+            _say(text if works else f"Problem: {text}")
+    bad = sum(not f["works"] for f in found)
+    _say(json.dumps(found) if args.json else f"{bad} problem{'s' * (bad > 1)}." if bad else "Everything works.")
+    return 1 if bad else 0
+
+
 def validate(args):
     """A recorded walk compared with what a person has marked in it."""
     from . import trial
@@ -392,7 +407,7 @@ def main(argv=None):
             q.add_argument("--json", action="store_true", help="output for other programs")
         return q
 
-    q = add("run", run, "camera, positions, map and voice together")
+    q = add("walk", walk, "guide somebody on foot: camera, positions, map and voice together")
     q.add_argument("--camera", help="number, video file, address or none. 0 is the first camera")
     q.add_argument("--gps", help="auto, com3, /dev/ttyACM0, gpsd, tcp:host:port, udp:port, windows, a recorded walk.gpx or none")
     q.add_argument("--map", help="name of a region or a map file")
@@ -405,7 +420,7 @@ def main(argv=None):
     q.add_argument("--stay", action="store_true", help="go on when the input ends, for example as a service")
     add("check", check, "what is this computer, and which option suits it best? Changes nothing")
     q = add("setup", setup, "show the options and install one of them", as_json=False)
-    q.add_argument("what", nargs="*", metavar="option", help=f"{', '.join(options.OPTIONS)}, or assistant for the voice assistant. Without it, you are asked")
+    q.add_argument("what", nargs="*", metavar="option", help=f"{', '.join(options.OPTIONS)}, or desktop for the voice assistant. Without it, you are asked")
     q.add_argument("--yes", action="store_true", help="do not ask. Without an option, this takes the recommended one")
     q.add_argument("--model", action="append", metavar="FILE", help="a detector of your own (ONNX), tried before the public ones. none removes it")
     q = add("map", map_, "load the offline map of a region, or list the maps", as_json=False)
@@ -417,7 +432,7 @@ def main(argv=None):
     q.add_argument("question", nargs="?", help="a question about it, needs the option full")
     q.add_argument("--read", action="store_true", help="read its text, needs the option full")
     carried(q)
-    q = add("walk", walk, "what would the map have said on a recorded walk?")
+    q = add("replay", replay, "what would the map have said on a recorded walk?")
     q.add_argument("map")
     q.add_argument("walk", help="recording.gpx")
     q = add("validate", validate, "how many dangers in a recorded walk were announced in time?")
@@ -430,14 +445,19 @@ def main(argv=None):
     q = add("way", way, "the way to a place, to look at it before the walk")
     q.add_argument("to", nargs="+", help="a kind of place, a name or an address")
     q.add_argument("--from", dest="start", metavar="LAT,LON", help="where to start. Without it, the receiver is asked")
-    q.add_argument("--gps", default="auto", help="the receiver, as for run")
+    q.add_argument("--gps", default="auto", help="the receiver, as for walk")
     q.add_argument("--map", help="name of a region or a map file")
     q.add_argument("--no-steps", action="store_true", help="leave out steps if there is another way")
     q = add("ask", ask, "what does a sentence mean? Nothing is carried out")
     q.add_argument("text", nargs="*", help="without it, one sentence in each line of the input")
     q = add("bench", bench, "how fast is this setup?")
     q.add_argument("--seconds", type=float, default=5.0)
-    q = add("assistant", assistant_, "the voice assistant for a desktop computer. Without more words it tells what it can do", as_json=False)
+    q = add("doctor", doctor, "what does not work, and what to do about it? Uses the camera, the receiver and the voice for a moment")
+    q.add_argument("--camera", default="0", help="as for walk, or none")
+    q.add_argument("--gps", default="auto", help="as for walk, or none")
+    q.add_argument("--map", help="name of a region or a map file")
+    q.add_argument("--quiet", action="store_true", help="do not try the voice")
+    q = add("desktop", desktop_, "the voice assistant that controls a computer. Without more words it tells what it can do", as_json=False)
     q.add_argument("words", nargs=argparse.REMAINDER, help="for example practice, run or text")
 
     argv = sys.argv[1:] if argv is None else argv
@@ -445,7 +465,7 @@ def main(argv=None):
         if stream and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf8", errors="replace")
     # Without a command it starts, because that is what somebody without a screen wants most of the time.
-    args = p.parse_args(argv if argv and argv[0] in (*sub.choices, "-h", "--help", "--version") else ["run", *argv])
+    args = p.parse_args(argv if argv and argv[0] in (*sub.choices, "-h", "--help", "--version") else ["walk", *argv])
     try:
         return args.work(args) or 0
     except KeyboardInterrupt:
@@ -457,6 +477,6 @@ def main(argv=None):
             return 0
         text = f"The package {e.name} is missing. Please run: sensation setup" if isinstance(e, ModuleNotFoundError) else str(e)
         _note(text)
-        if args.work is run and not (args.quiet or args.json):
+        if args.work is walk and not (args.quiet or args.json):
             _aloud(text, args.rate)
         return 1

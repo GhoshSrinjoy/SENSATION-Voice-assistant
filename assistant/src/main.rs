@@ -1,5 +1,5 @@
 //! The voice assistant of Sensation for the desktop. It controls the computer by voice and describes pictures, offline.
-//! The package starts it with `sensation assistant`.
+//! The package starts it with `sensation desktop`.
 
 mod act;
 mod assistant;
@@ -17,23 +17,23 @@ mod talk;
 mod voice;
 mod words;
 
-const USAGE: &str = "The voice assistant of Sensation. It works offline and understands English.
+const USAGE: &str = "The voice assistant of Sensation for the desktop. It works offline and understands English.
 
-sensation assistant practice             listen and speak, but only say what would be done
-sensation assistant run                  listen, speak and do it
-sensation assistant text                 converse with the keyboard, only say what would be done
-sensation assistant text real            converse with the keyboard and do it
-sensation assistant look <picture>       describe a picture file
-sensation assistant look <picture> read  read the text in it
-sensation assistant look <picture> <question>
-sensation assistant setup                load what is missing
-sensation assistant setup quiet          the same without speech
-sensation assistant setup graphics       use the graphics card for pictures
+sensation desktop practice             listen and speak, but only say what would be done
+sensation desktop run                  listen, speak and do it
+sensation desktop text                 converse with the keyboard, only say what would be done
+sensation desktop text real            converse with the keyboard and do it
+sensation desktop look <picture>       describe a picture file
+sensation desktop look <picture> read  read the text in it
+sensation desktop look <picture> <question>
+sensation desktop setup                load what is missing
+sensation desktop setup quiet          the same without speech
+sensation desktop setup graphics       use the graphics card for pictures
 
 For tests:
-sensation assistant try <wav files>      the whole program with recordings, only say what would be done
-sensation assistant say <speed> <wav file> <text>
-sensation assistant understand           read lines, print the command that each one means";
+sensation desktop try <wav files>      the whole program with recordings, only say what would be done
+sensation desktop say <speed> <wav file> <text>
+sensation desktop understand           read lines, print the command that each one means";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

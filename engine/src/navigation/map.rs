@@ -503,7 +503,7 @@ pub fn import(from: &Path, to: &Path, region: &str, say: &mut dyn FnMut(&str)) -
         && let Ok(osmpbf::BlobDecode::OsmHeader(h)) = b.decode()
         && let Some(t) = h.osmosis_replication_timestamp()
     {
-        date = crate::clock::date(t);
+        date = crate::navigation::clock::date(t);
     }
 
     // First the ways, to know which points matter. Houses are often drawn as outlines; one corner is good enough for them.

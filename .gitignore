@@ -7,7 +7,7 @@ __pycache__/
 .venv/
 .ruff_cache/
 /python/sensation/native.*
-/python/sensation/desktop/
+/python/sensation/assistant/
 /models/
 *.wav
 *.log

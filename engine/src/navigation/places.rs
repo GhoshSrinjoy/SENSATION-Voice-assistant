@@ -1,8 +1,8 @@
 //! Finds a place by its kind, its name or its address, the nearest first. It only looks at the offline map,
 //! so nobody learns where somebody wants to go.
 
-use crate::map::{self, Kind, Line, Map, Spot, Way};
-use crate::router::normal;
+use crate::navigation::map::{self, Kind, Line, Map, Spot, Way};
+use crate::language::router::normal;
 use std::collections::HashMap;
 
 /// Somewhere to go.
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn from_words_to_places() {
-        use crate::map::town::*;
+        use crate::navigation::map::town::*;
         let house = |street: &str, number: &str, x: f32, y: f32| spot(Kind::House, 0, street, number, x, y);
         let mut t = Town::new(
             "find",

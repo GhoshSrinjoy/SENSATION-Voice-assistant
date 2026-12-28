@@ -1,11 +1,11 @@
 //! C ABI. See include/sensation.h for result codes and buffer ownership.
-use crate::guide::{Guide, Look};
-use crate::map::Map;
-use crate::place::{Fix, Receiver};
-use crate::places::Goal;
-use crate::prepare::{Picture, Prepare};
-use crate::scene::{Ahead, Class, Group, Scene, Seen};
-use crate::sight::View;
+use crate::navigation::guide::{Guide, Look};
+use crate::navigation::map::Map;
+use crate::navigation::place::{Fix, Receiver};
+use crate::navigation::places::Goal;
+use crate::vision::prepare::{Picture, Prepare};
+use crate::vision::scene::{Ahead, Class, Group, Scene, Seen};
+use crate::vision::sight::View;
 use crate::{Detection, FrameError, MAX_BOXES, Session, Track};
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -386,7 +386,7 @@ pub unsafe extern "C" fn sensation_guide_go(
         let goal = Goal {
             name: name.into(),
             what: String::new(),
-            at: crate::map::fixed(lat, lon),
+            at: crate::navigation::map::fixed(lat, lon),
             metres: 0.,
             street: street.into(),
             door: flags & 2 != 0,
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn sensation_map_import(
 }
 #[cfg(feature = "import")]
 fn import(from: &str, to: &str, region: &str, say: &mut dyn FnMut(&str)) -> (i32, String) {
-    match crate::map::import(Path::new(from), Path::new(to), region, say) {
+    match crate::navigation::map::import(Path::new(from), Path::new(to), region, say) {
         Ok(t) => (0, t),
         Err(e) => (-7, e),
     }
@@ -546,7 +546,7 @@ pub unsafe extern "C" fn sensation_gpx(
             return -1;
         }
         let bytes = unsafe { slice::from_raw_parts(data, len) };
-        let track = crate::place::gpx(&String::from_utf8_lossy(bytes));
+        let track = crate::navigation::place::gpx(&String::from_utf8_lossy(bytes));
         for (i, fix) in track.iter().take(room).enumerate() {
             unsafe { out.add(i).write(*fix) }
         }

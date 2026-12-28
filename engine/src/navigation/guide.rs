@@ -6,10 +6,10 @@
 //! Satellite positions are off by several metres and maps can be out of date. So this only says what to expect.
 //! It never says that a way is free or that somebody can cross.
 
-use crate::map::{self, Kind, Line, Map, Spot, Tile, Way};
-use crate::place::Fix;
-use crate::places::{self, Goal};
-use crate::route::{self, Trip};
+use crate::navigation::map::{self, Kind, Line, Map, Spot, Tile, Way};
+use crate::navigation::place::Fix;
+use crate::navigation::places::{self, Goal};
+use crate::navigation::route::{self, Trip};
 use std::collections::VecDeque;
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! `sensation setup assistant`: fetches the models once. Afterwards everything works without the internet.
+//! `sensation setup desktop`: fetches the models once. Afterwards everything works without the internet.
 //!
 //! The voice comes first. From then on the setup says out loud what it is doing. Every file is compared with
 //! its published checksum before anything is unpacked. Downloading and unpacking is done by curl and tar,

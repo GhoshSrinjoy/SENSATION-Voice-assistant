@@ -311,7 +311,7 @@ mod tests {
     /// Only asks the check. The system shortens the names of processes to 15 letters.
     #[test]
     fn protected_programs_are_never_ended() {
-        assert!(PROTECTED.iter().chain(&["sensation", "sensation-assis"]).all(|p| may_end(p).is_err()));
+        assert!(PROTECTED.iter().chain(&["sensation", "sensation-deskt"]).all(|p| may_end(p).is_err()));
         assert!(may_end("firefox").is_ok());
     }
 
@@ -328,7 +328,7 @@ mod tests {
         assert_eq!(percent("Volume: 0.45\n"), Some(45));
         assert_eq!(percent("Volume: front-left: 29491 /  45% / -20.81 dB"), Some(45));
         assert_eq!(percent("  Front Left: Playback 40 [62%] [on]"), Some(62));
-        let list = "Sink Input #12\n\tVolume: 100%\n\t\tapplication.process.binary = \"firefox\"\nSink Input #13\n\t\tapplication.process.binary = \"orca\"\nSink Input #14\n\t\tapplication.process.binary = \"sensation-assistant\"\n";
+        let list = "Sink Input #12\n\tVolume: 100%\n\t\tapplication.process.binary = \"firefox\"\nSink Input #13\n\t\tapplication.process.binary = \"orca\"\nSink Input #14\n\t\tapplication.process.binary = \"sensation-desktop\"\n";
         assert_eq!(streams(list), [("12".to_string(), "firefox".to_string())]);
         assert_eq!(key_names("ctrl+shift+f5"), ["ctrl", "shift", "F5"]);
     }

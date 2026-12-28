@@ -1,7 +1,7 @@
 //! Latest-frame semantics for asynchronous camera and offline map workers.
 //! Times are capture timestamps in milliseconds on the same monotonic clock.
 //! This is an offline context interface with no crossing or collision decisions.
-use super::Decision;
+use crate::Decision;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Feature {
     Crossing,

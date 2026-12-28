@@ -6,7 +6,7 @@
 //! is free or that somebody can cross.
 
 use crate::Track;
-use crate::way::{LOW, Past, Way, motion};
+use crate::vision::way::{LOW, Past, Way, motion};
 use std::collections::{HashMap, VecDeque};
 
 /// What a class of the detector means for somebody who walks.
@@ -516,7 +516,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::Detection;
-    use crate::way::tests::{Block, SIZE, post, seen, turned, world};
+    use crate::vision::way::tests::{Block, SIZE, post, seen, turned, world};
 
     fn scene() -> Scene {
         let mut s = Scene::new(65.0, 0.75, 1.4, 0.0).unwrap();

@@ -1,8 +1,8 @@
-# Sources of the data in this package
+# Sources of the data
 
 ## Sentences for the commands
 
-`engine/tools/sentences.tsv` names the source of every sentence in its first column. The two files in `engine/models` were trained on it.
+`training/sentences.tsv` names the source of every sentence in its first column. The two files in `engine/models` were trained on it.
 
 | Source | Sentences | License | Authors |
 |---|---:|---|---|
@@ -13,7 +13,7 @@
 | written | 2,278 | none | Written for this project |
 
 What was changed: every sentence got a label for this program. The German sentences marked `-translated` are machine
-translations that were checked and partly corrected. `engine/tools/walking.txt` holds further patterns that were written for this project.
+translations that were checked and partly corrected. `training/walking.txt` holds further patterns that were written for this project.
 
 ## Test picture
 
@@ -25,10 +25,27 @@ graphics processor finds the same things as the main processor.
 
 These files are not part of this package. `sensation setup` loads them from their publishers.
 
-* Distances: [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Small by Yang and others, trained for metres outdoors, Apache License 2.0. The setup loads the original file with its weights. `python/sensation/distance.onnx` in this package describes the calculation for it and contains none of the weights.
-* Detectors: [D-FINE](https://github.com/Peterande/D-FINE) by Peng and others, Apache License 2.0, converted by the ONNX Community.
-* Questions about pictures: [VisionPsy2-850M](https://huggingface.co/qvac/VisionPsy2-850M-GGUF), Apache License 2.0, run by [llama.cpp](https://github.com/ggml-org/llama.cpp), MIT License.
-* Maps: [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, Open Database License, as files of regions from [Geofabrik](https://download.geofabrik.de).
+| What | From | License |
+|---|---|---|
+| Distances | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Small by Yang and others, trained for metres outdoors | Apache License 2.0 |
+| Names of things | [D-FINE](https://github.com/Peterande/D-FINE) by Peng and others, converted by the ONNX Community | Apache License 2.0 |
+| Questions about pictures | [VisionPsy2-850M](https://huggingface.co/qvac/VisionPsy2-850M-GGUF), run by [llama.cpp](https://github.com/ggml-org/llama.cpp) | Apache License 2.0, MIT License |
+| Maps | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, as files of regions from [Geofabrik](https://download.geofabrik.de) | Open Database License |
+
+The setup loads the original file for the distances with its weights. `python/sensation/distance.onnx` in this package describes the calculation for it and contains none of the weights.
+
+`sensation setup desktop` also loads these for speech:
+
+| What | From | License |
+|---|---|---|
+| Voice | [Kristin](https://brycebeattie.com/files/tts/) by Bryce Beattie for [Piper](https://github.com/rhasspy/piper), made from recordings of [LibriVox](https://librivox.org) that are in the public domain | MIT License |
+| Pronunciations | the word list of [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Apache License 2.0 |
+| Detecting speech | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT License |
+| Wake word | [keyword spotting models](https://github.com/pkufool/keyword-spotting-models), trained with GigaSpeech | Apache License 2.0 |
+| First recognition | the community model of [Kroko ASR](https://huggingface.co/Banafo/Kroko-ASR) for English by Banafo | [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Second recognition | [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+All of them are run by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache License 2.0, which is built into the voice assistant.
 
 ## Recorded walks for the checks
 

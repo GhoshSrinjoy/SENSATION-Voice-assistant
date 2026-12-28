@@ -322,7 +322,7 @@ pub fn typed(real: bool) {
                         println!("{e}");
                     }
                 }
-                Out::Look(_) => println!("For pictures, start: sensation assistant look, and the name of the file."),
+                Out::Look(_) => println!("For pictures, start: sensation desktop look, and the name of the file."),
                 Out::Locate => println!("{}", if Settings::load().internet { locate() } else { "For that I need the internet, and it is switched off in my settings.".into() }),
                 Out::Exit => return,
                 _ => {}
