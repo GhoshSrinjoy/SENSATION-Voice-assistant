@@ -131,6 +131,9 @@ class _Trouble:
     def forget(self):
         self._next, self.told = None, 0
 
+    def hurry(self):
+        self._next = self._next if self.told else 0
+
     def look(self, there, text=""):
         if not there:
             told = self.told
@@ -330,7 +333,7 @@ class Navigator:
         gone = _Trouble(self, 2.5, "", "The camera works again.", 3)
         # A finger on the lens for a moment is nothing. Two seconds are.
         dark = _Trouble(self, 2, "The camera sees nothing. It is dark or covered.", "The camera sees again.", 3)
-        lost = _Trouble(self, 4, NO_GROUND, "I see the ground again.")
+        lost = _Trouble(self, 3, NO_GROUND, "I see the ground again.")
         slow = _Trouble(self, 0, TOO_SLOW, "This computer is fast enough again.")
         late = _Trouble(self, 0, "", "The camera is fast again.")
         much = lambda most, trouble: typical > most * (0.8 if trouble.told else 1)
@@ -348,7 +351,7 @@ class Navigator:
             gone.look(False)
             self._taken, picture = shot
             blind = view(picture).blind
-            self._one(self._taken, picture)
+            said = self._one(self._taken, picture)
             works()
             dark.look(blind)
             # If the camera becomes much slower than it was, for example because the computer is hot, that is said too.
@@ -362,11 +365,14 @@ class Navigator:
             if blind or hopeless:
                 lost.forget()
             elif self.latency[-1] < FRESH:  # otherwise there is no answer because it came too late
-                lost.look(warns and not self._eyes.knows_the_way)
+                nobody_knows = warns and not self._eyes.knows_the_way
+                if nobody_knows and said == 3:  # something has hidden the ground, for example a wall
+                    lost.hurry()
+                lost.look(nobody_knows)
             self._stop.wait(max(0.0, step - (time.monotonic() - begin)))
 
     def _one(self, captured, picture):
-        """One picture: measure, find, follow, and say what is worth it."""
+        """One picture: measure, find, follow, and say what is worth it. Returns the level of the sentence."""
         self._seen = self._eyes(captured, picture)
         now = now_ms()
         self._shot, self._shot_at = picture, time.monotonic()
@@ -375,6 +381,7 @@ class Navigator:
         self.looked += 1
         if say is not None and (say.level > 1 or not self._calm or self._wanted):
             self._emit(Event("camera", say.text, say.level, None if say.degrees is None else round(say.degrees, 1), PATTERNS[say.level]))
+        return say.level if say else 0
 
     def _current(self) -> bool:
         """Is the last picture still what the camera sees?"""

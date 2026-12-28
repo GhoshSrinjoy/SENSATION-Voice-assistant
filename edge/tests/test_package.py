@@ -996,15 +996,26 @@ class Together(unittest.TestCase):
             self.assertEqual((e.kind, e.level, nav.state()["warns"]), ("status", 2, False))
         with self.make() as nav:
             self.measured = numpy.full((126, 168), 1.5)  # a wall, or the sky
-            end = time.monotonic() + 6
-            while time.monotonic() < end and not any("cannot warn you" in e.text for e in self.events):
-                self.pictures.put(picture, now_ms())
-                time.sleep(0.04)
+
+            def look(seconds, until):
+                end = time.monotonic() + seconds
+                while time.monotonic() < end and not any(until in e.text for e in self.events):
+                    self.pictures.put(picture, now_ms())
+                    time.sleep(0.04)
+                return time.monotonic() - end + seconds
+
+            self.assertGreater(look(6, "cannot warn you"), 2.5)
             self.assertEqual(self.wait(lambda e: "do not see the ground" in e.text).level, 2)
             self.measured = street()
             self.pictures.put(picture, now_ms())
             self.wait(lambda e: "see the ground again" in e.text)
             self.assertEqual((nav.state()["warns"], len([e for e in self.events if "ground" in e.text])), (True, 2))
+            # Somebody walks to a wall until it hides the ground. That is said at once, and then why no more warnings come.
+            self.measured = numpy.minimum(street(), 2.5)
+            self.measured[:, :] = 2.5
+            self.events.clear()
+            look(6, "Careful, something ahead!")
+            self.assertLess(look(4, "cannot warn you"), 2.5)
 
 
 def run(*args, text=None):

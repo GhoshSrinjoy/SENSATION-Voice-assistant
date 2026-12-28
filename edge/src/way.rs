@@ -102,6 +102,7 @@ pub struct Way {
     things: Vec<Thing>,
     time: Option<u64>,
     known: bool,
+    hidden: bool,
     /// The step of every point in the way, and its share of the picture for `share`.
     bins: Vec<u8>,
     size: (usize, usize),
@@ -200,7 +201,7 @@ fn motion(samples: &VecDeque<(u64, f32)>) -> Option<(f32, f32, f32)> {
 impl Way {
     /// `street` is what the distances say about a level street one picture height below the horizon, 0 if nobody knows.
     pub fn new(focal: f32, aspect: f32, camera: f32, street: f32) -> Way {
-        Way { focal, aspect, camera, usual: street * aspect / focal, street: None, heights: VecDeque::new(), pasts: vec![], next: 1, things: vec![], time: None, known: false, bins: vec![], size: (0, 0), depth: vec![], scale: f32::NAN }
+        Way { focal, aspect, camera, usual: street * aspect / focal, street: None, heights: VecDeque::new(), pasts: vec![], next: 1, things: vec![], time: None, known: false, hidden: false, bins: vec![], size: (0, 0), depth: vec![], scale: f32::NAN }
     }
 
     pub fn reset(&mut self) {
@@ -210,6 +211,11 @@ impl Way {
     /// When the last picture was taken and whether it showed the street.
     pub fn state(&self) -> (Option<u64>, bool) {
         (self.time, self.known)
+    }
+
+    /// Has something just hidden the street for so long that nobody knows the distances any more?
+    pub fn hidden(&self) -> bool {
+        self.hidden
     }
 
     /// Everything in the way in the last picture, the nearest first.
@@ -267,7 +273,11 @@ impl Way {
             let s = if shown >= SHOWN || last.is_none() { self.heights.push_back((t, s.height())); s } else { last.unwrap() };
             self.street = Some((t, s));
         }
-        self.known = !self.heights.is_empty() && self.street.is_some_and(|s| t - s.0 <= HOLD_MS && self.through(&s.1, across, down) <= THROUGH);
+        // Either the view goes through where the street was, or something is in front of it.
+        let there = !self.heights.is_empty() && self.street.is_some_and(|s| self.through(&s.1, across, down) <= THROUGH);
+        let known = there && self.street.is_some_and(|s| t - s.0 <= HOLD_MS);
+        self.hidden = self.known && there && !known;
+        self.known = known;
         if self.known {
             self.scale = self.camera / median(self.heights.iter().map(|v| v.1));
         }
@@ -448,7 +458,7 @@ pub(crate) mod tests {
         turned(blocks, unit, 0.12)
     }
 
-    fn turned(blocks: &[Block], unit: f32, pitch: f32) -> Vec<f32> {
+    pub(crate) fn turned(blocks: &[Block], unit: f32, pitch: f32) -> Vec<f32> {
         let ((w, h), roll) = (SIZE, 0.04f32);
         let mut out = Vec::with_capacity(w * h);
         for y in 0..h {

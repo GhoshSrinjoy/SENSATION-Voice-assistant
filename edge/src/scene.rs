@@ -101,6 +101,8 @@ const TOUCH: f32 = 1.1;
 /// Something that has just appeared this close is a warning or an early word, before anybody can know its speed.
 const SUDDEN: (f32, f32) = (1.6, 2.5);
 const SUDDEN_MS: u64 = 1500;
+/// Something this near that hides the street is a warning.
+const HIDES: f32 = 3.0;
 /// Older distances say nothing about now.
 const FRESH_MS: u64 = 700;
 /// The number of things without a name instead of a class.
@@ -134,6 +136,8 @@ pub struct Scene {
     things: Vec<(u64, usize)>,
     /// Things in the way that nobody has a name for.
     nameless: Vec<(u64, Seen)>,
+    /// The nearest thing in the way in the last picture, and its number.
+    nearest: Option<(u64, Seen)>,
 }
 
 /// -2 left, -1 slightly left, 0 ahead, 1 slightly right, 2 right.
@@ -200,6 +204,7 @@ impl Scene {
             ahead: NOBODY_KNOWS,
             things: vec![],
             nameless: vec![],
+            nearest: None,
         })
     }
 
@@ -216,6 +221,7 @@ impl Scene {
         self.ahead = NOBODY_KNOWS;
         self.things.clear();
         self.nameless.clear();
+        self.nearest = None;
         self.spoke = None;
         self.wanted = self.wanted.map(|w| (w.0, None, 0));
     }
@@ -267,8 +273,12 @@ impl Scene {
         self.ahead = NOBODY_KNOWS;
         self.things.clear();
         self.nameless.clear();
+        let last = self.nearest.take();
         if measured {
             self.look_ahead(age as f32 * 0.001);
+        } else if let Some((thing, s)) = last.filter(|l| self.way.hidden() && l.1.metres < HIDES) {
+            // Something like a wall or the side of a lorry fills the view. This is the last moment to say it.
+            self.nameless.push((thing, Seen { level: 3, seconds: f32::NAN, ..s }));
         }
         &self.seen
     }
@@ -311,6 +321,10 @@ impl Scene {
                 _ => 0,
             };
             let degrees = ((thing.x - 0.5) / self.focal).atan().to_degrees();
+            if self.nearest.is_none() {
+                let (id, class_id) = owner.map_or((0, NAMELESS), |i| (self.seen[i].id, self.seen[i].class_id));
+                self.nearest = Some((thing.id, Seen { id, class_id, level, degrees, metres: thing.metres, seconds }));
+            }
             if let Some(i) = owner {
                 let (s, first) = (&mut self.seen[i], !self.things.iter().any(|t| t.1 == i));
                 // The box of a tree also covers what stands behind it. The most urgent of them counts, and among equal ones
@@ -461,7 +475,7 @@ impl Scene {
 mod tests {
     use super::*;
     use crate::Detection;
-    use crate::way::tests::{Block, SIZE, post, seen, world};
+    use crate::way::tests::{Block, SIZE, post, seen, turned, world};
 
     fn scene() -> Scene {
         let mut s = Scene::new(65.0, 0.75, 1.4, 0.0).unwrap();
@@ -527,6 +541,39 @@ mod tests {
     fn no_distances_no_warnings() {
         let said = approach(&[0], body, 9.0, 1.4, false);
         assert!(!said.is_empty() && said.iter().all(|w| w.1 == 1), "{said:?}");
+    }
+
+    #[test]
+    fn a_wall_that_hides_the_street_is_a_warning() {
+        // Somebody walks slowly to a wall. When the street is hidden for three seconds, nobody knows the distances any more.
+        for (speed, name) in [(0.4, "something"), (0.6, "something"), (0.8, "something"), (0.6, "car")] {
+            let (mut s, mut said, mut known) = (scene(), vec![], true);
+            for i in 0u64.. {
+                let (t, m) = (1000 + i * 83, 5.0 - speed * i as f32 * 0.083);
+                if m < 0.4 {
+                    break;
+                }
+                let wall = [(-20.0, 20.0), (0.0, 8.0), (m, m + 3.0)];
+                s.depth(t, &turned(&[wall], 2.0, 0.0), SIZE.0, SIZE.1);
+                let car = [track(1, 2, [0.0, 0.0, 1.0, 1.0])];
+                s.update(t, if name == "car" { &car } else { &[] });
+                if s.ahead().known == 0 && known {
+                    assert!(s.seen().iter().all(|x| x.level < 3), "it is not measured any more");
+                }
+                known = s.ahead().known == 1;
+                said.extend(s.say(t, 0).filter(|w| w.level == 3).map(|w| (m, w)));
+            }
+            assert!(!known && said.len() == 1 && said[0].0 > 0.9 && said[0].0 / speed > 1.9, "{speed} m/s: {said:?}");
+            assert_eq!(said[0].1.text, format!("Careful, {name} ahead!"));
+        }
+        // Somebody turns the camera up into the sky. That hides nothing.
+        let mut s = scene();
+        for t in (1000..6000).step_by(100) {
+            let depth = if t < 2000 { world(&[body(2.6)], 2.0) } else { vec![60.0; SIZE.0 * SIZE.1] };
+            s.depth(t, &depth, SIZE.0, SIZE.1);
+            s.update(t, &[]);
+            assert!(t < 2000 || s.ahead().known == 0 && s.say(t, 0).is_none_or(|w| w.level < 3), "at {t}");
+        }
     }
 
     #[test]
