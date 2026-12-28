@@ -92,6 +92,7 @@ Some phones close apps that work in the background, to save battery. Open the se
 ## What was tested and what was not
 
 * The whole first start by voice, by touch and with the gestures of TalkBack, and walks with questions, a locked screen, headphones with a button, no network, no position, no voice and a driver that hangs. All of that on virtual phones with Android 9 and 16.
+* The warnings with recorded walks, as they are and as upright cutouts like the picture of a phone around the neck. [How well and how fast](measurements.md) has the numbers.
 * Every change is built and started automatically on virtual phones with Android 8 and 16.
 * The version for real phones has another processor than a PC. It was only tried on a virtual phone that translates it, and never on such a processor itself.
 * Not tested: any real phone, a real loudspeaker next to a real street, and above all people who depend on it. If you try it, please [tell what happened](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues).

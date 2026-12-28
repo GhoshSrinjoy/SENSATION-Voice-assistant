@@ -61,6 +61,15 @@ impl Look {
         })
     }
 
+    /// What the camera sees along the longer side of its pictures now, in degrees. A phone with several lenses can change them
+    /// on the way. Then everything begins again, because with a wrong angle the street looks like a wall.
+    pub fn sees(&mut self, view_degrees: f32) {
+        if (view_degrees - self.view).abs() > 1.0 && (10.0..=150.0).contains(&view_degrees) {
+            self.view = view_degrees;
+            self.form = (0, 0);
+        }
+    }
+
     /// A new picture and its time in milliseconds. Returns the time to use for the rest of it, or None for a picture that is
     /// older than the last one and is left out. After a much older one everything begins again, because then it is
     /// another clock.
@@ -208,6 +217,43 @@ fn usable(boxes: &[Detection]) -> Vec<Detection> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The distances that a camera 1.4 metres above a level street gives, with a post in it that is 4 metres away.
+    fn street(view: f32, width: usize, height: usize) -> Vec<f32> {
+        let lens = width.max(height) as f32 / 2.0 / (view.to_radians() / 2.0).tan();
+        let of = |i: usize| {
+            let (x, y) = ((i % width) as f32 + 0.5 - width as f32 / 2.0, (i / width) as f32 + 0.5 - height as f32 / 2.0);
+            let (x, y) = (x / lens * 4.0, y / lens * 4.0); // where this ray is after 4 metres
+            let post = x.abs() < 0.25 && y > -0.3 && y < 1.4;
+            if post { 4.0 } else if y > 0.0 { (4.0 * 1.4 / y).min(80.0) } else { 80.0 }
+        };
+        (0..width * height).map(of).collect()
+    }
+
+    #[test]
+    fn another_lens_sees_another_angle() {
+        for (width, height) in [(224, 168), (168, 224)] {
+            let mut look = Look::new(&["person"], true, 65.0, 1.4, 0.0).unwrap();
+            let post = |look: &mut Look, view: f32, t: u64| {
+                let t = look.begin(t, 4 * width, 4 * height).unwrap();
+                assert!(look.distances(t, &street(view, width, height), width, height));
+                look.update(t + 5);
+                look.ahead().unwrap().metres
+            };
+            assert!((post(&mut look, 65.0, 0) - 4.0).abs() < 0.2);
+            look.sees(65.4);
+            assert_eq!(look.form, (4 * width, 4 * height), "nothing begins again because of a rounded number");
+            // The wide lens of the same phone. With the old angle, every post four metres away would be an urgent warning.
+            let wrong = post(&mut look, 104.0, 200);
+            assert!(wrong < 2.0 && look.ahead().unwrap().level == 3, "{wrong}");
+            look.sees(104.0);
+            let right = post(&mut look, 104.0, 400);
+            assert!((right - 4.0).abs() < 0.2, "{right}");
+            look.sees(f32::NAN);
+            look.sees(500.0);
+            assert_eq!(look.view, 104.0, "no lens is like that");
+        }
+    }
 
     #[test]
     fn no_refrigerators_in_a_street() {

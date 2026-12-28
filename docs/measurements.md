@@ -41,6 +41,15 @@ So it helps when only one part is slow, and it does no harm otherwise. Naming th
 | both | 57% | 38% | 40% |
 | only the names | 34% | 22% | 0% |
 
+**Held upright.** A phone around the neck sees a high and narrow picture. So the same recordings were played again as upright cutouts from their middle, with the models of the option standard and the 200 ms that a phone may need for a picture:
+
+| Picture | Said in time | At random moments | Urgent warnings in a minute |
+|---|---:|---:|---:|
+| wide, as it was recorded | 42 of 47 | 21 | 3.7 |
+| upright cutout | 41 of 47 | 25 | 4.9 |
+
+The angle of the camera has to be right for that. In five of these streets there were 3.6 urgent warnings a minute with the right angle, 4.6 with one that was 15% too big, 6.6 with 30% too big, and only 1.6 with 30% too small. The app takes the angle from the lens that has made the picture, because many phones have more than one.
+
 It does not work well indoors, where it warned 25 times in a minute, nor at night with a shaking camera. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
 **Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.

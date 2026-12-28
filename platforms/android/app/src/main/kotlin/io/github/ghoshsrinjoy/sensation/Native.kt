@@ -36,7 +36,9 @@ internal object Native {
     @JvmStatic external fun plan(crossing: ByteArray, distances: String, models: String, log: String, seconds: Float): String
     @JvmStatic external fun eyes(walk: Long, plan: String, names: String, labels: String, distances: String, view: Float)
     @JvmStatic external fun watch(walk: Long, now: Long)
-    @JvmStatic external fun look(walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, captured: Long, now: Long): Int
+    @JvmStatic external fun look(
+        walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, view: Float, captured: Long, now: Long,
+    ): Int
     @JvmStatic external fun blind(walk: Long, problem: String, now: Long)
 
     // The battery, positions, maps and questions.
