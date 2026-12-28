@@ -42,6 +42,7 @@ class StartTest {
 
     @Test
     fun theModelsAreKnown() {
+        Native.runtime()
         val s = Storage(context)
         assertEquals(listOf("small", "nano"), s.detectors.map { it.name })
         assertTrue(s.weights.url.startsWith("https://") && s.weights.sha256.length == 64)
@@ -52,7 +53,8 @@ class StartTest {
 
     @Test
     fun nobodyIsToldHowItIsUsed() {
-        assertEquals("1", Native.run { Os.getenv("ORT_DISABLE_TELEMETRY") })
+        Native.runtime()
+        assertEquals("1", Os.getenv("ORT_DISABLE_TELEMETRY"))
         assertThrows(ClassNotFoundException::class.java) { Class.forName("ai.onnxruntime.TelemetryInitializer") }
     }
 

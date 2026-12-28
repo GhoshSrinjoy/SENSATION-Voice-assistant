@@ -14,6 +14,7 @@ use sensation_engine::navigation::{guide::Guide, place::Fix};
 use sensation_engine::navigator::{Navigator, Order, Part, Settings, Words, warnings};
 use sensation_engine::vision::{detect::STREET, prepare::Picture, things};
 use std::collections::BTreeMap;
+use std::ffi::c_int;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Instant;
@@ -116,6 +117,26 @@ native! {
 native! {
     fn Java_io_github_ghoshsrinjoy_sensation_Native_close(_env, number: jlong) {
         lock(&WALKS).remove(&number);
+        Ok(())
+    }
+}
+
+unsafe extern "C" {
+    fn signal(number: c_int, handler: extern "C" fn(c_int)) -> usize;
+    fn _exit(status: c_int) -> !;
+}
+
+extern "C" fn end(_: c_int) {
+    unsafe { _exit(1) }
+}
+
+native! {
+    /// Without this, Android would put "SENSATION keeps stopping" in front of the first start, where somebody who does not
+    /// see it could only wonder why the buttons are gone. The trial is made for crashes, and the app starts it again.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_crashSilently(_env) {
+        for number in [4, 5, 6, 7, 8, 11] { // SIGILL, SIGTRAP, SIGABRT, SIGBUS, SIGFPE and SIGSEGV
+            unsafe { signal(number, end) };
+        }
         Ok(())
     }
 }

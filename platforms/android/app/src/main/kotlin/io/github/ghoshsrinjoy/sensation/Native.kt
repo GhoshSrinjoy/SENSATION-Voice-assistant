@@ -6,10 +6,20 @@ import java.nio.ByteBuffer
 /** The functions of the engine, see native/src/lib.rs. Times are milliseconds of one clock, and every walk has a number. */
 internal object Native {
     init {
-        Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) // otherwise the runtime wants to tell its makers how it is used
-        System.loadLibrary("onnxruntime")
         System.loadLibrary("sensation")
     }
+
+    /**
+     * Loads the runtime of the models. Only the camera needs it, and the trial is the first who calls this. So the map, the
+     * voice and the questions also work on a phone on which the runtime crashes.
+     */
+    fun runtime() {
+        Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) // otherwise it wants to tell its makers how it is used
+        System.loadLibrary("onnxruntime")
+    }
+
+    /** From now on a crash ends this process without the window in which Android tells about it. For the trial. */
+    @JvmStatic external fun crashSilently()
 
     @JvmStatic external fun open(camera: Boolean, calm: Boolean, noSteps: Boolean): Long
     @JvmStatic external fun close(walk: Long)

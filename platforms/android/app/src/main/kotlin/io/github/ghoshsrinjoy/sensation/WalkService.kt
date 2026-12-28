@@ -159,6 +159,7 @@ class WalkService : LifecycleService() {
         val detector = storage.detectors.firstOrNull { it.name == name }
         try {
             val file = detector?.let { File(storage.folder, it.file.to).path }.orEmpty()
+            Native.runtime()
             Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: 67f)
             broken = ""
             looked = SystemClock.elapsedRealtime()

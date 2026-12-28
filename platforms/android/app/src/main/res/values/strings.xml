@@ -73,7 +73,7 @@
     <string name="loading_models">I load what the camera needs</string>
     <string name="loading_map">I load the map of %1$s</string>
     <string name="making_map">Now I make the map from it. That takes less than a minute.</string>
-    <string name="measuring">Now I measure how fast this phone is. That takes about a minute.</string>
+    <string name="measuring">Now I measure how fast this phone is. That takes one to three minutes.</string>
     <string name="waits">There is no connection to the network now. I wait for it.</string>
     <string name="percent">%1$s: %2$d percent.</string>
     <string name="failed">Something went wrong.</string>

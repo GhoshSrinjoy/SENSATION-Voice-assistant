@@ -30,9 +30,11 @@ class TrialService : Service() {
         try {
             val s = Storage(this)
             thread(isDaemon = true) { watch(s.log) }
+            Native.crashSilently()
+            Native.runtime()
             val models = s.detectors.joinToString("\n") { d -> "${d.name}\t${d.labels}\t${s.folder}/${d.file.to}\t${d.sizes.joinToString(" ")}" }
             answer.putString("plan", Native.plan(s.crossing(), s.distances.path, models, s.log.path, 0.7f))
-        } catch (e: Exception) {
+        } catch (e: Throwable) { // also if a library does not fit to this phone
             answer.putString("problem", e.message ?: e.toString())
         }
         runCatching { to.send(Message.obtain().apply { data = answer }) }
@@ -62,7 +64,10 @@ class TrialService : Service() {
 class Trial(private val context: Context, private val done: (plan: String?, problem: String?) -> Unit) : ServiceConnection {
     private val main = Handler(Looper.getMainLooper())
     private var service: Messenger? = null
+    private val log = Storage(context).log
     private var starts = 0
+    private var written = -1L
+    private var vain = 0
     private var over = false
 
     fun start() {
@@ -85,7 +90,10 @@ class Trial(private val context: Context, private val done: (plan: String?, prob
     override fun onServiceDisconnected(name: ComponentName) {
         if (over) return
         context.unbindService(this)
-        if (starts < 12) main.postDelayed(::start, 300) else end(null, "The models stop on this phone again and again.")
+        // Every start leaves out what has stopped the one before. Without a new line in the log it did not get that far.
+        vain = if (log.length() == written) vain + 1 else 0
+        written = log.length()
+        if (vain < 2 && starts < 12) main.postDelayed(::start, 300) else end(null, "The models stop on this phone again and again.")
     }
 
     private fun end(plan: String?, problem: String?) {

@@ -18,6 +18,7 @@ class EngineTest {
     fun walks() {
         val walks = files.listFiles { f -> f.extension == "rgba" }.orEmpty()
         assumeTrue(walks.isNotEmpty())
+        Native.runtime()
         for (file in walks) {
             val (width, height) = file.nameWithoutExtension.substringAfter('-').split('x').map(String::toInt)
             val walk = Native.open(true, false, false)
