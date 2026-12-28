@@ -1,0 +1,21 @@
+[package]
+name = "sensation-android"
+version = "2.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "The engine of SENSATION for the Android app"
+repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+publish = false
+
+[lib]
+name = "sensation"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.22"
+sensation-engine = { path = "../../../engine", features = ["import", "models"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

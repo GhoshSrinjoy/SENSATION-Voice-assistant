@@ -25,6 +25,8 @@ pub mod vision {
     pub mod ways;
 }
 pub mod navigator;
+#[cfg(feature = "models")]
+pub mod models;
 /// What somebody wants, in English or German.
 pub mod language {
     pub(crate) mod router;

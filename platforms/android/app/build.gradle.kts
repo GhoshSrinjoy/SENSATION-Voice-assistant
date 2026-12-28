@@ -1,0 +1,81 @@
+plugins {
+    id("com.android.application")
+}
+
+/** The names of a processor: for Android, for Rust. */
+val processors = mapOf("arm64-v8a" to "aarch64-linux-android", "x86_64" to "x86_64-linux-android")
+
+/** All of them, or the ones of -Pabi=x86_64, which is faster for a test on one device. */
+val abis = (findProperty("abi") as String?)?.split(",") ?: processors.keys.toList()
+
+android {
+    namespace = "io.github.ghoshsrinjoy.sensation"
+    compileSdk = 36
+    ndkVersion = "29.0.14206865"
+    defaultConfig {
+        applicationId = "io.github.ghoshsrinjoy.sensation"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = "2.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += abis }
+    }
+    packaging.jniLibs {
+        // The engine opens the runtime itself and does not need its bridge for Java.
+        excludes += "**/libonnxruntime4j_jni.so"
+    }
+}
+
+/** Builds the engine with cargo, one library for every processor. */
+abstract class Engine : DefaultTask() {
+    @get:Input abstract val targets: MapProperty<String, String>
+    @get:Input abstract val ndk: Property<String>
+    @get:Input abstract val lowest: Property<Int>
+    @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: ConfigurableFileCollection
+    @get:Internal abstract val crate: DirectoryProperty
+    @get:Internal abstract val work: DirectoryProperty
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+    @get:Inject abstract val run: ExecOperations
+
+    @TaskAction
+    fun build() {
+        val system = System.getProperty("os.name").lowercase()
+        val host = if ("windows" in system) "windows-x86_64" else if ("mac" in system) "darwin-x86_64" else "linux-x86_64"
+        val tools = File(ndk.get(), "toolchains/llvm/prebuilt/$host/bin")
+        val end = if ("windows" in system) ".exe" else ""
+        for ((abi, target) in targets.get()) {
+            val low = target.replace('-', '_')
+            run.exec {
+                workingDir = crate.get().asFile
+                environment("CARGO_TARGET_DIR", work.get().asFile.path)
+                environment("CARGO_TARGET_${low.uppercase()}_LINKER", File(tools, "clang$end").path)
+                environment("CARGO_TARGET_${low.uppercase()}_RUSTFLAGS", "-C link-arg=--target=$target${lowest.get()}")
+                environment("CC_$low", File(tools, "clang$end").path)
+                environment("CFLAGS_$low", "--target=$target${lowest.get()}")
+                environment("AR_$low", File(tools, "llvm-ar$end").path)
+                commandLine("cargo", "build", "--release", "--locked", "--target", target)
+            }
+            val library = work.file("$target/release/libsensation.so").get().asFile
+            library.copyTo(libraries.file("$abi/libsensation.so").get().asFile, overwrite = true)
+        }
+    }
+}
+
+val repo = rootDir.parentFile.parentFile
+val engine = tasks.register<Engine>("engine") {
+    targets = processors.filterKeys { it in abis }
+    ndk = androidComponents.sdkComponents.ndkDirectory.map { it.asFile.path }
+    lowest = 26
+    crate = File(rootDir, "native")
+    work = layout.buildDirectory.dir("cargo")
+    sources.from(fileTree(File(rootDir, "native")) { exclude("target/**") }, fileTree(File(repo, "engine")) { exclude("target/**") })
+}
+
+androidComponents.onVariants { it.sources.jniLibs?.addGeneratedSourceDirectory(engine, Engine::libraries) }
+
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}

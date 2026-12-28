@@ -11,3 +11,9 @@ __pycache__/
 /models/
 *.wav
 *.log
+/platforms/android/.gradle/
+/platforms/android/.kotlin/
+/platforms/android/build/
+/platforms/android/app/build/
+/platforms/android/native/target/
+/platforms/android/local.properties
