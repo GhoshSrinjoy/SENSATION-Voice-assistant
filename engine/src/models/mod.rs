@@ -77,7 +77,14 @@ pub struct Runtime(ort::environment::Environment);
 
 impl Runtime {
     /// `library` is the file of ONNX Runtime 1.17 or newer, or only its name if the system knows where it is.
+    ///
+    /// On most systems it sends its makers how it is used, unless `ORT_DISABLE_TELEMETRY` is set before it starts. So this
+    /// sets it. A program with other threads that use the environment sets it itself, before it starts them.
     pub fn open(library: impl AsRef<Path>) -> Answer<Runtime> {
+        const QUIET: &str = "ORT_DISABLE_TELEMETRY";
+        if std::env::var_os(QUIET).is_none() {
+            unsafe { std::env::set_var(QUIET, "1") };
+        }
         Ok(Runtime(ort::init_from(library).map_err(words)?.with_telemetry(false).build().map_err(words)?))
     }
 

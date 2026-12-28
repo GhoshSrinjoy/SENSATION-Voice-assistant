@@ -1,10 +1,12 @@
 package io.github.ghoshsrinjoy.sensation
 
+import android.system.Os
 import java.nio.ByteBuffer
 
 /** The functions of the engine, see native/src/lib.rs. Times are milliseconds of one clock, and every walk has a number. */
 internal object Native {
     init {
+        Os.setenv("ORT_DISABLE_TELEMETRY", "1", true) // otherwise the runtime wants to tell its makers how it is used
         System.loadLibrary("onnxruntime")
         System.loadLibrary("sensation")
     }
@@ -27,7 +29,8 @@ internal object Native {
     @JvmStatic external fun look(walk: Long, pixels: ByteBuffer, width: Int, height: Int, stride: Int, captured: Long, now: Long): Int
     @JvmStatic external fun blind(walk: Long, problem: String, now: Long)
 
-    // Positions, maps and questions.
+    // The battery, positions, maps and questions.
+    @JvmStatic external fun battery(walk: Long, percent: Int, charging: Boolean, now: Long)
     @JvmStatic external fun map(walk: Long, file: String)
     @JvmStatic external fun received(
         walk: Long, there: Boolean, lat: Double, lon: Double, accuracy: Float, time: Double, problem: String, now: Long,

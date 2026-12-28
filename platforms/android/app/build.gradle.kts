@@ -21,10 +21,6 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
-    packaging.jniLibs {
-        // The engine opens the runtime itself and does not need its bridge for Java.
-        excludes += "**/libonnxruntime4j_jni.so"
-    }
 }
 
 /** Builds the engine with cargo, one library for every processor. */
@@ -85,13 +81,33 @@ val shared = tasks.register<Shared>("shared") {
     files.from(listOf("models.json", "distance.onnx", "crossing.bin").map { File(repo, "python/sensation/$it") })
 }
 
+/** Takes only the library out of the package of the runtime. Its classes for Java send its makers how it is used. */
+abstract class Runtime : DefaultTask() {
+    @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY) abstract val packages: ConfigurableFileCollection
+    @get:OutputDirectory abstract val libraries: DirectoryProperty
+    @get:Inject abstract val files: FileSystemOperations
+    @get:Inject abstract val archives: ArchiveOperations
+
+    @TaskAction
+    fun take() = files.sync {
+        from(packages.map(archives::zipTree)) { include("jni/*/libonnxruntime.so") }
+        eachFile { path = path.removePrefix("jni/") }
+        includeEmptyDirs = false
+        into(libraries)
+    }
+}
+
+val models = configurations.create("models") { isCanBeConsumed = false }
+val runtime = tasks.register<Runtime>("runtime") { packages.from(models) }
+
 androidComponents.onVariants {
     it.sources.jniLibs?.addGeneratedSourceDirectory(engine, Engine::libraries)
+    it.sources.jniLibs?.addGeneratedSourceDirectory(runtime, Runtime::libraries)
     it.sources.assets?.addGeneratedSourceDirectory(shared, Shared::assets)
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    models("com.microsoft.onnxruntime:onnxruntime-android:1.32.0@aar")
     implementation("androidx.camera:camera-camera2:1.7.0")
     implementation("androidx.camera:camera-lifecycle:1.7.0")
     implementation("androidx.lifecycle:lifecycle-service:2.11.1")
