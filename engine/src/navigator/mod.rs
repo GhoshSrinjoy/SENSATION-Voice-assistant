@@ -318,14 +318,14 @@ impl Navigator {
             if e.kind != Kind::Status {
                 self.has_said(&e, now);
             }
-            self.voice.say(&e, true, now);
+            self.voice.say(&e.text, e.level, true, e.kind == Kind::Map, now);
         }
         self.publish(e);
     }
 
     /// For what must not get lost: false if something as important is being said right now. Then it has to be tried again.
-    fn tell(&mut self, e: Event, now: u64) -> bool {
-        if !self.voice.say(&e, false, now) {
+    fn tell(&mut self, e: Event, once: bool, now: u64) -> bool {
+        if !self.voice.say(&e.text, e.level, false, once, now) {
             return false;
         }
         self.has_said(&e, now);
@@ -353,7 +353,7 @@ impl Navigator {
             self.low = u32::MAX;
         } else if let Some(mark) = [5, 10, 20].into_iter().find(|m| percent <= *m).filter(|m| *m < self.low) {
             let end = if mark < 20 { " When it is empty, nothing warns you any more." } else { "" };
-            if self.tell(Event::new(Kind::Problem, format!("The battery has {percent} percent left.{end}"), 2), now) {
+            if self.tell(Event::new(Kind::Problem, format!("The battery has {percent} percent left.{end}"), 2), true, now) {
                 self.low = mark;
             }
         }
@@ -457,7 +457,7 @@ impl Navigator {
     /// Belongs before every wait for a picture: somebody has to know that this camera only names things.
     pub fn watch(&mut self, now: u64) {
         if !self.told {
-            self.told = self.tell(Event::new(Kind::Status, self.set.words.no_warnings, 2), now);
+            self.told = self.tell(Event::new(Kind::Status, self.set.words.no_warnings, 2), true, now);
         }
     }
 
@@ -623,7 +623,7 @@ mod tests {
         let mut nav = navigator(true, false);
         assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
         nav.speaks(Some(false));
-        nav.voice.say(&Event::new(Kind::Camera, "Careful, person ahead!", 3), true, 0);
+        nav.voice.say("Careful, person ahead!", 3, true, false, 0);
         nav.no_picture("", 100);
         nav.no_picture("", 2500);
         nav.no_picture("", 2700);

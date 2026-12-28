@@ -2,7 +2,6 @@
 //! any more, because it is not true any more. After a warning, an answer and important news go on where they were cut off,
 //! like somebody who was interrupted. Next to a busy street a long sentence would never come to its end otherwise.
 
-use super::{Event, Kind};
 use std::collections::VecDeque;
 
 /// What the voice of the device has to do now.
@@ -39,8 +38,6 @@ struct Sentence {
     level: u32,
     /// When it was new. After a warning that is some time ago.
     time: u64,
-    /// Is it said only once, for example steps on the way? Then it goes on after a warning. What the camera sees comes again
-    /// by itself, with a new distance.
     once: bool,
 }
 
@@ -120,11 +117,14 @@ impl Voice {
 
     /// Speaks now, or as soon as the current sentence is over. False if something more important is waiting already.
     /// Without `wait` it is also false if something as important is being spoken. Whoever has to be heard tries it again.
-    pub fn say(&mut self, e: &Event, wait: bool, now: u64) -> bool {
+    ///
+    /// What is said only `once`, such as steps on the way, goes on after a warning. Everything else comes again by itself while
+    /// it is true: what the camera sees with a new distance, and a problem after some time.
+    pub fn say(&mut self, text: &str, level: u32, wait: bool, once: bool, now: u64) -> bool {
         let speaks = self.speaks(now);
-        let sentence = Sentence { text: e.text.clone(), level: e.level, time: now, once: e.kind != Kind::Camera };
+        let sentence = Sentence { text: text.into(), level, time: now, once };
         // Between two parts of an answer there is a moment of silence, and that is not for news.
-        if e.level > if speaks { self.level } else { u32::from(self.answers(now)) } {
+        if level > if speaks { self.level } else { u32::from(self.answers(now)) } {
             if speaks {
                 self.orders.push_back(Order::Stop);
                 self.cut(now);
@@ -132,7 +132,7 @@ impl Voice {
                 self.heard(now);
             }
             self.start(sentence, now);
-        } else if wait && self.waiting.as_ref().is_none_or(|w| e.level >= w.level) {
+        } else if wait && self.waiting.as_ref().is_none_or(|w| level >= w.level) {
             self.waiting = Some(sentence);
         } else {
             return false;
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
 
     fn say(v: &mut Voice, text: &str, level: u32, wait: bool, now: u64) -> bool {
-        v.say(&Event::new(if level == 3 { Kind::Camera } else { Kind::Map }, text, level), wait, now)
+        v.say(text, level, wait, true, now)
     }
 
     #[test]
@@ -361,8 +361,7 @@ mod tests {
         assert_eq!(next(&mut v, 7200), Some(Order::Say("Careful, person ahead!".into())), "that is not true any more");
         assert!(say(&mut v, "Bakery on the left.", 1, true, 9000) && say(&mut v, "Careful, person ahead!", 3, true, 9500));
         assert_eq!((next(&mut v, 11_000), v.waits()), (Some(Order::Say("Careful, person ahead!".into())), false), "nobody needs this one");
-        let seen = Event::new(Kind::Camera, "Something ahead, about 5 meters.", 2);
-        assert!(v.say(&seen, true, 20_000) && say(&mut v, "Careful, person ahead!", 3, true, 20_700));
+        assert!(v.say("Something ahead, about 5 meters.", 2, true, false, 20_000) && say(&mut v, "Careful, person ahead!", 3, true, 20_700));
         assert!(!v.waits(), "the camera says that again, with a new distance");
     }
 

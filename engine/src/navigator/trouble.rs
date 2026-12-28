@@ -78,7 +78,7 @@ impl Navigator {
         }
         let next = *t.next.get_or_insert(now + t.after);
         let e = Event::new(Kind::Problem, if text.is_empty() { t.text } else { text }, t.level);
-        if now >= next && self.tell(e, now) {
+        if now >= next && self.tell(e, false, now) {
             let t = &mut self.troubles[which as usize];
             t.told += 1;
             t.next = Some(now + (15_000 << t.told.min(12)));
