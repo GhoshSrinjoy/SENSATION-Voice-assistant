@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 description = "The engine of SENSATION for the Android app"
 repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+license = "MIT"
 publish = false
 
 [lib]
