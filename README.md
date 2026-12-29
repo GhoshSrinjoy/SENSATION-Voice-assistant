@@ -16,33 +16,33 @@ SENSATION helps blind people to find their way on foot and to use a computer. It
   <a href="https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant#on-a-computer"><img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/computer.png" width="340" alt="Set up a computer with Windows, Linux or macOS"></a>
 </p>
 
-<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Bench ahead, about 5 meters. Careful, bench slightly right! Careful, something ahead! The last one is the wall of the house.">
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/walk.webp" width="854" alt="Six seconds of a recorded walk towards two benches in front of a house. Benches, flower pots and an air conditioner are marked with their distances. The program says: Bench slightly right, about 5 meters. Careful, bench slightly right! Careful, bench ahead!">
 
 <sub>The boxes, distances and sentences are what the program measured and said at that moment. Video: [Walking in Bramwell, West Virginia](https://commons.wikimedia.org/wiki/File:Walking_in_Bramwell,_West_Virginia-CGdK9mVUfQw.webm) by James East, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), shortened and drawn on.</sub>
 
 * **On foot** it knows from GPS and an offline map where you are, and it guides you to a place. With a camera it measures how far away things are and warns when something is in the way. Ask it in English or German.
 * **At a computer** it listens and speaks, reads text aloud, describes pictures, sets alarms and controls the computer. This part understands English.
 
-> **It cannot know whether a way is free or whether you can cross a street, and it never says so.** Speech recognition and the models can be wrong. The warnings of the camera were only checked with recorded walks, not yet on a real phone or by somebody who depends on them. Keep using your cane, your dog and your ears.
+> **It cannot know whether a way is free or whether you can cross a street, and it never says so.** Speech recognition and the models can be wrong. The warnings of the camera were only checked with recorded walks and measured pictures, not yet on the street by somebody who depends on them. Keep using your cane, your dog and your ears.
 
 ## Install and start
 
 ### On a phone
 
-**[Download the app](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk)** with your phone and open the file. It has 44 MB. The phone asks once whether your browser may install apps, because this one is in no store yet. [Here is every step](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md#get-the-app).
+**[Download the app](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/releases/latest/download/SENSATION.apk)** with your phone and open the file. It has 60 MB. The phone asks once whether your browser may install apps, because this one is in no store yet. [Here is every step](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md#get-the-app).
 
-The app needs no computer and no commands. Every page of the first start is spoken. You answer with your voice or with big buttons at the bottom of the screen, and TalkBack works as well.
+The app needs no computer, no commands and no look at the screen. Every page of the first start is spoken. You answer with the volume buttons, with your voice or with big buttons at the bottom of the screen, and TalkBack works as well.
 
-<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/app.png" width="854" alt="Three pages of the app. The first one says: Welcome to SENSATION. I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone. I make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog. Its button is Continue. The second one says: The map. You are in Berlin, Germany. I load a file with 100 megabytes and make a map of everything within 15 kilometers around you. After that the map needs no network. Its buttons are Load this map, and Without a map for now. The third one belongs to a walk and says: I am with you. Careful, person slightly left! The camera can warn you now. I know your position. Its buttons are Ask me something, and Stop.">
+<img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/app.png" width="854" alt="Three pages of the app. The first one says: Welcome to SENSATION. I can warn you about things in your way, tell you where you are, and lead you to a place. For that I use the camera, the position and the voice of this phone. What the camera sees never leaves this phone. I make mistakes. I cannot tell whether a street is free, and I do not replace your cane or your guide dog. You do not need the screen. Press the lower volume button for the next choice, and the upper one for the choice before. Hold one of them for a second to choose. Its button is Continue. The second one says: The map. You are in Berlin, Germany. I load a file with 100 megabytes and make a map of everything within 15 kilometers around you. After that the map needs no network. Its buttons are Load this map, and Without a map for now. The third one belongs to a walk and says: I am with you. Careful, person ahead! The camera can warn you now. I know your position. Its buttons are Ask me something, and Stop.">
 
-1. It looks at the processor and the memory, recommends what fits this phone, and says how much it has to load: 141 MB for the camera.
+1. It looks at the processor and the memory, recommends what fits this phone, and says how much it has to load: 42 MB for the camera.
 2. It explains the microphone, the camera, the position and the notification before Android asks for them. You can go on without any of them.
 3. It finds the map for the place where you are, loads everything, and measures how fast this phone really is. If warnings will come too late, it says so.
-4. Hang the phone around your neck, start, and lock the screen. Ask it something at any time with the button of your headphones.
+4. Hang the phone around your neck, start, and lock the screen. Ask it something at any time: hold a volume button, or press the button of your headphones.
 
 It speaks with the voice of your phone and understands you with the speech recognition of your phone, whoever has made them. If that needs a network, it tells you before you allow the microphone.
 
-The app is new. It was tried on virtual phones and not yet on a real one. [On your phone](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md) tells how to walk with it and what was tested.
+The app is new, and most of it was only tried on virtual phones. [On your phone](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/phone.md) tells how to walk with it and what was tested.
 
 ### On a computer
 
@@ -64,9 +64,9 @@ There is one package and one command. The first start does the rest:
 | Option | What it can do | Loads about |
 |---|---|---:|
 | core | walking guide with offline maps, commands in English and German, no camera | nothing |
-| edge | for small computers that you carry: also warns about what is in the way, and names people, vehicles and common obstacles | 290 MB |
-| standard | a better model that knows 365 kinds of things | 510 MB |
-| full | the best model, reads text and answers questions about a picture | 1.2 GB |
+| edge | for small computers that you carry: also warns about what is in the way, and names people, vehicles and common obstacles | 190 MB |
+| standard | a better model that knows 365 kinds of things | 420 MB |
+| full | the best model, reads text and answers questions about a picture | 1.1 GB |
 | desktop | an extra for each of them: the voice assistant that controls a computer | 810 MB |
 
 <img src="https://raw.githubusercontent.com/GhoshSrinjoy/SENSATION-Voice-assistant/main/docs/images/check.png" width="854" alt="Output of sensation check. It names the processor, the graphics and the system. Then it explains the options core, edge, standard and full and the extra desktop, and how much each one loads. At the end it recommends the option full for this computer and says why.">
@@ -100,23 +100,25 @@ It speaks and writes one plain sentence after the other, and the most urgent one
 ```
 Ready. Type a question, or help. Type quit to end.
 Traffic light ahead, about 15 meters.
+Person slightly left, about 2 meters.
 Now on Bahnhofsplatz.
-2 traffic lights slightly right, about 15 meters.
+4 traffic lights slightly right, about 4 meters.
 > Wo bin ich?
-Bahnhofsplatz, near number 15. The position can be wrong by 10 meters.
+Bahnhofsplatz, near number 15, in Bahnhofsvorstadt, Mitte, Bremen. The position can be wrong by 10 meters.
 > Where is the nearest bus stop?
 Bus stop Hauptbahnhof K, 65 meters to the southeast. Then bus stop Hauptbahnhof, 70 meters to the south. Then bus stop Hauptbahnhof J, 70 meters to the southeast. To go to the first one, say: take me there.
-Careful, bicycle ahead!
-Person ahead, about 4 meters.
 Careful, person ahead!
 > Take me there
 The way to bus stop Hauptbahnhof K: 85 meters, about 1 minute. First 40 meters along a path, then the way bends to the left.
-Careful, something ahead!
+Careful, person slightly left!
 Careful, person ahead!
 Careful, person ahead!
+I have no position. The map is silent until I have one.
+Careful, person ahead!
+I have a position again.
+Careful, person slightly left!
 > What is in front of me?
-2 people slightly left, about 3 meters. Person on the left, about 3 meters. Lamp on the right, about 6 meters. 4 people ahead, about 7 meters. Bus slightly left, about 10 meters.
-Careful, person ahead!
+Person on the left, about 1.5 meters. Cabinet on the right, about 2.5 meters. 3 people slightly left, about 2.5 meters. 3 people ahead, about 6 meters. Bus on the left, about 6 meters. Street light on the left, about 15 meters.
 In 30 meters: on the right 27 steps up, with handrail.
 ```
 
@@ -170,7 +172,7 @@ flowchart LR
 * **The map** is a file on your computer. Positions, pictures and questions stay there.
 * **Every computer is different.** The setup tries the graphics processor and the main processor, compares their results and keeps the fastest one that is right. If that one gets slow or fails on the way, the other one goes on. A device that is too slow for everything keeps the warnings and leaves out the names of things.
 
-On recorded walks that it had never seen, it announced 14 of 18 things in time that came closer than 2.5 meters in the way. What is lower than about 25 centimeters, such as a kerb or a hole, gives no warning at all, and a fast car is announced less than a second before. [How well and how fast](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md) has all numbers, how they were measured, and what does not work well.
+In flats that a laser scanner has measured as well, the distance to the nearest thing in the way was usually wrong by 14 centimeters. On recorded walks it announced 44 of 47 things in time that came closer than 2.5 meters in the way. What is lower than about 25 centimeters, such as a kerb or a hole, gives no warning at all, and a fast car is announced less than a second before. [How well and how fast](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md) has all numbers, how they were measured, and what does not work well.
 
 ## What is where
 
@@ -180,7 +182,7 @@ On recorded walks that it had never seen, it announced 14 of 18 things in time t
 | [engine](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/engine) | the shared engine in Rust: navigation, vision, language, and the navigator that decides what to say. It needs no Python and has a C interface |
 | [platforms/android](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/platforms/android) | the app for Android, in Kotlin around the same engine |
 | [assistant](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/assistant) | the voice assistant for the desktop, in Rust |
-| [training](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/training) | the sentences and the program that trains the language part |
+| [training](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/training) | the sentences and the programs that train the language part and the model for distances |
 | [tests](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/tests) | the tests of the whole package |
 | [docs](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/tree/main/docs) | everything that is too long for this page |
 
@@ -205,10 +207,10 @@ cd platforms/android
 ./gradlew :app:installDebug
 ```
 
-What was built somewhere else can be packed as well: set `SENSATION_LIBRARY` to the path of the engine, `SENSATION_DESKTOP` to the path of the voice assistant, and `SENSATION_PLATFORM` to the name of the system, for example `manylinux_2_28_aarch64`. `training/train.py` trains the two command models again. It needs NumPy and PyTorch and takes half a minute. The sources of all sentences, of the test picture and of everything that the setup loads are in [NOTICE.md](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md).
+What was built somewhere else can be packed as well: set `SENSATION_LIBRARY` to the path of the engine, `SENSATION_DESKTOP` to the path of the voice assistant, and `SENSATION_PLATFORM` to the name of the system, for example `manylinux_2_28_aarch64`. `training/train.py` trains the two command models again. It needs NumPy and PyTorch and takes half a minute. `training/distance.py` trains the model for distances. That takes a fast graphics card, 204,000 photographs and a night. The sources of all sentences, of the test picture and of everything that the setup loads are in [NOTICE.md](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md).
 
 ## Next steps
 
-1. Try the app on real phones, and put it into a store, so that it installs and updates with one touch. Then the same for the iPhone, with the same engine.
+1. Try the app on more real phones, and put it into a store, so that it installs and updates with one touch. Then the same for the iPhone. The engine is ready for its laser scanner: with real pictures of one, it is usually wrong by 1 centimeter.
 2. Record walks with the consent of everybody involved, together with blind people and mobility trainers, and check which warnings come, how early they come and which are wrong.
 3. Learn from such recordings what stays invisible today: kerbs, open doors, branches at head height and other things without a name in the public models.
