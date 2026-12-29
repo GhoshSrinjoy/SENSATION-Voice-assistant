@@ -1317,7 +1317,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "sensation-desktop"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -1333,7 +1333,7 @@ dependencies = [
 
 [[package]]
 name = "sensation-engine"
-version = "2.1.0"
+version = "2.2.0"
 
 [[package]]
 name = "serde"

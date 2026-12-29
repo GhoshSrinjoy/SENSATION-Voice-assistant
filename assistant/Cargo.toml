@@ -1,6 +1,6 @@
 [package]
 name = "sensation-desktop"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 rust-version = "1.94"
 description = "Voice assistant of SENSATION for the desktop: controls a computer and describes pictures, offline"

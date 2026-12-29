@@ -12,7 +12,7 @@ from .navigator import Event, Navigator
 from .scene import Ahead, Say, Scene, Seen, Thing, View, thing, view
 from .walk import Fix, Guide, News, Place, Receiver, Recording, import_map, positions, read_gpx
 
-__version__ = "2.1.0"
+__version__ = "2.2.0"
 __all__ = [
     "Ahead",
     "Event",
