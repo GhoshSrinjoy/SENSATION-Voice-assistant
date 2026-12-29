@@ -174,7 +174,7 @@ class MainActivity : Activity() {
                 storage.camera = granted(Manifest.permission.CAMERA)
                 next()
             }
-            Step.PLACE -> position(R.string.place_text)
+            Step.PLACE -> position()
             Step.NOTE -> permission(R.string.note, getString(R.string.note_text), Manifest.permission.POST_NOTIFICATIONS)
             Step.MAP -> map()
             Step.LOADING -> loading()
@@ -317,8 +317,11 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun position(text: Int, then: () -> Unit = ::next) =
-        permission(R.string.place, getString(text), Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, then = then)
+    /** Since version 12, Android also asks how exact the position shall be. */
+    private val wherefore get() = getString(R.string.place_text) + if (Build.VERSION.SDK_INT >= 31) " " + getString(R.string.place_precise) else ""
+
+    private fun position(text: String = wherefore, then: () -> Unit = ::next) =
+        permission(R.string.place, text, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, then = then)
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
         val given = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
@@ -334,7 +337,7 @@ class MainActivity : Activity() {
                 },
             ))
         } else if (!given && granted(Manifest.permission.ACCESS_COARSE_LOCATION) && names[0] == Manifest.permission.ACCESS_FINE_LOCATION) {
-            position(R.string.place_rough, then)
+            position(getString(R.string.place_rough), then)
         } else {
             then()
         }
@@ -342,7 +345,7 @@ class MainActivity : Activity() {
 
     /** Looks for the map of the place where the phone is now. */
     private fun map() {
-        if (!Place.allowed(this)) return position(R.string.place_text) { if (Place.allowed(this)) map() else show(Step.HOME) }
+        if (!Place.allowed(this)) return position { if (Place.allowed(this)) map() else show(Step.HOME) }
         val later = Choice(getString(R.string.no_map), getString(R.string.no_map_words)) { if (storage.ready) show(Step.HOME) else next() }
         val again = Choice(getString(R.string.retry), getString(R.string.retry_words)) { map() }
         val here = Place(this, rough = true, found = ::region)

@@ -64,7 +64,8 @@
     <string name="camera">The camera</string>
     <string name="camera_text">It looks for things in your way. Its pictures are never kept, and they never leave this phone.</string>
     <string name="place">Your position</string>
-    <string name="place_text">With it I can tell you where you are and lead you to a place. The next question comes from your phone. Please choose the precise position there. It never leaves this phone.</string>
+    <string name="place_text">With it I can tell you where you are and lead you to a place. It never leaves this phone. The next question comes from your phone.</string>
+    <string name="place_precise">Please choose the precise position there.</string>
     <string name="place_rough">You have allowed only an approximate position. That can be wrong by some kilometers, so I cannot lead you with it. Please allow the precise one.</string>
     <string name="note">A notification</string>
     <string name="note_text">While I am with you, your phone shows a notification. There you can ask me something or end the walk, also when the screen is locked.</string>
