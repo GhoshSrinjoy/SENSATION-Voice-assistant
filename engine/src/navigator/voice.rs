@@ -124,6 +124,14 @@ impl Voice {
     /// it is true: what the camera sees with a new distance, and a problem after some time.
     pub fn say(&mut self, text: &str, level: u32, wait: bool, once: bool, now: u64) -> bool {
         let speaks = self.speaks(now);
+        if let Some((s, _)) = &mut self.current
+            && speaks
+            && level > self.level
+            && s.text == text
+        {
+            (self.level, s.level, s.once) = (level, level, s.once || once); // the same words matter more now, and nobody needs them twice
+            return true;
+        }
         let sentence = Sentence { text: text.into(), level, time: now, once };
         // Between two parts of an answer there is a moment of silence, and that is not for news.
         if level > if speaks { self.level } else { u32::from(self.answers(now)) } {
@@ -261,6 +269,16 @@ mod tests {
         v.busy = Some(false);
         v.tick(9000);
         assert!(v.orders.is_empty(), "that is not true any more");
+    }
+
+    #[test]
+    fn the_same_words_do_not_begin_again() {
+        let mut v = Voice { busy: Some(false), ..Voice::default() };
+        let bench = "Bench slightly right, about 5 meters.";
+        assert!(say(&mut v, bench, 1, false, 0) && say(&mut v, bench, 2, false, 400));
+        assert_eq!((v.orders.drain(..).collect::<Vec<_>>(), v.speaking(500)), (vec![Order::Say(bench.into())], 2));
+        v.busy = Some(false);
+        assert!(say(&mut v, bench, 2, false, 9000) && v.orders.len() == 1, "later it is news again");
     }
 
     #[test]
