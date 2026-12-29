@@ -72,6 +72,8 @@
     <string name="place_forbidden">I am not allowed to know your position. You can change that in the settings of this phone.</string>
     <string name="place_switched_off">The position is switched off on this phone.</string>
     <string name="open_settings">Settings of this phone</string>
+    <string name="forbidden">Your phone does not ask again</string>
+    <string name="forbidden_text">You have said no twice. Now only the settings of this phone can change that: there, choose Permissions and allow it. The volume buttons do not work in these settings, but a screen reader does.</string>
     <string name="map">The map</string>
     <string name="map_search">I look for the map of the place where you are. That works best outside or next to a window.</string>
     <string name="map_found">You are in %1$s. I load a file with %2$d megabytes and make a map of everything within %3$d kilometers around you. After that the map needs no network.</string>
@@ -84,6 +86,8 @@
     <string name="loading">I prepare everything</string>
     <string name="loading_text">This takes a few minutes. Please leave the app open until it is done.</string>
     <string name="loading_new">This app is new now and knows better how far away things are. For that I have to measure this phone once more. Please leave the app open until it is done.</string>
+    <string name="not_now">Not now</string>
+    <string name="not_now_words">not now|later|no|nicht jetzt|später|nein</string>
     <string name="loading_models">I load what the camera needs</string>
     <string name="loading_map">I load the map of %1$s</string>
     <string name="making_map">Now I make the map from it. That takes less than a minute.</string>
@@ -102,8 +106,10 @@
     <string name="home">Ready to go</string>
     <string name="home_text">Start, lock the screen and hang the phone in its place. You can ask me something at any time, with the button of your headphones or with the one on the screen. Say help to hear what I know.</string>
     <string name="home_text_keys">Start, lock the screen and hang the phone in its place. To ask me something, hold a volume button or press the button of your headphones. To hear what else you can choose, press a volume button shortly. All of that works while the screen is off, too. Say help to hear what I know.</string>
+    <string name="home_text_keys_on">Start, lock the screen and hang the phone in its place. To ask me something, press the button of your headphones. While the screen is on, you can also hold a volume button, or press one shortly to hear what else you can choose. While it is off, this phone may keep the volume buttons for itself. Say help to hear what I know.</string>
     <string name="home_text_reader">Start, lock the screen and hang the phone in its place. You can ask me something at any time, with the button of your headphones or with the one on the screen. While the screen is off, the volume buttons work too: hold one to ask, or press it shortly to hear what else you can choose. Say help to hear what I know.</string>
     <string name="home_no_camera">The camera is off, so I cannot warn you.</string>
+    <string name="home_later">I have not measured this phone yet, so I cannot warn you now. Open this app again when you have some minutes.</string>
     <string name="home_no_map">You have no map yet. You can load one in the settings.</string>
     <string name="home_old_map">Your map is from an older version of this app. Load it again in the settings, and I can also tell you the district and the town where you are.</string>
     <string name="home_nothing">I need your permission</string>
@@ -161,10 +167,13 @@
     <string name="back_words">back|go back|zurück</string>
     <string name="about">About this app</string>
     <string name="about_words">about this app|about|über diese app</string>
-    <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE and Depth Anything V2, both under the Apache License 2.0, and ONNX Runtime under the MIT License. The picture for measuring the phone is by Tony Alter, CC BY 2.0. All other sources: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md\n\nTell what happened, or ask something: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues</string>
+    <string name="about_text">SENSATION %1$s. Nobody has tested it with blind people on the street yet, so try it first where you know every step.\n\nThe map comes from OpenStreetMap contributors under the Open Database License, openstreetmap.org/copyright. The files are made by Geofabrik. The camera uses D-FINE under the Apache License 2.0, a model for distances that was trained for this app, and ONNX Runtime under the MIT License. That training used photographs of Open Images, CC BY 2.0, of VizWiz and SANPO, both CC BY 4.0, and the models Depth Anything 3 and MobileNetV4, both under the Apache License 2.0. The picture for measuring the phone is by Tony Alter, CC BY 2.0. All other sources: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md\n\nTell what happened, or ask something: https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/issues</string>
     <string name="numbers">Numbers for helpers</string>
     <string name="numbers_words">numbers for helpers|numbers|helpers|zahlen</string>
     <string name="numbers_text">Your last walk in numbers. If distances are wrong or warnings come late, they help to find out why.\n\n%1$s</string>
+    <string name="numbers_send">Send these numbers</string>
+    <string name="numbers_send_words">send these numbers|send|share|senden|schicken|teilen</string>
+    <string name="numbers_sends">Your phone shows the apps that can send them. The volume buttons do not work there.</string>
     <string name="numbers_none">Nothing yet. They come with the first walk that uses the camera.</string>
     <string name="licenses">Licenses</string>
     <string name="licenses_words">licenses|license|lizenzen</string>

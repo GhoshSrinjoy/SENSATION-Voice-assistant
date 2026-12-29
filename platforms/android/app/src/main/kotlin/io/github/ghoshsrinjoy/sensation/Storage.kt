@@ -36,12 +36,16 @@ class Storage(private val context: Context) {
         get() {
             val here = File(folder, "models/distance-$updated.onnx")
             if (!here.isFile) {
-                // The one before, and the numbers that version 2.1 has loaded for it.
-                here.parentFile?.listFiles { f -> f.name.startsWith("distance") }?.forEach(File::deleteRecursively)
+                clean()
                 write(here, asset("distance.onnx").use { it.readBytes() })
             }
             return here
         }
+
+    /** Deletes the models for distances of older versions. The one of version 2.1 had 99 megabytes. */
+    fun clean() {
+        File(folder, "models").listFiles { f -> f.name.startsWith("distance") && f.name != "distance-$updated.onnx" }?.forEach(File::deleteRecursively)
+    }
 
     /** When this version of the app came to the phone. */
     private val updated get() = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -142,7 +146,7 @@ class Storage(private val context: Context) {
 
     /** About how many meters above the ground somebody carries the phone. Every walk learns it, and the next one begins with it. */
     var height: Float
-        get() = own.getFloat("height", 1.3f)
+        get() = own.getFloat("height", USUAL_HEIGHT)
         set(value) = own.edit().putFloat("height", value).apply()
 
     /** The last walk in numbers, for somebody who helps. */
@@ -175,8 +179,9 @@ class Storage(private val context: Context) {
         get() = own.getString("map", "").orEmpty()
         set(value) = own.edit().putString("map", value).apply()
 
-    private companion object {
+    companion object {
         /** Goes up with every change of the models, because then every phone has to be measured again. */
-        const val MODELS = 2
+        private const val MODELS = 2
+        const val USUAL_HEIGHT = 1.3f
     }
 }

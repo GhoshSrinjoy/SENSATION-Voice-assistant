@@ -48,6 +48,10 @@ class MainActivity : Activity() {
     private var renew = false
     private var told = 0
 
+    /** The page that shows how far the loading is, and whether somebody does not want to wait for it now. */
+    private var progress: Page? = null
+    private var later = false
+
     /** When Android was asked for a permission, and what comes after its answer. */
     private var asked = 0L
     private var then: () -> Unit = ::next
@@ -58,22 +62,28 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         step = Step.entries[storage.step.coerceIn(Step.entries.indices)]
+        storage.clean()
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { goBack() }
     }
 
     override fun onStart() {
         super.onStart()
-        Setup.watcher = { if (step == Step.LOADING) loading() }
-        Setup.quiet = { step == Step.LOADING && speaker?.speaks != true }
+        Setup.watcher = { if (step == Step.LOADING) loading() else if (step == Step.HOME && !Setup.works) walked() }
+        Setup.quiet = { step == Step.LOADING && speaker?.speaks != true && !ear.listens }
         WalkService.watcher = ::walked
         if (step > Step.PHONE) goOn()
-        show(if (step == Step.HOME && storage.outdated) Step.LOADING else step)
+        when {
+            step == Step.HOME && storage.outdated && !later && WalkService.now == null -> show(Step.LOADING)
+            step in listOf(Step.MICROPHONE, Step.CAMERA, Step.PLACE, Step.NOTE) && done(step) -> next() // allowed in the settings of the phone
+            else -> show(step)
+        }
         main.post(refresh)
     }
 
     override fun onStop() {
         Setup.watcher = null
         Setup.quiet = { false } // nobody sees the app now, and then the phone may slow it down
+        if (WalkService.now == null) later = false // the next time there may be some minutes for it
         WalkService.watcher = null
         main.removeCallbacksAndMessages(null)
         keys.reset()
@@ -93,9 +103,12 @@ class MainActivity : Activity() {
 
     /** They choose, because nobody has to see them. A screen reader has its own ways and keeps them for itself. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (reader || !storage.keys) return super.dispatchKeyEvent(event)
-        if (WalkService.now == null) stayOn()
-        return (WalkService.now?.keys ?: keys).takes(event) || super.dispatchKeyEvent(event)
+        val volume = when (event.keyCode) { KeyEvent.KEYCODE_VOLUME_UP -> 1; KeyEvent.KEYCODE_VOLUME_DOWN -> -1; else -> 0 }
+        if (reader || !storage.keys || volume == 0) return super.dispatchKeyEvent(event)
+        val all = WalkService.now?.keys ?: keys
+        if (Keys.calls(this, if (event.action == KeyEvent.ACTION_DOWN) volume else 0)) return true.also { all.reset() }
+        stayOn()
+        return all.takes(event)
     }
 
     /** What they can choose on this page, the most important thing first. */
@@ -112,9 +125,11 @@ class MainActivity : Activity() {
 
     /**
      * Keeps the screen on while somebody may still want to choose something. As soon as it goes off, this app is not open any
-     * more, and nobody could find out without seeing it. When everything is ready, some minutes are enough.
+     * more, and nobody could find out without seeing it. When everything is ready, some minutes are enough. During a walk it
+     * may go off, because nobody shall touch a button by mistake.
      */
     private fun stayOn() {
+        if (WalkService.now != null) return sleep.run()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         main.removeCallbacks(sleep)
         if (step == Step.HOME) main.postDelayed(sleep, 180_000)
@@ -188,10 +203,14 @@ class MainActivity : Activity() {
         if (!quiet) speak(p)
     }
 
-    private fun speak(p: Page) {
+    private fun speak(p: Page, before: String = "") {
         ear.stop()
         keys.reset() // the last words promise what holding a button does now
         p.mark(-1)
+        say(before + words(p)) { answer(p, 1) }
+    }
+
+    private fun words(p: Page): String {
         val all = p.choices.asReversed().map(Choice::label)
         val listens = ear.ready && !deaf
         val ask = when {
@@ -204,7 +223,7 @@ class MainActivity : Activity() {
             listens -> getString(R.string.say_or_touch, names(p))
             else -> getString(R.string.touch, all[0]) + all.drop(1).joinToString("") { getString(R.string.touch_above, it) }
         }
-        say("${p.heading.text}. ${p.body.text} $ask") { answer(p, 1) }
+        return "${p.heading.text}. ${p.body.text} $ask"
     }
 
     private fun names(p: Page) = p.choices.asReversed().joinToString(getString(R.string.or)) { it.label }
@@ -266,6 +285,7 @@ class MainActivity : Activity() {
             if (camera && renew) {
                 storage.plan = ""
                 storage.log.delete()
+                storage.height = Storage.USUAL_HEIGHT
             }
             renew = false
             goOn()
@@ -301,13 +321,18 @@ class MainActivity : Activity() {
         permission(R.string.place, getString(text), Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, then = then)
 
     override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
-        if (names.isEmpty()) return // another question came first, and this one is asked again
         val given = results.firstOrNull() == PackageManager.PERMISSION_GRANTED
         val seconds = (System.currentTimeMillis() - asked) / 1000f
         asked = 0
+        if (names.isEmpty()) return // another question came first, and this one is asked again
         // Android asks only twice. After that it says no at once, and only its settings can change that.
         if (!given && seconds < 0.4f && !shouldShowRequestPermissionRationale(names[0])) {
-            open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            page(getString(R.string.forbidden), getString(R.string.forbidden_text), listOf(
+                Choice(getString(R.string.without), getString(R.string.without_words)) { then() },
+                Choice(getString(R.string.open_settings), getString(R.string.settings_words), Choice.Color.MAIN) {
+                    open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+                },
+            ))
         } else if (!given && granted(Manifest.permission.ACCESS_COARSE_LOCATION) && names[0] == Manifest.permission.ACCESS_FINE_LOCATION) {
             position(R.string.place_rough, then)
         } else {
@@ -375,8 +400,11 @@ class MainActivity : Activity() {
         // Somebody who listens gets a sentence now and then, and not for every percent.
         val mark = s.text.hashCode() + s.percent.coerceAtLeast(0) / 25
         val whole = getString(if (storage.outdated) R.string.loading_new else R.string.loading_text) + "\n\n" + text
-        if (p == null || p.heading.text != getString(R.string.loading) || p.choices.isNotEmpty()) {
-            page(R.string.loading, whole)
+        if (p == null || p !== progress) {
+            // After an update everything else works already.
+            val not = Choice(getString(R.string.not_now), getString(R.string.not_now_words)) { later = true; show(Step.HOME) }
+            page(getString(R.string.loading), whole, listOf(not).filter { storage.outdated })
+            progress = page
             page?.body?.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE // a screen reader reads what is new
         } else if (mark != told) {
             say(text)
@@ -394,6 +422,7 @@ class MainActivity : Activity() {
     private fun walked() {
         if (step != Step.HOME || back != null) return
         val over = WalkService.now == null
+        if (over) stayOn()
         home(quiet = !over || page?.heading?.text != getString(R.string.walking))
     }
 
@@ -404,7 +433,7 @@ class MainActivity : Activity() {
                 mute = ""
                 speaker?.close()
                 speaker = null
-                page?.let(::speak)
+                page?.let { p -> say(words(p)) { answer(p, 1) } }
             }
             main.postDelayed(this, 1000)
         }
@@ -417,8 +446,12 @@ class MainActivity : Activity() {
         if (walk == null) {
             if (!sees && !Place.allowed(this)) return page(R.string.home_nothing, getString(R.string.home_nothing_text), more, Choice(getString(R.string.again), getString(R.string.again_words), Choice.Color.MAIN) { again() })
             val text = listOfNotNull(
-                getString(if (!storage.keys) R.string.home_text else if (reader) R.string.home_text_reader else R.string.home_text_keys),
-                if (!sees) getString(R.string.home_no_camera) else if (storage.onlyNames) getString(R.string.camera_names) else null,
+                getString(when {
+                    !storage.keys || reader && !Keys.always -> R.string.home_text
+                    reader -> R.string.home_text_reader
+                    else -> if (Keys.always) R.string.home_text_keys else R.string.home_text_keys_on
+                }),
+                if (storage.outdated) getString(R.string.home_later) else if (!sees) getString(R.string.home_no_camera) else if (storage.onlyNames) getString(R.string.camera_names) else null,
                 if (storage.map.isEmpty()) getString(R.string.home_no_map) else if (!storage.districts) getString(R.string.home_old_map) else null,
             ).joinToString("\n\n")
             if (quiet && page?.body?.text?.toString() == text) return
@@ -457,10 +490,12 @@ class MainActivity : Activity() {
             fun label() = getString(if (on.get()) R.string.on else R.string.off, getString(name))
             lateinit var c: Choice
             c = Choice(label(), getString(words)) {
+                ear.stop() // otherwise it could hear the new name and choose it again
                 on.set(!on.get())
                 c.label = label()
                 page?.renew(c)
-                say(c.label)
+                // Without the volume buttons somebody has to hear how it goes on.
+                if (name == R.string.keys) page?.let { speak(it, c.label + ". ") } else say(c.label)
             }
             return c
         }
@@ -487,9 +522,13 @@ class MainActivity : Activity() {
 
     private fun numbers() {
         back = ::about
-        page(R.string.numbers, getString(R.string.numbers_text, storage.numbers.ifEmpty { getString(R.string.numbers_none) }),
-            Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { about() },
-        )
+        val text = storage.numbers
+        val send = Choice(getString(R.string.numbers_send), getString(R.string.numbers_send_words)) {
+            say(getString(R.string.numbers_sends))
+            open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null))
+        }
+        val done = Choice(getString(R.string.back), getString(R.string.back_words), Choice.Color.MAIN) { about() }
+        page(getString(R.string.numbers), getString(R.string.numbers_text, text.ifEmpty { getString(R.string.numbers_none) }), listOfNotNull(send.takeIf { text.isNotEmpty() }, done))
     }
 
     private fun licenses() {

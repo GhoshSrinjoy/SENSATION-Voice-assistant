@@ -1,6 +1,7 @@
 package io.github.ghoshsrinjoy.sensation
 
 import android.content.Context
+import android.content.res.Resources
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.os.Build
@@ -34,7 +35,7 @@ class Keys(private val context: Context, private val forgets: Boolean, private v
     private val hold = Runnable {
         long = true
         context.vibrate(VibrationEffect.createOneShot(70, VibrationEffect.DEFAULT_AMPLITUDE))
-        main.postDelayed(over, GIVES_UP) // something presses the button all the time, or nobody has said that it is over
+        main.postDelayed(over, GIVES_UP) // something presses the button all the time, or Android has not said that it is over
     }
     private val over = Runnable { free() }
     private val forget = Runnable { at = start }
@@ -42,6 +43,7 @@ class Keys(private val context: Context, private val forgets: Boolean, private v
     /** A button goes down: 1 for the next thing, -1 for the one before. While it is held, Android may repeat this. */
     fun press(direction: Int) {
         val now = SystemClock.elapsedRealtime()
+        main.removeCallbacks(forget) // what was named last counts until somebody lets go
         when {
             now < deaf -> deaf = now + PAUSE
             held == 0 -> {
@@ -68,14 +70,12 @@ class Keys(private val context: Context, private val forgets: Boolean, private v
             context.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE))
             tell(at, all[at])
         }
-        main.removeCallbacks(forget)
-        if (forgets) main.postDelayed(forget, FORGET)
     }
 
     /** The button does not count any more. */
     private fun free() {
-        main.removeCallbacks(hold)
-        main.removeCallbacks(over)
+        for (r in listOf(hold, over, forget)) main.removeCallbacks(r)
+        if (forgets) main.postDelayed(forget, FORGET)
         held = 0
         long = false
     }
@@ -104,9 +104,30 @@ class Keys(private val context: Context, private val forgets: Boolean, private v
     companion object {
         /** So many milliseconds are not a short press any more. */
         const val HOLD = 600L
-        private const val GIVES_UP = 5000L
+        private const val GIVES_UP = 3000L
         private const val PAUSE = 700L
         private const val FORGET = 20_000L
+
+        /**
+         * Do the buttons reach this app while the screen is off? The first version of Android 12 never passes them on to an app
+         * that has a volume of its own, and up to Android 15 the maker of the phone decides that.
+         */
+        val always: Boolean by lazy {
+            val all = Resources.getSystem()
+            when (Build.VERSION.SDK_INT) {
+                31 -> false
+                in 32..35 -> all.getIdentifier("config_volumeAdjustmentForRemoteGroupSessions", "bool", "android").let { it == 0 || all.getBoolean(it) }
+                else -> true
+            }
+        }
+
+        /** During a phone call the buttons belong to the call: 1 makes it louder and -1 quieter. False if nobody is calling. */
+        fun calls(context: Context, direction: Int): Boolean {
+            val audio = context.getSystemService(AudioManager::class.java)
+            if (audio.mode != AudioManager.MODE_IN_CALL && audio.mode != AudioManager.MODE_IN_COMMUNICATION) return false
+            if (direction != 0) runCatching { audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, direction, 0) }
+            return true
+        }
 
         /** The volume of the voice, because the buttons for it do something else now. [tell] speaks what has happened. */
         fun volume(context: Context, tell: (String) -> Unit): List<Item> {
@@ -122,10 +143,13 @@ class Keys(private val context: Context, private val forgets: Boolean, private v
             val audio = context.getSystemService(AudioManager::class.java)
             val (before, most) = audio.getStreamVolume(AudioManager.STREAM_MUSIC) to audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val step = (most / 8).coerceAtLeast(1)
-            val new = (if (louder) before + step else before - step).coerceIn((most / 5).coerceAtLeast(1), most)
+            val new = (if (louder) before + step else before - step).coerceIn(least(audio), most)
             runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, new, 0) }
             return audio.getStreamVolume(AudioManager.STREAM_MUSIC) != before
         }
+
+        /** Quieter than this nobody hears the voice. */
+        fun least(audio: AudioManager) = (audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) / 5).coerceAtLeast(1)
     }
 }
 

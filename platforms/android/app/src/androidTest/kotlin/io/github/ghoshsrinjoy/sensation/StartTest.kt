@@ -71,6 +71,28 @@ class StartTest {
         s.camera = camera
     }
 
+    /** The lower button goes on, the upper one goes back, and holding one of them chooses. */
+    @Test
+    fun theVolumeButtonsChoose() {
+        val done = mutableListOf<String>()
+        lateinit var keys: Keys
+        fun press(direction: Int, milliseconds: Long) {
+            tests.runOnMainSync { keys.press(direction) }
+            Thread.sleep(milliseconds)
+            tests.runOnMainSync { keys.release() }
+        }
+        tests.runOnMainSync { keys = Keys(context, true, { listOf("a", "b", "c").map { Item(it) { done += "took $it" } } }) { _, item -> done += item.label } }
+        press(1, Keys.HOLD + 300)
+        for (direction in listOf(1, 1, -1, -1)) press(direction, 50)
+        press(-1, Keys.HOLD + 300)
+        assertEquals(listOf("took a", "a", "b", "a", "c", "took c"), done)
+        // Both together belong to the phone, for example to start the screen reader.
+        tests.runOnMainSync { keys.press(1); keys.press(-1) }
+        Thread.sleep(Keys.HOLD + 300)
+        tests.runOnMainSync { keys.release() }
+        assertEquals(6, done.size)
+    }
+
     @Test
     fun nobodyIsToldHowItIsUsed() {
         Native.runtime()

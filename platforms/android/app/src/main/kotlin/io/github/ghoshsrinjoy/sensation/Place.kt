@@ -37,7 +37,7 @@ class Place(private val context: Context, private val rough: Boolean = false, pr
             else -> ""
         }
 
-    private val on get() = if (Build.VERSION.SDK_INT >= 28) manager.isLocationEnabled else manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+    private val on get() = if (Build.VERSION.SDK_INT >= 28) manager.isLocationEnabled else listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER).any(manager::isProviderEnabled)
 
     fun start() {
         if (!allowed(context)) return
@@ -59,7 +59,7 @@ class Place(private val context: Context, private val rough: Boolean = false, pr
 
     /** The place where the phone was in the last half hour. */
     fun last(): Location? = if (!allowed(context)) null else try {
-        manager.allProviders.mapNotNull(manager::getLastKnownLocation).filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 1_800_000_000_000 }.maxByOrNull { it.elapsedRealtimeNanos }
+        manager.allProviders.mapNotNull(manager::getLastKnownLocation).filter { it.hasAccuracy() && SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 1_800_000_000_000 }.maxByOrNull { it.elapsedRealtimeNanos }
     } catch (_: SecurityException) {
         null
     }

@@ -11,6 +11,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.location.Location
+import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -77,6 +79,12 @@ class WalkService : LifecycleService() {
     private var wish: (() -> Unit)? = null
     private var names = false
     private var sure = 0L
+
+    /** How often the volume buttons have come here while the screen was off. */
+    private var blindly = 0
+
+    /** Does another app play something? */
+    private var music = false
 
     /** What the voice of the walk has said last, and the last warning. */
     private var spoken = ""
@@ -160,9 +168,10 @@ class WalkService : LifecycleService() {
             if (storage.keys) setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 100, 50) {
                 override fun onAdjustVolume(direction: Int) = adjust(direction)
             })
-            setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE).setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
             isActive = true
         }
+        takeButtons()
+        getSystemService(AudioManager::class.java).registerAudioPlaybackCallback(others, main)
         main.post(tick)
         changed()
     }
@@ -182,20 +191,20 @@ class WalkService : LifecycleService() {
     // ---- the camera, on a thread of its own ----
 
     private fun openEyes() {
-        if (pictures < SURE) {
-            if (storage.opening.exists()) storage.careful()
-            storage.opening.writeText("")
-        }
-        val name = storage.of("names")
-        val detector = storage.detectors.firstOrNull { it.name == name }
         try {
+            if (pictures < SURE) {
+                if (storage.opening.exists()) storage.careful()
+                storage.opening.writeText("")
+            }
+            val name = storage.of("names")
+            val detector = storage.detectors.firstOrNull { it.name == name }
             val file = detector?.let { File(storage.folder, it.file.to).path }.orEmpty()
             Native.runtime()
             Native.eyes(walk, storage.plan, file, detector?.labels ?: "coco", storage.distances.path, camera?.view ?: Eye.USUAL, storage.height)
             broken = ""
             looked = SystemClock.elapsedRealtime()
             open = true
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) { // also if there is no room for a file any more
             fails(e)
         }
     }
@@ -248,7 +257,7 @@ class WalkService : LifecycleService() {
     }
 
     /** Somebody hears that the camera has stopped, and it is started again, first soon and then less and less often. */
-    private fun fails(e: RuntimeException) {
+    private fun fails(e: Exception) {
         Log.w(TAG, "camera: ${e.message}")
         open = false
         broken = getString(R.string.starts_again)
@@ -316,6 +325,7 @@ class WalkService : LifecycleService() {
             ${c.about}, picture $shape
             the camera is ${s[6]} m above the ground${hanging()}
             ${s[0]} pictures, ${s[2]} ms from a picture to its sentence, ${s[3]} ms in 95 of 100
+            the volume buttons ${if (Keys.always) "work" else "may not work"} while the screen is off, and were pressed $blindly times then
             ${storage.plan.lines().filterNot { it.startsWith("words=") }.joinToString(" ")}
         """.trimIndent().trim()
     }
@@ -350,7 +360,7 @@ class WalkService : LifecycleService() {
         val changes = Native.changes(walk)
         if (changes != places) {
             places = changes
-            storage.places = Native.places(walk)
+            runCatching { storage.places = Native.places(walk) }.onFailure { Log.w(TAG, "places: ${it.message}") }
         }
     }
 
@@ -378,13 +388,39 @@ class WalkService : LifecycleService() {
 
     // ---- the volume buttons ----
 
+    /** The sounds of everything else on this phone. */
+    private val others = object : AudioManager.AudioPlaybackCallback() {
+        override fun onPlaybackConfigChanged(playing: List<AudioPlaybackConfiguration>) {
+            val before = music
+            music = speaker?.hears(playing) == true
+            if (!before && !music) return
+            main.removeCallbacks(take)
+            main.postDelayed(take, 500)
+        }
+    }
+    private val take = Runnable(::takeButtons)
+
+    /**
+     * Android gives the buttons to the last app that has begun to play something, and while the screen is off, to the phone
+     * itself after it has rung. Then nobody could ask anything any more. So the walk pretends to begin to play again.
+     */
+    private fun takeButtons() {
+        for (state in listOf(PlaybackState.STATE_PAUSED, PlaybackState.STATE_PLAYING)) {
+            button?.setPlaybackState(PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY_PAUSE).setState(state, 0, 1f).build())
+        }
+        if (!music) speaker?.silence()
+    }
+
     /**
      * While the screen is off or another app is open, the volume buttons come here: 1 for the upper one, -1 for the lower
      * one, and 0 when somebody lets go. A screen reader keeps the buttons for itself and only says which volume it wants.
      */
     private fun adjust(direction: Int) {
-        val reads = getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled && getSystemService(PowerManager::class.java).isInteractive
+        val on = getSystemService(PowerManager::class.java).isInteractive
+        val reads = on && getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled
+        if (!on && direction != 0) blindly++
         when {
+            Keys.calls(this, direction) -> keys.reset()
             reads && direction != 0 -> Keys.change(this, direction > 0)
             direction == 0 -> keys.release()
             else -> keys.press(-direction)
@@ -506,7 +542,9 @@ class WalkService : LifecycleService() {
         place?.stop()
         compass?.stop()
         level?.stop()
+        getSystemService(AudioManager::class.java).unregisterAudioPlaybackCallback(others)
         button?.release()
+        button = null
         if (awake?.isHeld == true) awake?.release()
         models.shutdown()
         if (walk != 0L) {
