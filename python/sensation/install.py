@@ -22,7 +22,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 
 from . import options, runtime, vision
-from .catalog import DETECTORS, DISTANCES, EYE, SERVER, Detector, File
+from .catalog import DETECTORS, EYE, SERVER, Detector, File
 from .scene import FRESH
 from .system import System, probe
 
@@ -416,7 +416,7 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say, tel
     # Somebody who has CUDA installed already can use it.
     if "cuda" in there and "nvidia" not in ways:
         ways.insert(0, "cuda")
-    model = _distance_model(folder, say)
+    _old(folder, say)
     tell("Measuring how fast this computer is. This takes about a minute.")
 
     found = {}
@@ -429,7 +429,7 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say, tel
         return results
 
     def distances(way):
-        found.setdefault("distances", {})[way] = r = runtime.measure(model, None, way, [vision.Distances.SHORT], threads=threads)[0]
+        found.setdefault("distances", {})[way] = r = runtime.measure(vision.Distances.MODEL, None, way, [vision.Distances.LONG], threads=threads)[0]
         return r
 
     best = choose([*own(folder).values(), *(DETECTORS[d] for d in x.detectors)], measure, ways, say)
@@ -450,7 +450,7 @@ def _camera(config: Config, x: options.Option, s: System, folder: Path, say, tel
     if not unnamed and not unwarned:
         if whole <= LATE:
             say("Now both together for some seconds, because many computers get slower when they get warm.")
-            if warm := runtime.together(*model_of(best.detector, folder), best.backend, best.size, model, far.backend, threads=threads):
+            if warm := runtime.together(*model_of(best.detector, folder), best.backend, best.size, vision.Distances.MODEL, far.backend, threads=threads):
                 best, far, whole = replace(best, ms=warm["ms"]), replace(far, ms=warm["distance_ms"]), warm["ms"] + warm["distance_ms"]
                 if warm["p95"] > FRESH:
                     unnamed = f"Distances and names often take {warm['p95']:.0f} ms for a picture."
@@ -516,27 +516,20 @@ def spare(results: dict[str, runtime.Result], best: str, most: float) -> tuple[s
     return min(((way, ms) for way, ms in others.items() if ms <= most), key=lambda w: w[1], default=("", 0.0))
 
 
-def _distance_model(folder: Path, say) -> Path:
-    """The model for distances: how to calculate comes with this package, and the numbers for it are loaded."""
-    weights = fetch(DISTANCES, folder / DISTANCES.to, say)
-    own, here = Path(__file__).with_name("distance.onnx"), weights.with_name("distance.onnx")
-    if not here.is_file() or here.read_bytes() != own.read_bytes():
-        shutil.copyfile(own, here.with_suffix(".part"))
-        here.with_suffix(".part").replace(here)
-    return here
+def _old(folder: Path, say):
+    """Until version 2.1 the numbers of the model for distances were loaded. Nothing needs them any more."""
+    if (old := folder / "models/distance").is_dir():
+        say(f"The old model for distances is not needed any more. I delete it: {old}")
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def open_distances(config: Config, folder=None):
     """The model for distances, or None if the setup has found that this computer cannot use it."""
-    folder = Path(folder or home())
-    weights = folder / DISTANCES.to
     if not config.distances:
         return None
-    if not weights.is_file() or weights.stat().st_size != DISTANCES.size:
-        raise SetupError("The model for distances is missing. Please run: sensation setup")
-    model, more = weights.with_name("distance.onnx"), dict(threads=config.threads, cache=folder / "models/ready")
+    more = dict(threads=config.threads, cache=Path(folder or home()) / "models/ready")
     ways = {config.distances: config.distance_ms, config.distance_spare: config.distance_spare_ms}
-    return _steady("The distances", ways, lambda way: vision.Distances(model, backend=way, **more), STEADY)
+    return _steady("The distances", ways, lambda way: vision.Distances(backend=way, **more), STEADY)
 
 
 def open_detector(config: Config, folder=None):

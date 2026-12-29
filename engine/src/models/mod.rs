@@ -7,7 +7,7 @@ mod steady;
 pub mod trial;
 
 use crate::navigator::Navigator;
-use crate::vision::detect::{Finder, MEAN, SPREAD, distance_size};
+use crate::vision::detect::{Finder, distance_size};
 use crate::vision::prepare::{Picture, Prepare};
 use crate::vision::sight::View;
 use crate::vision::things::labels;
@@ -171,8 +171,8 @@ impl Model for Detector {
     }
 }
 
-/// Measures how far away every point of a picture is. The unit is not reliable, because one camera cannot know it. `Look`
-/// finds the street in the numbers, and with it the unit.
+/// Measures how far away every point of a picture is. One camera cannot see that exactly. `Look` finds the ground in the
+/// numbers and makes them better with it.
 pub struct Distances {
     runtime: Runtime,
     file: PathBuf,
@@ -185,11 +185,23 @@ pub struct Distances {
     input: Vec<f32>,
 }
 
-/// Distances line after line, about in metres.
+/// What the model for distances has seen, line after line.
 pub struct Depth {
-    pub metres: Vec<f32>,
+    /// The logarithm of how many metres one point of its picture covers at this place. The model does not know the lens, and
+    /// that is what it can see without it.
+    pub covers: Vec<f32>,
     pub width: usize,
     pub height: usize,
+    /// Points on the longer side of its picture.
+    long: usize,
+}
+
+impl Depth {
+    /// The distances in metres, for a camera that sees so many degrees along the longer side of its pictures.
+    pub fn metres(&self, view_degrees: f32) -> Vec<f32> {
+        let focal = (0.5 * self.long as f32 / (0.5 * view_degrees.to_radians()).tan()).ln();
+        self.covers.iter().map(|c| (c + focal).exp()).collect()
+    }
 }
 
 impl Distances {
@@ -223,16 +235,17 @@ impl Model for Distances {
             self.input = vec![0.0; 3 * high * wide];
         }
         let Some(session) = &mut self.session else { return Err(FORM.into()) };
-        if !self.prepare.picture(picture, wide, high, MEAN, SPREAD, &mut self.input) {
+        if !self.prepare.picture(picture, wide, high, [0.0; 3], [1.0; 3], &mut self.input) {
             return Err(FORM.into());
         }
         let input = TensorRef::from_array_view(([1, 3, high, wide], &self.input[..])).map_err(words)?;
         let out = session.run(ort::inputs!["pixel_values" => input]).map_err(words)?;
-        let (_, metres) = out.get("depth").ok_or("The model for distances has other outputs.")?.try_extract_tensor::<f32>().map_err(words)?;
-        if metres.len() != high * wide {
-            return Err(format!("The model for distances gives {} numbers for {high} times {wide} points.", metres.len()));
+        let (_, covers) = out.get("covers").ok_or("The model for distances has other outputs.")?.try_extract_tensor::<f32>().map_err(words)?;
+        let (height, width) = (high / 2, wide / 2);
+        if covers.len() != height * width {
+            return Err(format!("The model for distances gives {} numbers and not {height} times {width}.", covers.len()));
         }
-        Ok(Depth { metres: metres.into(), width: wide, height: high })
+        Ok(Depth { covers: covers.into(), width, height, long: high.max(wide) })
     }
 }
 
@@ -259,10 +272,10 @@ impl Eyes {
     }
 
     /// Looks at the picture from the time `captured`, and the navigator says what is worth it. Returns the level of that
-    /// sentence. `view` is what the camera saw along the longer side of the picture, in degrees, see `Look::sees`. `clock`
-    /// gives milliseconds like `captured`. The navigator is locked for moments only, so questions and
-    /// positions do not have to wait for the models.
-    pub fn look(&mut self, navigator: &Mutex<Navigator>, picture: Picture, view: f32, captured: u64, clock: impl Fn() -> u64) -> Answer<u32> {
+    /// sentence. `view` is what the camera saw along the longer side of the picture, in degrees, see `Look::sees`, and `up`
+    /// which way was up, see `Look::up`. `clock` gives milliseconds like `captured`. The navigator is locked for moments
+    /// only, so questions and positions do not have to wait for the models.
+    pub fn look(&mut self, navigator: &Mutex<Navigator>, picture: Picture, view: f32, up: [f32; 3], captured: u64, clock: impl Fn() -> u64) -> Answer<u32> {
         let nav = || navigator.lock().unwrap_or_else(PoisonError::into_inner);
         const NONE: &str = "The navigator has no camera.";
         nav().picture(clock());
@@ -272,7 +285,11 @@ impl Eyes {
         if let Some(time) = time {
             if let Some(d) = &mut self.distances {
                 let d = d.see(picture)?;
-                if !nav().look().ok_or(NONE)?.distances(time, &d.metres, d.width, d.height) {
+                let metres = d.metres(view);
+                let mut nav = nav();
+                let look = nav.look().ok_or(NONE)?;
+                look.up(time, up);
+                if !look.distances(time, &metres, d.width, d.height) {
                     return Err("The distances are too few, or not newer than the last ones".into());
                 }
             }

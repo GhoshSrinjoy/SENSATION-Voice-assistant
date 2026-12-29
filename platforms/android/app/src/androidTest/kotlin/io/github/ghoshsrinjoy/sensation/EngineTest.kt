@@ -23,19 +23,19 @@ class EngineTest {
             val (width, height) = file.nameWithoutExtension.substringAfter('-').split('x').map(String::toInt)
             val walk = Native.open(true, false, false)
             val plan = "names=small\nsize=512\nways=cpu:100\ndistances=cpu:100\nthreads=3"
-            Native.eyes(walk, plan, File(files, "small.onnx").path, "objects365", File(files, "distance.onnx").path, 65f)
+            Native.eyes(walk, plan, File(files, "small.onnx").path, "objects365", File(files, "distance.onnx").path, 65f, 1.3f)
             val picture = ByteBuffer.allocateDirect(width * height * 4)
             val out = StringBuilder()
             val times = mutableListOf<Long>()
-            file.inputStream().use { from ->
-                val line = ByteArray(picture.capacity())
+            file.inputStream().channel.use { from ->
                 var i = 0
-                while (from.readNBytes(line, 0, line.size) == line.size) {
+                while (true) {
                     picture.clear()
-                    picture.put(line)
+                    while (picture.hasRemaining() && from.read(picture) > 0) continue
+                    if (picture.hasRemaining()) break
                     val begin = System.nanoTime()
                     Native.watch(walk, 1000L + 250 * i)
-                    Native.look(walk, picture, width, height, width * 4, 65f, 1000L + 250 * i, 1000L + 250 * i)
+                    Native.look(walk, picture, width, height, width * 4, 65f, 0f, 0f, 0f, 1000L + 250 * i, 1000L + 250 * i)
                     times += (System.nanoTime() - begin) / 1_000_000
                     generateSequence { Native.event(walk) }.forEach { out.appendLine("$i ${it.replace('\u001f', '|')}") }
                     generateSequence { Native.order(walk) }.count()

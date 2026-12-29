@@ -161,6 +161,8 @@ pub struct Navigator {
     mute: bool,
     fix: Option<Fix>,
     fixed_at: Option<u64>,
+    /// The last position from before the walk, when somebody told it, and how old it was then.
+    before: Option<(Fix, u64, u64)>,
     start: Option<Goal>,
     found: Option<Goal>,
     receiving: Option<u64>,
@@ -204,6 +206,7 @@ impl Navigator {
             mute: false,
             fix: None,
             fixed_at: None,
+            before: None,
             start: None,
             found: None,
             receiving: None,
@@ -410,6 +413,12 @@ impl Navigator {
         name.map(|n| format!(" The camera sees {}{n}.", if n == "stairs" { "" } else if n.starts_with(['a', 'e', 'i', 'o', 'u']) { "an " } else { "a " })).unwrap_or_default()
     }
 
+    /// Where the device was before the walk, so many milliseconds ago. In a building the first new position can take long, and
+    /// until then this one answers "Where am I?".
+    pub fn was_at(&mut self, fix: Fix, age: u64, now: u64) {
+        self.before = (fix.lat.abs() <= 90.0 && fix.lon.abs() <= 180.0 && fix.accuracy >= 0.0).then_some((fix, now, age));
+    }
+
     /// The compass of the device in degrees from north.
     pub fn facing(&mut self, degrees: f32) {
         if let Some(g) = &mut self.guide {
@@ -440,8 +449,8 @@ impl Navigator {
     /// The models for the camera are ready. `labels` are the names of the detector in the order of its numbers.
     /// `measures` says whether distances come, because only they give warnings. `usual_ms` is what a picture needs on this
     /// device, 0 if nobody knows. For the rest see `Look::new`. False if one of the numbers cannot be right.
-    pub fn camera<S: AsRef<str>>(&mut self, labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, street: f32, usual_ms: f64) -> bool {
-        let Some(mut look) = Look::new(labels, measures, view_degrees, camera_metres, street) else { return false };
+    pub fn camera<S: AsRef<str>>(&mut self, labels: &[S], measures: bool, view_degrees: f32, camera_metres: f32, off: f32, usual_ms: f64) -> bool {
+        let Some(mut look) = Look::new(labels, measures, view_degrees, camera_metres, off) else { return false };
         look.look_for(self.wanted.as_deref());
         self.look = Some(look);
         self.busy = None;
@@ -550,6 +559,11 @@ impl Navigator {
         self.wanted.as_deref()
     }
 
+    /// How high somebody carries the camera, see `Look::carried`. A good beginning for the next walk.
+    pub fn carried(&self) -> Option<f32> {
+        self.look.as_ref().and_then(Look::carried)
+    }
+
     pub fn state(&self, now: u64) -> State {
         let mut ages: Vec<f64> = self.latency.iter().copied().collect();
         ages.sort_by(f64::total_cmp);
@@ -574,6 +588,7 @@ fn place(name: &str, at: (i32, i32)) -> Goal {
 mod tests {
     use super::*;
     use crate::Detection;
+    use crate::vision::detect::OFF;
 
     fn navigator(camera: bool, eye: bool) -> Navigator {
         Navigator::new(Settings { words: &TERMINAL, camera, calm: false, no_steps: false, eye, alone: false }).unwrap()
@@ -621,7 +636,7 @@ mod tests {
     #[test]
     fn a_problem_waits_until_it_can_be_heard() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         nav.speaks(Some(false));
         nav.voice.say("Careful, person ahead!", 3, true, false, 0);
         nav.no_picture("", 100);
@@ -651,7 +666,7 @@ mod tests {
     fn pictures_warnings_and_answers() {
         let mut nav = navigator(true, false);
         assert_eq!(nav.ask("What is in front of me?", 0, 0).text, "I have no picture yet.");
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..70 {
             look(&mut nav, 1000 + 33 * i, 30, Some(8.0 - i as f32 / 10.0), false);
         }
@@ -673,7 +688,7 @@ mod tests {
     #[test]
     fn a_device_that_is_too_slow_says_so() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..40 {
             look(&mut nav, 1000 + 900 * i, if i % 2 == 1 { 850 } else { 640 }, None, false);
         }
@@ -684,7 +699,7 @@ mod tests {
     #[test]
     fn a_slow_start_is_nothing_and_a_model_that_hangs_is_heard() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         look(&mut nav, 1000, 2500, None, false);
         for i in 0..30 {
             look(&mut nav, 3600 + 100 * i, 30, None, false);
@@ -708,11 +723,11 @@ mod tests {
     #[test]
     fn a_camera_without_distances_and_a_dark_one() {
         let mut nav = navigator(true, false);
-        assert!(nav.camera(&["person"], false, 65.0, 1.4, 0.0, 30.0) && !nav.camera(&["person"], true, 5.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], false, 65.0, 1.4, OFF, 30.0) && !nav.camera(&["person"], true, 5.0, 1.4, OFF, 30.0));
         nav.watch(0);
         nav.watch(100);
         assert_eq!(news(&mut nav), [(Kind::Status, 2, TERMINAL.no_warnings.into())]);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         for i in 0..40 {
             look(&mut nav, 10_000 + 100 * i, 30, None, true);
         }
@@ -723,7 +738,7 @@ mod tests {
     #[test]
     fn the_model_for_pictures() {
         let mut nav = navigator(true, true);
-        assert!(nav.camera(&["person"], true, 65.0, 1.4, 0.0, 30.0));
+        assert!(nav.camera(&["person"], true, 65.0, 1.4, OFF, 30.0));
         look(&mut nav, 1000, 30, None, false);
         for (text, question) in [
             ("Read the text", Question { text: None, read: true }),
@@ -796,6 +811,47 @@ mod tests {
         assert_eq!(walk(0.0, 0..5).0.iter().filter(|n| n.0 == Kind::Problem).count(), 0);
         assert_eq!(walk(50_000.0, 6..13), (vec![(Kind::Problem, 2, why.clone())], why, 1));
         assert!(walk(0.0, 14..22).0.contains(&(Kind::Status, 1, "I am on the map again.".into())));
+    }
+
+    #[test]
+    fn at_home() {
+        use crate::navigation::map::{Way, town::{Town, at, line, spot}};
+        let spots = [spot(crate::navigation::map::Kind::House, 0, "Mill Lane", "7", 10.0, 100.0), spot(crate::navigation::map::Kind::Place, 0, "Milltown Bank", "bank", 20.0, 100.0)];
+        let town = Town::new("home", &[line(Way::Road, 0, "Mill Lane", &[(0.0, 0.0), (0.0, 300.0)])], &spots);
+        let fix = |east: f32, north: f32, accuracy: f32| {
+            let (lat, lon) = at(east, north);
+            Fix { lat: lat as f64 / 1e7, lon: lon as f64 / 1e7, accuracy, time: 0.0 }
+        };
+        let mut nav = navigator(false, false);
+        assert_eq!(nav.ask("Where am I?", 0, 0).text, TERMINAL.no_map);
+        nav.map(Some(Guide::new(town.map())));
+        assert!(nav.ask("Where am I?", 0, 0).text.starts_with("I have no position yet. Inside of a building"));
+        // Without any position an address is still exact.
+        assert_eq!(nav.ask("I live at Mill Lane 7.", 0, 0).text, "I remember Mill Lane 7 as your home. When you are outside, say: take me home.");
+        assert_eq!(nav.ask("I live at Hill Road 99", 0, 0).text, "I find nothing with the name hill road 99 on the map.");
+        // A town and a street are no house, and the home stays what it was.
+        for text in ["I live in Milltown", "I live in Mill Lane"] {
+            assert_eq!(nav.ask(text, 0, 0).text, "For that I need the street and the number of the house. Say for example: I live at Main Street 7.");
+        }
+        assert_eq!((nav.changes, nav.ask("What comes next?", 0, 0).text), (1, super::answers::NO_POSITION_INSIDE.to_string()));
+        // The phone knew a position three minutes before the walk.
+        nav.was_at(fix(0.0, 100.0, 20.0), 170_000, 1000);
+        let old = nav.ask("Where am I?", 0, 11_000).text;
+        assert_eq!(old, "I have no position now, but I had one 3 minutes ago. You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 20 meters.");
+        assert_eq!(nav.ask("What is around me?", 0, 11_000).text, "I have no position now, but I had one 3 minutes ago. Milltown Bank, 20 meters east.");
+        assert_eq!(nav.ask("What comes next?", 0, 11_000).text, "I have no position now, so I do not know what comes next.");
+        assert!(nav.fix(fix(0.0, 100.0, 45.0), 12_000));
+        assert_eq!(nav.ask("Where am I?", 0, 13_000).text, "You are near home. Near Mill Lane 7, in the region Test. The position can be wrong by 45 meters.");
+        assert_eq!(nav.ask("Remember this place as my chair", 0, 13_000).text, "I remember this place as chair. It can be wrong by 45 meters. Outside it gets better, so you can say this again there.");
+        assert!(nav.fix(fix(0.0, 100.0, 95.0), 14_000) && nav.ask("Remember this place as my chair", 0, 14_000).text.starts_with("The position is too inaccurate now."));
+        // In a house the last position gets old.
+        let bank = nav.ask("Where is the nearest bank?", 0, 14_000).text;
+        assert!(bank.starts_with("Milltown Bank, 20 meters"), "{bank}");
+        assert_eq!(nav.ask("Where is the nearest bank?", 0, 314_000).text, format!("I have no position now, but I had one 5 minutes ago. {bank}"));
+        assert!(nav.ask("Take me there", 0, 314_000).text.starts_with("I have no position now, but I had one 5 minutes ago. The way to Milltown Bank: "));
+        assert_eq!(nav.ask("What comes next?", 0, 314_000).text, "I have no position now, so I do not know what comes next.");
+        // Three kilometres from home nobody says that.
+        assert!(nav.fix(fix(0.0, 3000.0, 9.0), 15_000) && !nav.ask("Where am I?", 0, 15_000).text.contains("home"));
     }
 
     #[test]

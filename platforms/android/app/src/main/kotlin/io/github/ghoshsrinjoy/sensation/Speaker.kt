@@ -7,6 +7,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
+import android.media.AudioPlaybackConfiguration
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
@@ -43,7 +44,8 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
     /**
      * A screen reader has a volume of its own, so nobody may notice that the one for all other sounds is at zero. Then no
      * warning could be heard. Every loudspeaker and every pair of headphones has its own volume, too. Android calls this at
-     * the beginning and whenever another one is connected. What somebody changes after that stays as it is.
+     * the beginning and whenever another one is connected. What somebody changes after that stays as it is, unless nobody
+     * could hear the voice any more.
      */
     private val outputs = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(added: Array<AudioDeviceInfo>) {
@@ -100,6 +102,8 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
     /** Speaks at once instead of what it said before. [then] follows at the end, but not if something else comes first. */
     fun say(text: String, then: () -> Unit = {}) {
         asked = SystemClock.elapsedRealtime()
+        // On some phones the volume buttons still change the volume while the screen is off, down to nothing.
+        if (audio.getStreamVolume(AudioManager.STREAM_MUSIC) < Keys.least(audio)) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, Keys.least(audio), 0) }
         val long = Clips.play(storage, text, kind)
         if (long > 0) {
             WalkService.note("sound: $text ($long ms, begins after ${SystemClock.elapsedRealtime() - asked} ms)")
@@ -125,14 +129,22 @@ class Speaker(private val context: Context, private val problem: (String) -> Uni
         if (voice.engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, (++number).toString()) != TextToSpeech.SUCCESS) failed(number.toString()) else problem("")
     }
 
+    /** A short sound that means: now it is your turn. */
+    fun beep() = tone(9000)
+
     /**
-     * A short sound that means: now it is your turn. Android gives the button of the headphones to the app that has made
-     * the last sound, and a voice does not count, because it belongs to another app.
+     * A sound that nobody hears. Android gives the buttons to the app that has made the last sound, and a voice does not
+     * count, because it belongs to another app.
      */
-    fun beep() {
+    fun silence() = tone(0)
+
+    /** Does something else play than the voice of a walk? */
+    fun hears(playing: List<AudioPlaybackConfiguration>) = playing.any { it.audioAttributes.usage != kind.usage }
+
+    private fun tone(height: Int) {
         val wave = ShortArray(RATE / 8) { i ->
             val loud = minOf(i, RATE / 8 - i, 400) / 400.0
-            (9000 * loud * sin(2 * PI * 880 * i / RATE)).toInt().toShort()
+            (height * loud * sin(2 * PI * 880 * i / RATE)).toInt().toShort()
         }
         val track = AudioTrack.Builder().setAudioAttributes(kind).setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(2 * wave.size)
             .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())

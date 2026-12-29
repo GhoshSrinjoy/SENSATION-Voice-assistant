@@ -108,7 +108,7 @@ def _known(value):
 
 
 def _numbers(distances):
-    """Distances as the engine wants them: numbers in the form (height, width), about in metres."""
+    """Distances as the engine wants them: metres in the form (height, width)."""
     import numpy
 
     a = numpy.ascontiguousarray(distances, numpy.float32)
@@ -136,8 +136,8 @@ class Sight(Handle):
 
     @property
     def ahead(self) -> Ahead | None:
-        """The most urgent thing in the way after the newest picture. None if there are no distances or if no street is
-        visible: then nobody knows what is ahead, and that does not mean that nothing is there."""
+        """The most urgent thing in the way after the newest picture. None if there are no distances or if nobody knows where
+        the ground is: then nobody knows what is ahead, and that does not mean that nothing is there."""
         out = n.Ahead()
         with self._lock:
             self._call("ahead", out)
@@ -166,13 +166,15 @@ class Scene(Sight):
 
     labels are the names of the detector in the order of its class numbers. view_degrees is what the camera sees from
     left to right: about 65 for most phones and laptops. aspect is the height of a picture divided by its width.
-    camera_metres is how high the camera is above the street. street is what your distances usually say about a level street
-    one picture height below the horizon, see vision.Distances.STREET. It keeps a wall from being taken for the street."""
+    camera_metres is about how high the camera is above the ground, and the distances correct it. off is how far all
+    distances of a picture are usually wrong together, as a part of them: vision.Distances.OFF for the model of this
+    package, 0.02 for a sensor that measures with light, and None if nobody knows their unit. Then only a visible ground
+    gives it."""
 
     _part = "scene"
 
-    def __init__(self, labels=(), *, view_degrees=65.0, aspect=0.75, camera_metres=1.4, street=None):
-        handle = n.scene_open(view_degrees, aspect, camera_metres, street or 0.0)
+    def __init__(self, labels=(), *, view_degrees=65.0, aspect=0.75, camera_metres=1.3, off=None):
+        handle = n.scene_open(view_degrees, aspect, camera_metres, off or math.inf)
         if not handle:
             raise ValueError("view_degrees must be from 10 to 150, aspect from 0.2 to 4 and camera_metres from 0.3 to 3")
         self._own(handle, n.scene_close)
@@ -188,13 +190,20 @@ class Scene(Sight):
         with self._lock:
             n.scene_reset(self._active())
 
-    def depth(self, captured_ms: int, distances):
-        """Takes a picture of distances: numbers in the form (height, width), about in metres, from a model or a sensor.
+    def up(self, captured_ms: int, x: float, y: float, z: float):
+        """Which way was up when the picture was made, as the device feels it: x to the right in the picture, y down and z
+        ahead. So the ground is known too while something hides it. Belongs before depth()."""
+        with self._lock:
+            n.scene_up(self._active(), captured_ms, x, y, z)
 
-        The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far. But
-        divide the millimetres of a depth camera by 1000. 0 or nan means not measured, and if that is a third of the view
-        ahead, nobody knows what is there. inf means that it is farther away than the sensor can see.
-        Belongs before update() for the same picture. Only distances give warnings. Without them, say() names things and never gets beyond level 1. See vision.Distances for a model."""
+    def depth(self, captured_ms: int, distances):
+        """Takes a picture of distances: metres in the form (height, width), from a model or a sensor.
+
+        The ground in it makes them better. If off is None, all of them may be up to three times too near or ten times too
+        far. 0 or nan means not measured, and if that is a third of the view ahead, nobody knows what is there. inf means
+        that it is farther away than the sensor can see.
+        Belongs before update() for the same picture. Only distances give warnings. Without them, say() names things and
+        never gets beyond level 1. See vision.Distances for a model."""
         a = _numbers(distances)
         with self._lock:
             code = n.scene_depth(self._active(), captured_ms, a.ctypes.data, a.size, a.shape[1], a.shape[0])

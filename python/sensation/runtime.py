@@ -263,15 +263,12 @@ def compare(reference, found) -> tuple[int, int, int]:
 
 
 def compare_distances(reference, found) -> tuple[int, int, int]:
-    """The same for distances: at how many of 100 places are they within three percent of each other?"""
+    """The same for distances: at how many of 100 places are they within four percent of each other?"""
     import numpy as np
 
     if reference.shape != found.shape or not np.isfinite(found).all():
         return 0, 100, 0
-    # The same factor everywhere does no harm, because the street gives the scale. So it is not counted as a mistake.
-    ratio = found / np.maximum(reference, 1e-6)
-    middle = float(np.median(ratio))
-    return int(100 * np.mean(np.abs(ratio - middle) < 0.03 * abs(middle))) if middle > 0 else 0, 100, 0
+    return int(100 * np.mean(np.abs(found / np.maximum(reference, 1e-6) - 1) < 0.04)), 100, 0
 
 
 HOPELESS = 3000  # milliseconds for a picture. The setup gives up long before that, at SLOW and LATE

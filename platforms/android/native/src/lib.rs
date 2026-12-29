@@ -12,7 +12,7 @@ use sensation_engine::models::{Eyes, Runtime};
 use sensation_engine::navigation::map::{self, Around, Map};
 use sensation_engine::navigation::{guide::Guide, place::Fix};
 use sensation_engine::navigator::{Navigator, Order, Part, Settings, Words, warnings};
-use sensation_engine::vision::{detect::STREET, prepare::Picture, things};
+use sensation_engine::vision::{detect::OFF, prepare::Picture, things};
 use std::collections::BTreeMap;
 use std::ffi::c_int;
 use std::path::Path;
@@ -165,9 +165,10 @@ native! {
 
 native! {
     /// Opens the models that the plan has chosen. `names` is the file of the model for names, and `labels` the list that it
-    /// knows. `view` is what the camera sees along the longer side of its pictures, in degrees.
+    /// knows. `view` is what the camera sees along the longer side of its pictures, in degrees, and `height` about how many
+    /// metres it is above the ground.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_eyes(
-        env, number: jlong, plan: JString<'l>, names: JString<'l>, labels: JString<'l>, distances: JString<'l>, view: jfloat
+        env, number: jlong, plan: JString<'l>, names: JString<'l>, labels: JString<'l>, distances: JString<'l>, view: jfloat, height: jfloat
     ) {
         let walk = walk(number)?;
         let (plan, labels) = (Plan::read(&plan.try_to_string(env)?), labels.try_to_string(env)?);
@@ -176,7 +177,7 @@ native! {
         let eyes = Eyes::open(runtime()?, &plan, (Path::new(&names), &labels), Path::new(&distances))?;
         let list = if plan.names.is_empty() { vec![] } else { labels_of(&labels) };
         let usual = plan.ways.first().map_or(0.0, |w| w.1) + plan.distances.first().map_or(0.0, |d| d.1);
-        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, 1.4, STREET, usual as f64) {
+        if !lock(&walk.navigator).camera(&list, eyes.distances.is_some(), view, height, OFF, usual as f64) {
             return Err("The camera of this phone sees an angle that cannot be right.".into());
         }
         *lock(&walk.eyes) = Some(Arc::new(Mutex::new(eyes)));
@@ -186,9 +187,11 @@ native! {
 
 native! {
     /// Looks at a picture: red, green, blue and something else for every point. `view` is as in `eyes`, because a phone with
-    /// several lenses can change them. Returns the level of the sentence about it.
+    /// several lenses can change them. The next three say which way was up in it, and zeros that nobody knows. Returns the
+    /// level of the sentence about it.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_look(
-        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, view: jfloat, captured: jlong, now: jlong
+        env, number: jlong, pixels: JByteBuffer<'l>, width: jint, height: jint, stride: jint, view: jfloat, right: jfloat, down: jfloat,
+        ahead: jfloat, captured: jlong, now: jlong
     ) -> jint {
         let walk = walk(number)?;
         let (start, count) = (env.get_direct_buffer_address(&pixels)?, env.get_direct_buffer_capacity(&pixels)?);
@@ -198,7 +201,7 @@ native! {
         let begin = Instant::now();
         let clock = || now as u64 + begin.elapsed().as_millis() as u64;
         let eyes = lock(&walk.eyes).clone().ok_or("The models are not open.")?;
-        Ok(lock(&eyes).look(&walk.navigator, picture, view, captured as u64, clock)? as jint)
+        Ok(lock(&eyes).look(&walk.navigator, picture, view, [right, down, ahead], captured as u64, clock)? as jint)
     }
 }
 
@@ -304,6 +307,14 @@ native! {
 }
 
 native! {
+    /// Where the phone was before the walk, `age` milliseconds ago. In a building the first new position can take long.
+    fn Java_io_github_ghoshsrinjoy_sensation_Native_wasAt(_env, number: jlong, lat: jdouble, lon: jdouble, accuracy: jfloat, age: jlong, now: jlong) {
+        lock(&walk(number)?.navigator).was_at(Fix { lat, lon, accuracy, time: 0.0 }, age.max(0) as u64, now as u64);
+        Ok(())
+    }
+}
+
+native! {
     /// Where the phone points, in degrees from north.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_facing(_env, number: jlong, degrees: jfloat) {
         lock(&walk(number)?.navigator).facing(degrees);
@@ -365,10 +376,13 @@ native! {
 
 native! {
     /// How it is going: pictures, does it warn now, usual milliseconds from a picture to its sentence, the most in 95 of
-    /// 100, is there a position, does it lead somewhere.
+    /// 100, is there a position, does it lead somewhere, and how many metres above the ground the camera is, 0 if nobody
+    /// knows that yet.
     fn Java_io_github_ghoshsrinjoy_sensation_Native_state(env, number: jlong, now: jlong) -> JString<'l> {
-        let s = lock(&walk(number)?.navigator).state(now as u64);
-        Ok(env.new_string(format!("{} {} {} {} {} {}", s.pictures, s.warns, s.latency, s.latency_95, s.position, s.going))?)
+        let walk = walk(number)?;
+        let navigator = lock(&walk.navigator);
+        let (s, height) = (navigator.state(now as u64), navigator.carried().unwrap_or(0.0));
+        Ok(env.new_string(format!("{} {} {} {} {} {} {height:.2}", s.pictures, s.warns, s.latency, s.latency_95, s.position, s.going))?)
     }
 }
 

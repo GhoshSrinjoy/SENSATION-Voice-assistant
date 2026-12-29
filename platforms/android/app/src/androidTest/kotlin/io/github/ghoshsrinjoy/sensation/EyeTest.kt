@@ -2,10 +2,11 @@ package io.github.ghoshsrinjoy.sensation
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
-import android.util.SizeF
+import android.view.Surface
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -71,10 +72,27 @@ class EyeTest : LifecycleOwner {
     /** A phone lists its lenses from wide to long, and the pictures come from one in the middle. */
     @Test
     fun lenses() {
-        val chip = SizeF(5.6f, 4.2f)
-        assertEquals(65.2f, Eye.angle(chip, 4.38f)!!, 0.1f)
-        assertEquals(65.2f, Eye.usual(chip, floatArrayOf(2.2f, 4.38f, 9f))!!, 0.1f)
-        assertEquals("a wide chip only gives its middle", 61.9f, Eye.angle(SizeF(6.4f, 3.6f), 4f)!!, 0.1f)
-        assertEquals("no camera of a phone sees that", null, Eye.usual(chip, floatArrayOf(0f, 0.5f, 60f)))
+        val chip = Chip(4000, 3000, 4000 / 5.6f)
+        assertEquals(65.2f, chip.view(4.38f)!!, 0.1f)
+        assertEquals(65.2f, chip.usual(floatArrayOf(2.2f, 4.38f, 9f))!!, 0.1f)
+        assertEquals("a wide chip only gives its middle", 61.9f, Chip(6400, 3600, 1000f).view(4f)!!, 0.1f)
+        assertEquals("no camera of a phone sees that", null, chip.usual(floatArrayOf(0f, 0.5f, 60f)))
+        assertEquals("what its maker has measured is better", 64.0f, chip.copy(measured = 3200f).view(4.38f)!!, 0.1f)
+        assertEquals("but not if it belongs to another size", 65.2f, chip.copy(measured = 6400f).view(4.38f)!!, 0.1f)
+        assertEquals(1f, chip.share(Rect(0, 0, 4000, 3000)), 0.001f)
+        assertEquals("a flat part still has the whole length", 0.75f, chip.share(Rect(0, 375, 4000, 2625)), 0.001f)
+        assertEquals("half of the picture is not half of the angle", 35.5f, Eye.smaller(65.2f, 0.5f), 0.1f)
+    }
+
+    /** What the phone feels as up, for a picture that is upright: against the sky, and a phone that looks at the floor. */
+    @Test
+    fun up() {
+        val g = 9.81f
+        val (straight, down) = floatArrayOf(0f, g, 0f) to floatArrayOf(0f, 0.7f * g, 0.7f * g) // the screen looks into the sky
+        assertEquals("up is up", listOf(0f, -g, 0f), Level.inPicture(straight, Surface.ROTATION_0).map { it + 0f })
+        assertTrue("away from where it looks", Level.inPicture(down, Surface.ROTATION_0).let { it[1] < 0 && it[2] < 0 })
+        for ((rotation, up) in listOf(Surface.ROTATION_90 to floatArrayOf(g, 0f, 0f), Surface.ROTATION_180 to floatArrayOf(0f, -g, 0f), Surface.ROTATION_270 to floatArrayOf(-g, 0f, 0f))) {
+            assertEquals("turned $rotation", listOf(0f, -g, 0f), Level.inPicture(up, rotation).map { it + 0f })
+        }
     }
 }

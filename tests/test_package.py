@@ -155,7 +155,7 @@ class Walking(unittest.TestCase):
             for f in up_the_street(end=85):
                 g.update(f)
             self.assertIn("Main Street", g.here())
-            self.assertIn("walking north", g.here())
+            self.assertIn("You walk north", g.here())
             self.assertIn("Mill Lane", g.next())
             self.assertIn("Rose Pharmacy", g.around())
             self.assertEqual(g.expects(), (True, False))
@@ -301,6 +301,22 @@ class Seeing(unittest.TestCase):
                 scene.depth(2, street())
 
     @unittest.skipIf(numpy is None, "needs numpy")
+    def test_the_floor_behind_furniture(self):
+        """In a room something hides most of the floor. A device that feels which way is up knows where it is all the same, but
+        only if its distances are metres."""
+        cupboards = street(1.2, wide=9, high=2.5)
+        for up, off, known in ((None, 0.12, False), ((0, -9.81, 0), 0.12, True), ((0, -9.81, 0), None, False), ((0, 0, 0), 0.12, False)):
+            with Scene(off=off, camera_metres=1.4) as scene:
+                for t in range(0, 1000, 100):
+                    if up:
+                        scene.up(t, *up)
+                    scene.depth(t, cupboards)
+                    scene.update(t, [])
+                self.assertEqual(scene.ahead is not None, known, (up, off))
+                if known:
+                    self.assertAlmostEqual(scene.ahead.metres, 1.2, delta=0.1)
+
+    @unittest.skipIf(numpy is None, "needs numpy")
     def test_old_distances_say_nothing(self):
         with Scene() as scene:
             scene.depth(1000, street(3))
@@ -403,7 +419,7 @@ class Looking(unittest.TestCase):
             y, x = (numpy.arange(high) + 0.5 - high / 2)[:, None] / long, (numpy.arange(wide) + 0.5 - wide / 2)[None, :] / long
             world = numpy.where(y > 0, 1.4 / numpy.maximum(y, 1e-6), 80.0).clip(0, 80) + 0 * x
             world[(abs(x) * 4 < 0.25) & (y * 4 < 1.4) & (y * 4 > -0.3)] = 4
-            with Look(self.Detector(), lambda picture: world) as look:
+            with Look(self.Detector(), lambda picture: world, camera_metres=1.4) as look:
                 look(0, numpy.zeros((high * 4, wide * 4, 3), numpy.uint8), lambda: 5)
                 self.assertAlmostEqual(look.ahead.metres, 4, delta=0.2)
 
@@ -476,12 +492,15 @@ class Setup(unittest.TestCase):
         self.assertIn("webgpu: wrong results at 97 of 100 places. Not used.", said)
         self.assertIsNone(choose(webgpu=-4)[0])
 
-    def test_the_model_for_distances_fits_its_weights(self):
-        raw = Path(install.__file__).with_name("distance.onnx").read_bytes()
-        self.assertGreater(raw.count(Path(install.DISTANCES.to).name.encode()), 100)
+    def test_the_model_for_distances_is_there(self):
+        """It comes with the package. What older versions have loaded for it is deleted."""
+        self.assertIn("metres", vision.about(vision.Distances.MODEL)["about"])
         self.assertIsNone(install.open_distances(install.Config()))
-        with self.assertRaisesRegex(install.SetupError, "sensation setup"):
-            install.open_distances(install.Config(distances="cpu"), FOLDER.name)
+        old, said = Path(FOLDER.name) / "models/distance", []
+        old.mkdir(parents=True)
+        (old / "old.pth").write_bytes(b"numbers")
+        install._old(Path(FOLDER.name), said.append)
+        self.assertEqual((old.exists(), len(said)), (False, 1))
         self.assertIsNone(install.open_detector(install.Config(distances="cpu"), FOLDER.name), "this computer has no time for names")
         with self.assertRaisesRegex(install.SetupError, "sensation setup"):
             install.open_detector(install.Config(), FOLDER.name)
@@ -513,9 +532,9 @@ class Setup(unittest.TestCase):
     def test_correct_distances(self):
         a, noise = street(5), numpy.random.default_rng(3).normal(1, 0.004, (126, 168))
         good = lambda b: sensation.runtime.compare_distances(a, b)[0]
-        self.assertEqual((good(a), good(1.2 * a * noise)), (100, 100))
-        self.assertLess(max(good(numpy.full_like(a, 5)), good(a[::-1]), good(a * numpy.nan), good(-a), good(a[:50])), 60)
-        self.assertEqual([vision.Distances.size(*wh) for wh in ((640, 480), (1280, 720), (480, 640), (3000, 200))], [(252, 336), (252, 448), (336, 252), (252, 784)])
+        self.assertEqual((good(a), good(1.02 * a * noise)), (100, 100))
+        self.assertLess(max(good(numpy.full_like(a, 5)), good(a[::-1]), good(a * numpy.nan), good(-a), good(a[:50]), good(1.2 * a)), 60)
+        self.assertEqual([vision.Distances.size(*wh) for wh in ((640, 480), (1280, 720), (480, 640), (3000, 200), (500, 500))], [(288, 384), (224, 384), (384, 288), (192, 384), (384, 384)])
 
     def test_downloads(self):
         data = os.urandom(700_000)
@@ -830,7 +849,7 @@ class Ways(unittest.TestCase):
                 return [Result(way, size, ok=True, ms=times[labels is None], same=20, total=20, plain_ms=130 if way == "webgpu" else 0) for size in sizes]
 
             model = Path(FOLDER.name) / "a.onnx"
-            fakes = dict(_distance_model=lambda *_: model, fetch=lambda *_: model, model_of=lambda *_: (model, ["person"]), open_detector=mock.DEFAULT, open_distances=lambda *_: None)
+            fakes = dict(fetch=lambda *_: model, model_of=lambda *_: (model, ["person"]), open_detector=mock.DEFAULT, open_distances=lambda *_: None)
             with mock.patch.multiple(install, **fakes), mock.patch.object(install.runtime, "installed", return_value=["cpu", "webgpu"]), mock.patch.object(install.runtime, "measure", measure), mock.patch.object(install.runtime, "together", return_value=together):
                 return install._camera(install.Config(option="standard"), options.OPTIONS["standard"], Setup.PC, Path(FOLDER.name), said.append, said.append), " ".join(said)
 
@@ -1214,7 +1233,7 @@ class Together(unittest.TestCase):
     def test_a_computer_that_has_no_time_for_names(self):
         picture = numpy.random.default_rng(8).integers(0, 255, (48, 64, 3), numpy.uint8)
         with self.make(detector=False) as nav:
-            for metres in (4.0, 3.4, 2.8, 2.2, 1.8, 1.4, 1.2, 1.2):
+            for metres in (4.0, 3.4, 2.8, 2.2, 1.8, 1.4, *[1.2] * 12):  # it stops, and after a second the answer knows that
                 self.measured = street(metres)
                 self.pictures.put(picture, now_ms())
                 time.sleep(0.1)
@@ -1418,12 +1437,12 @@ class CommandLine(unittest.TestCase):
                 self.assertEqual(ask(ready)[0], ["This Python does not have numpy. Please run: sensation setup"])
             with mock.patch.object(install, "missing", return_value=[]):
                 said = ask(ready)[0]
-                self.assertEqual(len(said), 3, said)
-                self.assertTrue("has changed" in said[0] and "nano is missing or damaged" in said[1] and "distances is missing or damaged" in said[2], said)
+                self.assertTrue("has changed" in said[0] and "nano is missing or damaged" in said[1], said)
             warns = install.Config(option="edge", distances="cpu", machine=Setup.PC.key())
-            with mock.patch.object(install, "missing", return_value=[]):
+            broken = [Result("cpu", 384, same=3, total=100)]
+            with mock.patch.object(install, "missing", return_value=[]), mock.patch.object(doctor.runtime, "measure", return_value=broken):
                 every = [text for works, text in doctor.look_into(warns, FOLDER.name, camera="none", gps="none", map=MAP, voice=False)]
-                self.assertTrue("has no names for things" in every[0] and "distances is missing or damaged" in every[1], every)
+                self.assertTrue("has no names for things" in every[0] and "distances gives wrong results" in every[1], every)
             with mock.patch.object(doctor.walk, "positions") as positions_, mock.patch.object(doctor.time, "monotonic", side_effect=[0, 1, 99]):
                 positions_.return_value.next.return_value, positions_.return_value.problem = None, "There is no receiver."
                 self.assertEqual(ask(install.Config(machine=Setup.PC.key()), gps="auto")[0], ["There is no position. There is no receiver."])

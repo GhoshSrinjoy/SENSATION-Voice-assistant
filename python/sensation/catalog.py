@@ -29,14 +29,12 @@ def _models():
     raw = json.loads(Path(__file__).with_name("models.json").read_text("utf8"))
     file = lambda m: File(m["url"], m["size"], m["sha256"], m["to"])
     detectors = [Detector(m["name"], m["labels"], file(m), {int(k): v for k, v in m["quality"].items()}, m["source"]) for m in raw["detectors"]]
-    return {d.name: d for d in detectors}, file(raw["distances"])
+    return {d.name: d for d in detectors}
 
 
 # The names come from D-FINE by Peng and others, Apache License 2.0. "small" needs twice the time for 86.0 with 640 pixels.
-# The distances come from Depth Anything V2 Small by Yang and others, trained for metres outdoors, Apache License 2.0. This is
-# the original file with its weights. It is never opened as a Python object: distance.onnx in this package says how to
-# calculate and at which byte of this file every number lies.
-DETECTORS, DISTANCES = _models()
+# The model for distances is part of this package.
+DETECTORS = _models()
 
 _EYE = "https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/b5bc085688ccfa7000829ebfdc23dee970940b05/"
 _SERVER = "https://github.com/ggml-org/llama.cpp/releases/download/b13729/llama-b13729-bin-"

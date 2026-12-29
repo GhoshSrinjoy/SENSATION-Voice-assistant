@@ -1,5 +1,6 @@
 package io.github.ghoshsrinjoy.sensation
 
+import android.content.Context
 import android.content.Intent
 import android.system.Os
 import android.view.View
@@ -45,10 +46,51 @@ class StartTest {
         Native.runtime()
         val s = Storage(context)
         assertEquals(listOf("small", "nano"), s.detectors.map { it.name })
-        assertTrue(s.weights.url.startsWith("https://") && s.weights.sha256.length == 64)
+        assertTrue(s.detectors.all { it.file.url.startsWith("https://") && it.file.sha256.length == 64 })
         // The trial opens the runtime. Without its files it says which one it needs first.
         val log = File(context.cacheDir, "trial.log").apply { delete() }
         assertEquals("load small", Native.plan(s.crossing(), "/nowhere", "small\tobjects365\t/nowhere\t512", log.path, 0.1f))
+    }
+
+    /** Version 2.1 has loaded 99 megabytes for another model, and what it has measured says nothing about the one of today. */
+    @Test
+    fun newModels() {
+        val s = Storage(context)
+        val (plan, ready, camera) = Triple(s.plan, s.ready, s.camera)
+        s.camera = true
+        val old = File(s.folder, "models/distance/old.pth").apply { parentFile!!.mkdirs() }.apply { writeText("numbers") }
+        s.distances.delete()
+        assertTrue(s.distances.length() > 1_000_000 && !old.exists())
+        s.plan = "names=\nways=\ndistances=cpu:50.0\nthreads=4"
+        s.ready = true
+        assertTrue(s.sees && !s.outdated)
+        context.getSharedPreferences("sensation", Context.MODE_PRIVATE).edit().putInt("models", 1).commit()
+        assertTrue(!s.sees && s.outdated)
+        s.plan = plan
+        s.ready = ready
+        s.camera = camera
+    }
+
+    /** The lower button goes on, the upper one goes back, and holding one of them chooses. */
+    @Test
+    fun theVolumeButtonsChoose() {
+        val done = mutableListOf<String>()
+        lateinit var keys: Keys
+        fun press(direction: Int, milliseconds: Long) {
+            tests.runOnMainSync { keys.press(direction) }
+            Thread.sleep(milliseconds)
+            tests.runOnMainSync { keys.release() }
+        }
+        tests.runOnMainSync { keys = Keys(context, true, { listOf("a", "b", "c").map { Item(it) { done += "took $it" } } }) { _, item -> done += item.label } }
+        press(1, Keys.HOLD + 300)
+        for (direction in listOf(1, 1, -1, -1)) press(direction, 50)
+        press(-1, Keys.HOLD + 300)
+        assertEquals(listOf("took a", "a", "b", "a", "c", "took c"), done)
+        // Both together belong to the phone, for example to start the screen reader.
+        tests.runOnMainSync { keys.press(1); keys.press(-1) }
+        Thread.sleep(Keys.HOLD + 300)
+        tests.runOnMainSync { keys.release() }
+        assertEquals(6, done.size)
     }
 
     @Test

@@ -24,12 +24,12 @@ Then type a question and press Enter. An empty line asks what is in front of you
 
 ## Carry the camera
 
-The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it how far away everything else is. If something close hides the ground, such as a wall, that is a warning of its own. After some seconds without the ground it says that it cannot warn you.
+The camera belongs on the chest and looks straight ahead. It has to see the ground a few meters in front of you, because the ground tells it where you walk. If something close hides the ground, such as a wall, that is a warning of its own. After some seconds without the ground it says that it cannot warn you.
 
-* `--height 1.2` is how many meters the camera is above the ground. Without it, 1.4 is assumed.
-* `--view 78` is how many degrees the camera sees along the longer side of its picture, so the number stays the same if you hold a phone upright. Without it, 65 is assumed, which fits most laptops and phones. If distances are always too long or too short, one of these two is wrong.
+* `--view 78` is how many degrees the camera sees along the longer side of its picture, so the number stays the same if you hold a phone upright. Without it, 65 is assumed, which fits most laptops and phones. **If all distances are too long, this number is too small,** and the other way round.
+* `--height 1.2` is how many meters the camera is above the ground. Without it, it begins with 1.3 and finds out the rest while you walk.
 
-An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would meet within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters."
+An urgent warning is short: "Careful, person ahead!" or, without a name, "Careful, something ahead!". It means that you would meet within about two seconds. What is still farther away is said more calmly: "Bench slightly right, about 4 meters." Below three meters it says half meters too.
 
 ## Go to a place
 

@@ -91,7 +91,7 @@ int64_t sensation_gpx(const uint8_t *data, size_t len, SensationFix *out, size_t
 
 /* ---- What the camera sees ----
    view_degrees is what the camera sees from left to right, aspect the height of a picture divided by its width,
-   camera_m how many metres the camera is above the street (about 1.4 on the chest). */
+   camera_m about how many metres the camera is above the ground (1.3 on the chest). The distances correct it. */
 typedef struct SensationScene SensationScene;
 /* level: 0 nothing special, 1 worth knowing, 2 comes closer, 3 contact is near. degrees: 0 ahead, negative left.
    metres is measured if there are distances, else estimated from the usual size. seconds counts until contact.
@@ -99,16 +99,16 @@ typedef struct SensationScene SensationScene;
 typedef struct {
   uint64_t id; uint32_t class_id; uint32_t level; float degrees; float metres; float seconds;
 } SensationSeen;
-/* What stands in the way. id is the track that it belongs to, 0 if nobody has a name for it. known is 0 if no street is
-   visible: then nobody knows what is ahead, and that does not mean that nothing is there. metres is not a number if
+/* What stands in the way. id is the track that it belongs to, 0 if nobody has a name for it. known is 0 if nobody knows
+   where the ground is: then nobody knows what is ahead, and that does not mean that nothing is there. metres is not a number if
    nothing is within 12 metres, seconds unless it comes closer. x and y: where it is in the picture, from 0 to 1. */
 typedef struct {
   uint64_t id; uint32_t known; uint32_t level; float degrees; float metres; float seconds; float x; float y;
 } SensationAhead;
-/* aspect: height of a picture divided by its width. camera_m: how high the camera is above the street. street: what your
-   distances usually say about a level street one picture height below the horizon, or 0 if you do not know it. It keeps a
-   wall from being taken for the street. */
-SensationScene *sensation_scene_open(float view_degrees, float aspect, float camera_m, float street);
+/* aspect: height of a picture divided by its width. off: how far all distances of a picture are usually wrong together, as
+   a part of them. That is 0.12 for the model that belongs to this engine, 0.02 for a sensor that measures with light, and
+   infinite if nobody knows their unit. Then only a visible ground gives it. */
+SensationScene *sensation_scene_open(float view_degrees, float aspect, float camera_m, float off);
 void sensation_scene_close(SensationScene *);
 void sensation_scene_reset(SensationScene *); /* after a change of the camera or the clock */
 /* group: 0 quiet, 1 obstacle, 2 person or animal, 3 vehicle, 4 landmark,
@@ -117,9 +117,12 @@ void sensation_scene_reset(SensationScene *); /* after a change of the camera or
  * vehicle of 2.5 or more needs a confidence of 0.7 for its name in a warning, unless it drives. */
 int32_t sensation_scene_class(SensationScene *, uint32_t class_id, const uint8_t *name, size_t len,
                               uint32_t group, float width_m, float height_m);
-/* A picture of distances for the newest picture: width * height numbers, line by line, about in metres, from a model or a
-   sensor. The street in it gives the exact scale, so all of them may be up to three times too near or ten times too far,
-   but divide millimetres by 1000. 0 or not a number means not measured, and if that is a third of the view ahead, nobody knows
+/* Which way was up when the picture was made, as the device feels it: x to the right in the picture, y down and z ahead, in
+   any unit. So the ground is known too while something hides it. Belongs before sensation_scene_depth. Leave it out if
+   nobody knows. */
+void sensation_scene_up(SensationScene *, uint64_t captured_ms, float x, float y, float z);
+/* A picture of distances for the newest picture: width * height numbers, line by line, in metres, from a model or a sensor.
+   The ground in it makes them better. 0 or not a number means not measured, and if that is a third of the view ahead, nobody knows
    what is there. Infinite means that it is farther away than the sensor can see. Belongs before sensation_scene_update for the same picture. Only distances give
    warnings: without them, sensation_scene_say names things and never gets beyond level 1. */
 int32_t sensation_scene_depth(SensationScene *, uint64_t captured_ms, const float *depth, size_t len,
@@ -189,11 +192,12 @@ typedef struct SensationLook SensationLook;
 /* labels: one name in each line, or none if there is no detector. measures: 1 if distances come, because only they give
    warnings. view_degrees: what the camera sees along the longer side of its pictures. For the rest see
    sensation_scene_open. */
-SensationLook *sensation_look_open(const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float street);
+SensationLook *sensation_look_open(const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float off);
 void sensation_look_close(SensationLook *);
 /* 0 leave this picture out, because it is older than the last one, 1 only its distances are needed, 2 also names. Use the
    time that is in captured_ms afterwards for the rest. */
 int32_t sensation_look_begin(SensationLook *, uint64_t *captured_ms, uint32_t width, uint32_t height);
+void sensation_look_up(SensationLook *, uint64_t captured_ms, float x, float y, float z); /* as sensation_scene_up */
 int32_t sensation_look_distances(SensationLook *, uint64_t captured_ms, const float *depth, size_t len, uint32_t width, uint32_t height);
 /* begin_ms and end_ms: when the detector began and ended, because names get at most a third of the time. */
 int32_t sensation_look_names(SensationLook *, uint64_t captured_ms, double begin_ms, double end_ms, const SensationDetection *boxes, size_t len);
@@ -247,7 +251,7 @@ int32_t sensation_navigator_fix(SensationNavigator *, const SensationFix *, uint
 int32_t sensation_navigator_received(SensationNavigator *, const SensationFix *, const uint8_t *problem, size_t len, int32_t over, uint64_t now_ms);
 
 /* The models are ready. As sensation_look_open, and usual_ms is what a picture needs on this device, 0 if unknown. */
-int32_t sensation_navigator_camera(SensationNavigator *, const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float street, double usual_ms);
+int32_t sensation_navigator_camera(SensationNavigator *, const uint8_t *labels, size_t len, int32_t measures, float view_degrees, float camera_m, float off, double usual_ms);
 /* For every picture: watch before you wait for it, then no_picture after half a second without one, or picture, everything
    of sensation_look until update, and looked. blind is 1 if sensation_view says that the lens is covered. */
 int32_t sensation_navigator_watch(SensationNavigator *, uint64_t now_ms);

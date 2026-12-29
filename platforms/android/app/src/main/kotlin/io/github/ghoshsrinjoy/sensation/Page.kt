@@ -22,7 +22,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /** Something that somebody can choose by touching it, or by saying one of its [words]. */
-class Choice(val label: String, val words: String, val color: Color = Color.PLAIN, val go: () -> Unit) {
+class Choice(var label: String, val words: String, val color: Color = Color.PLAIN, val go: () -> Unit) {
     /** The colours have a contrast of at least seven to one, for eyes that see only a little. */
     enum class Color(val back: Int, val text: Int) {
         MAIN(0xFFFFC83D.toInt(), 0xFF10131A.toInt()),
@@ -63,6 +63,14 @@ class Page(private val activity: Activity, title: String, text: String, val choi
     private val trouble = label("", 20f).apply { visibility = GONE; setTextColor(Choice.Color.STOP.back) }
     private val buttons = choices.map(::button)
 
+    /**
+     * On a small screen or with big letters the buttons may take at most two thirds. The most important one is the last, so
+     * that one is always there at first, and the others can be scrolled.
+     */
+    private val lower = object : ScrollView(activity) {
+        override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels * 2 / 3, MeasureSpec.AT_MOST))
+    }
+
     init {
         orientation = VERTICAL
         setBackgroundColor(BACK)
@@ -83,11 +91,7 @@ class Page(private val activity: Activity, title: String, text: String, val choi
         }
         val bottom = LinearLayout(activity).apply { orientation = VERTICAL; setPadding(side, 0, side, side) }
         for (b in buttons) bottom.addView(b, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = pixels(12) })
-        // On a small screen or with big letters the buttons may take at most two thirds. The most important one is the last, so
-        // that one is always there at first, and the others can be scrolled.
-        addView(object : ScrollView(activity) {
-            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(resources.displayMetrics.heightPixels * 2 / 3, MeasureSpec.AT_MOST))
-        }.apply { addView(bottom); post { scrollTo(0, bottom.height) } }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(lower.apply { addView(bottom); post { scrollTo(0, bottom.height) } }, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }
@@ -139,6 +143,21 @@ class Page(private val activity: Activity, title: String, text: String, val choi
     fun name(button: Int, label: String) {
         if (buttons[button].text.toString() != label) buttons[button].text = label
     }
+
+    /** A choice has a new name. A screen reader stays on its button and says it. */
+    fun renew(c: Choice) = buttons[choices.indexOf(c)].run {
+        text = c.label
+        @Suppress("DEPRECATION") // the new ways are for changes that nobody has asked for
+        announceForAccessibility(c.label)
+    }
+
+    /** Shows which button the volume buttons would choose now. A number without a button takes the mark away. */
+    fun mark(button: Int) {
+        buttons.forEachIndexed { i, b -> shape(b).setStroke(if (i == button) pixels(5) else 0, if (choices[i].color == Choice.Color.PLAIN) Choice.Color.MAIN.back else Choice.Color.PLAIN.text) }
+        buttons.getOrNull(button)?.let { lower.smoothScrollTo(0, it.top - pixels(12)) }
+    }
+
+    private fun shape(b: Button) = (b.background as RippleDrawable).getDrawable(0) as GradientDrawable
 
     private fun pixels(dp: Int) = (dp * activity.resources.displayMetrics.density).toInt()
 

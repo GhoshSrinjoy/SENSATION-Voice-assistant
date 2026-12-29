@@ -400,8 +400,7 @@ def bench(args):
         raise install.SetupError("The camera is not set up. Please run: sensation setup")
     jobs = [(config.detector, *there, config.backend, config.size, "things found")] if there else []
     if config.distances:
-        model = (install.home() / install.DISTANCES.to).with_name("distance.onnx")
-        jobs.append(("distances", model, None, config.distances, vision.Distances.SHORT, "places measured"))
+        jobs.append(("distances", vision.Distances.MODEL, None, config.distances, vision.Distances.LONG, "places measured"))
     for name, model, labels, backend, size, what in jobs:
         r = runtime.measure(model, labels, backend, [size], threads=config.threads, seconds=args.seconds)[0]
         if args.json:
@@ -469,7 +468,7 @@ def main(argv=None):
 
     def carried(q):
         q.add_argument("--view", type=float, default=65.0, help="how many degrees the camera sees along the longer side of its picture")
-        q.add_argument("--height", type=float, default=1.4, metavar="M", help="how many metres the camera is above the ground, 1.4 on the chest")
+        q.add_argument("--height", type=float, default=1.3, metavar="M", help="about how many metres the camera is above the ground, 1.3 on the chest")
 
     def add(name, work, text, *, as_json=True):
         q = sub.add_parser(name, help=text, description=text)

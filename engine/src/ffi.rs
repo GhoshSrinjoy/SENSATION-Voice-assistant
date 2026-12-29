@@ -557,8 +557,8 @@ pub struct SceneHandle {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn sensation_scene_open(view_degrees: f32, aspect: f32, camera_m: f32, street: f32) -> *mut SceneHandle {
-    Scene::new(view_degrees, aspect, camera_m, street).map_or(ptr::null_mut(), |scene| {
+pub extern "C" fn sensation_scene_open(view_degrees: f32, aspect: f32, camera_m: f32, off: f32) -> *mut SceneHandle {
+    Scene::new(view_degrees, aspect, camera_m, off).map_or(ptr::null_mut(), |scene| {
         Box::into_raw(Box::new(SceneHandle {
             scene,
             text: String::new(),
@@ -643,6 +643,14 @@ pub unsafe extern "C" fn sensation_view(
             None => -1,
         }
     })
+}
+/// # Safety
+/// Pass an exclusive live scene or null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sensation_scene_up(h: *mut SceneHandle, captured_ms: u64, x: f32, y: f32, z: f32) {
+    if let Some(h) = unsafe { h.as_mut() } {
+        h.scene.up(captured_ms, [x, y, z]);
+    }
 }
 /// # Safety
 /// Pass an exclusive live scene and len readable numbers.

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import desktop, install, maps, options, runtime, walk
 from .system import probe
+from .vision import Distances
 
 AGAIN = "Please run: sensation setup"
 
@@ -55,11 +56,7 @@ def _models(config, folder, s):
     if not config.distances:
         yield False, "This setup measures no distances, so the camera names things and never warns. Another option or a faster computer can change that."
         return
-    weights = folder / install.DISTANCES.to
-    if not weights.is_file() or install._checksum(weights) != install.DISTANCES.sha256:
-        yield False, f"The model for distances is missing or damaged. {AGAIN}"
-        return
-    result = runtime.measure(weights.with_name("distance.onnx"), None, config.distances, [252], threads=config.threads)[0]
+    result = runtime.measure(Distances.MODEL, None, config.distances, [Distances.LONG], threads=config.threads)[0]
     yield _speed("The model for distances", config.distance_ms, result)
 
 

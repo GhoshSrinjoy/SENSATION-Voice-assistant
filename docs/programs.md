@@ -26,9 +26,10 @@ with Guide("bremen.map") as guide:
 
 * `Sensation.route` turns a sentence into a proposal. It never carries anything out. `confirm` means that the program must ask first.
 * `Sensation.track` connects the boxes of one picture with those of the next. Any detector will do.
-* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances in meters as well, from a model or a depth camera, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
+* `Scene` turns these tracks into sentences with direction and distance. Give it a picture of distances in meters as well, and it finds the ground in it, measures what is in the way and warns. `scene.ahead` is the most urgent thing in numbers, and `None` means that nobody knows, not that the way is free.
+* The distances can come from a model or from a sensor such as a depth camera or a laser scanner. `off` says how far all distances of a picture are usually wrong together: `Distances.OFF` for the model of this package, and 0.02 for a sensor that measures with light. If the device feels which way is up, pass that with `scene.up`. Then the ground is known too while something hides it.
 * `Guide` knows the map: what comes next, where a place is and how to get there. `Receiver` reads GPS receivers and `import_map` turns a file of OpenStreetMap into a map.
-* `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple.
+* `sensation.vision.Detector` and `Distances` run the two models with ONNX Runtime, on the processor or on graphics from NVIDIA, AMD, Intel and Apple. The one for distances is part of the package: `Distances()(picture, view_degrees=65)` returns meters for every second point of what it sees. It has to know how many degrees the camera sees along the longer side.
 * `Look` puts the last three together for one picture after the other. Without a detector it still warns, and without distances it only names things:
 
 ```python

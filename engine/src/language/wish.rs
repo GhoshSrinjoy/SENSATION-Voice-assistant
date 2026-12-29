@@ -5,7 +5,7 @@ use crate::navigation::places::{clean, is_kind};
 use crate::language::router::{Decision, Router, normal, polite};
 use std::sync::OnceLock;
 
-/// What somebody wants, and the place or the thing: `goto`, `find`, `remember`, `forget`, `places`, `far` or `leave`.
+/// What somebody wants, and the place or the thing: `goto`, `find`, `remember`, `live`, `forget`, `places`, `far` or `leave`.
 /// An empty argument of `goto` means the place that was named last, `home` and `start` are the ones with these names.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Wish {
@@ -135,6 +135,12 @@ mod tests {
             ("Is there a bakery near me?", "find", "bakery"),
             ("Remember this place as my doctor", "remember", "doctor"),
             ("Hier wohne ich.", "remember", "home"),
+            ("Mein Zuhause ist hier", "remember", "home"),
+            ("My home is here.", "remember", "home"),
+            ("My home is at Main Street 7", "live", "main street 7"),
+            ("I live here", "remember", "home"),
+            ("I live at Main Street 7.", "live", "main street 7"),
+            ("Ich wohne in der Osterstraße 12", "live", "osterstraße 12"),
             ("How far is it?", "far", ""),
             ("How far is it to the station?", "find", "station"),
             ("Beende die Route", "leave", ""),
