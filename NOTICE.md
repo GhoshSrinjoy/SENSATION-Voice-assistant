@@ -21,18 +21,27 @@ translations that were checked and partly corrected. `training/walking.txt` hold
 by Tony Alter, [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/). The setup uses it to check whether a
 graphics processor finds the same things as the main processor.
 
+## The model for distances
+
+`python/sensation/distance.onnx` was trained for this project. It is part of the package and of the app, and it contains none of the pictures.
+
+| What | From | License |
+|---|---|---|
+| The first weights of its encoder | [MobileNetV4](https://huggingface.co/timm/mobilenetv4_conv_medium.e250_r384_in12k_ft_in1k) by Qin and others, trained by Ross Wightman for timm | Apache License 2.0 |
+| The big model that measured the pictures for it | [Depth Anything 3](https://huggingface.co/depth-anything/DA3METRIC-LARGE) by Lin and others. Nothing of it is in the file | Apache License 2.0 |
+| 176,820 photographs | [Open Images](https://storage.googleapis.com/openimages/web/index.html) | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/), as Open Images lists them |
+| 23,816 photographs that blind people have taken | [VizWiz](https://vizwiz.org/tasks-and-datasets/vqa/) by Gurari and others | CC BY 4.0 |
+| 3,650 pictures of walks with distances from two lenses | [SANPO](https://github.com/google-research-datasets/sanpo_dataset) by Google | CC BY 4.0 |
+
 ## What the setup loads
 
 These files are not part of this package. `sensation setup` loads them from their publishers.
 
 | What | From | License |
 |---|---|---|
-| Distances | [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) Small by Yang and others, trained for metres outdoors | Apache License 2.0 |
 | Names of things | [D-FINE](https://github.com/Peterande/D-FINE) by Peng and others, converted by the ONNX Community | Apache License 2.0 |
 | Questions about pictures | [VisionPsy2-850M](https://huggingface.co/qvac/VisionPsy2-850M-GGUF), run by [llama.cpp](https://github.com/ggml-org/llama.cpp) | Apache License 2.0, MIT License |
 | Maps | [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, as files of regions from [Geofabrik](https://download.geofabrik.de) | Open Database License |
-
-The setup loads the original file for the distances with its weights. `python/sensation/distance.onnx` in this package describes the calculation for it and contains none of the weights.
 
 `sensation setup desktop` also loads these for speech:
 
