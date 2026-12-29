@@ -27,12 +27,12 @@ class EngineTest {
             val picture = ByteBuffer.allocateDirect(width * height * 4)
             val out = StringBuilder()
             val times = mutableListOf<Long>()
-            file.inputStream().use { from ->
-                val line = ByteArray(picture.capacity())
+            file.inputStream().channel.use { from ->
                 var i = 0
-                while (from.readNBytes(line, 0, line.size) == line.size) {
+                while (true) {
                     picture.clear()
-                    picture.put(line)
+                    while (picture.hasRemaining() && from.read(picture) > 0) continue
+                    if (picture.hasRemaining()) break
                     val begin = System.nanoTime()
                     Native.watch(walk, 1000L + 250 * i)
                     Native.look(walk, picture, width, height, width * 4, 65f, 0f, 0f, 0f, 1000L + 250 * i, 1000L + 250 * i)
