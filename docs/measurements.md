@@ -22,7 +22,7 @@ These are single points between 0.4 and 6 meters away, without any help from the
 
 The model does not know the lens, so the program has to. With an angle that is 30% too small everything seems to be one and a half times as far away, and with 30% too much a third nearer. In the streets below there were 4.2 urgent warnings in a minute with the one and 9.9 with the other, instead of 7.1. The app takes the angle from the lens that has made the picture, because many phones have more than one.
 
-The halls and offices are the weak spot: there everything seems a quarter nearer than it is, so a warning comes too early.
+Two kinds of places are the weak spots. In halls and big offices everything seems a quarter nearer than it is, so a warning comes too early. Between buildings and in parks, single points were usually wrong by more than a third, and more often too far away than too near, so a warning can come late there. Along streets, as in the walks of the last row, it is much better.
 
 **Warning of what is in the way.** This was checked with the option standard and recorded walks from eight towns, because nobody should try it with their own head first.
 
@@ -33,7 +33,7 @@ The halls and offices are the weak spot: there everything seems a quarter nearer
 
 In time means from 4 seconds before that moment until half a second after it. Only moments with a view of the ground were counted. Version 2.1 said 14 of these 18 in time, when nobody had seen the recordings before. The rules have been changed since then with their help, so for this version they are not a test with new streets any more. The model for distances never saw them.
 
-There were 7 urgent warnings in a minute in these busy streets. A much bigger model for distances, which no phone could run, measured the same pictures: 152 of the 156 warnings were about something that it saw in the way as well, two about something farther away, and none about nothing. But this model has taught the small one, so both can make the same mistake. On a walk through the snow of Nuuk, where the camera looks into the sky and signs were drawn into the video, 5 of 17 warnings were about nothing. So this is a first check and no proof of safety. Nobody has walked there with it.
+There were 7 urgent warnings in a minute in these busy streets. A much bigger model for distances, which no phone could run, measured the same pictures: 152 of the 156 warnings were about something that it saw in the way as well, and two about something farther away. For the last two it had no answer. But this model has taught the small one, so both can make the same mistake. On a walk through the snow of Nuuk, where the camera looks into the sky and signs were drawn into the video, 5 of 17 warnings were about nothing. So this is a first check and no proof of safety. Nobody has walked there with it.
 
 **Whoever comes fast** was only tried in simulated streets. A runner or a cyclist who comes closer with 5 meters a second is announced 1.8 seconds before, with only three pictures a second 0.8 seconds before. The detector has to recognize a person or a vehicle for that. A car with 10 meters a second, which is 36 km/h, is announced only 0.8 seconds before, and what comes from the side not before it is in front of you. So none of this helps you to cross a street. What the detector does not know at all and what is faster than 4.5 meters a second is announced half a second before or later, because it looks like a wall that slides by while the camera turns.
 
@@ -69,7 +69,7 @@ A slow device misses more. These are all 47 encounters in 56 minutes:
 | wide, as it was recorded | 42 of 47 | 25 | 6.2 |
 | upright cutout | 42 of 47 | 27 | 6.0 |
 
-In a crowded hall with tables it warned 26 times in a minute, which is too much to listen to, and at night with a shaking camera it does not work well either. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
+In a crowded hall with tables it warned 26 times in a minute, which is too much to listen to, and at night with a shaking camera it does not work well either. In a narrow lane between two rows of houses it warned 4 times in a minute while the camera looked along the lane, and up to 10 times when it looked more to one side, because then the wall is ahead of it. What is lower than about 25 centimeters, such as a kerb, a hole or a step, gives no warning at all: that remains the work of the cane.
 
 **Finding things.** 1,704 street pictures of [Open Images](https://storage.googleapis.com/openimages/web/index.html) with boxes drawn by people. The number is the mean average precision for people, bicycles, motorcycles, cars, buses, trucks, traffic lights, stop signs and hydrants, at an overlap of 0.5.
 
@@ -92,7 +92,7 @@ In a crowded hall with tables it warned 26 times in a minute, which is too much 
 
 On top of that, 249 everyday sentences such as "Where am I?" always work, because they are in a fixed list. So do requests for places: the program knows about 340 ways to begin them and words for 150 kinds of places. One sentence takes about 10 microseconds.
 
-**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090, while other programs used less than a tenth of the processor. The time counts from the picture of the camera to the decision what to say, with distances and names.
+**Speed**, measured on a PC with a Core i7-13700K and a GeForce RTX 3090, while other programs used up to a quarter of the processor. The time counts from the picture of the camera to the decision what to say, with distances and names.
 
 | Way | Model and input | Median | 95% of the pictures |
 |---|---|---:|---:|
@@ -109,12 +109,13 @@ These are other machines, as the setup measured them. They are virtual computers
 
 | Machine | Model and input | Names | Distances | Together |
 |---|---|---:|---:|---:|
-| Apple M1, macOS | nano, 640 | 36 ms | 72 ms | 108 ms |
-| ARM, 4 cores, Linux | nano, 416 | 53 ms | 325 ms | 377 ms |
-| ARM, 4 cores, Windows | nano, 416 | 52 ms | 343 ms | 395 ms |
-| x86, 2 cores, Linux | nano, 416 | 53 ms | 396 ms | 449 ms |
-| Intel Core i7-8700B, 4 cores, macOS | nano, 416 | 173 ms | 962 ms | 1,135 ms |
+| AMD EPYC 9V45, 2 cores, Windows | nano, 512 | 49 ms | 20 ms | 68 ms |
+| Apple M1, macOS | nano, 640 | 68 ms | 18 ms | 86 ms |
+| ARM, 4 cores, Linux | nano, 416 | 52 ms | 43 ms | 95 ms |
+| ARM, 4 cores, Windows | nano, 416 | 58 ms | 46 ms | 103 ms |
+| AMD EPYC 7763, 2 cores, Linux | nano, 416 | 66 ms | 46 ms | 111 ms |
+| Intel Core i7-8700B, 4 cores, macOS | nano, 416 | 101 ms | 43 ms | 144 ms |
 
-So a computer with only a few processor cores is too slow for all warnings, and the setup says so. Measuring distances takes most of the time.
+With version 2.1 the distances alone took 325 to 962 ms on the last four of them, which was too slow for all warnings. Now two processor cores are enough.
 
 The package was tried by hand on Windows 11 and on Ubuntu 24.04, both with x86 processors. Every change is also installed, set up and tested automatically on Linux, Windows and macOS, each with x86 and ARM processors, and the same picture gives the same sentences there. This version of the app was only tried on virtual phones with Android 8, 9 and 16. They use the processor of the PC from above, so their speed says nothing about a real phone, and the app measures every phone at its first start. Nobody has walked a street with it yet. `--calm` leaves out everything from the camera that is not a warning.
