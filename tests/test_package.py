@@ -1233,7 +1233,7 @@ class Together(unittest.TestCase):
     def test_a_computer_that_has_no_time_for_names(self):
         picture = numpy.random.default_rng(8).integers(0, 255, (48, 64, 3), numpy.uint8)
         with self.make(detector=False) as nav:
-            for metres in (4.0, 3.4, 2.8, 2.2, 1.8, 1.4, 1.2, 1.2):
+            for metres in (4.0, 3.4, 2.8, 2.2, 1.8, 1.4, *[1.2] * 12):  # it stops, and after a second the answer knows that
                 self.measured = street(metres)
                 self.pictures.put(picture, now_ms())
                 time.sleep(0.1)
