@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 description = "Voice assistant of SENSATION for the desktop: controls a computer and describes pictures, offline"
 repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+license = "MIT"
 publish = false
 
 [dependencies]

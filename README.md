@@ -7,6 +7,8 @@
 [![Works offline](https://img.shields.io/badge/works-offline-15803d)](#how-it-works)
 [![Understands English and German](https://img.shields.io/badge/understands-English_%7C_German-7c3aed)](#on-foot)
 [![Early version, no safety device](https://img.shields.io/badge/status-early%2C_no_safety_device-b45309)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md)
+[![Four trained models](https://img.shields.io/badge/models-4_on_Hugging_Face-d97706?logo=huggingface&logoColor=white)](#the-models)
+[![MIT License](https://img.shields.io/badge/license-MIT-2563eb)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/LICENSE)
 [![Last change](https://img.shields.io/github/last-commit/GhoshSrinjoy/SENSATION-Voice-assistant/main?label=last%20change)](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/commits/main)
 
 SENSATION helps blind people to find their way on foot and to use a computer. It works offline. There is an app for Android phones and a program for Windows, Linux and macOS, and both have the same engine.
@@ -174,6 +176,26 @@ flowchart LR
 
 In flats that a laser scanner has measured as well, the distance to the nearest thing in the way was usually wrong by 14 centimeters. On recorded walks it announced 44 of 47 things in time that came closer than 2.5 meters in the way. At random moments it would be 30 of them, because it speaks often in busy streets. What is lower than about 25 centimeters, such as a kerb or a hole, gives no warning at all, and a fast car is announced less than a second before. [How well and how fast](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/docs/measurements.md) has all numbers, how they were measured, and what does not work well.
 
+## The models
+
+Four models were trained for this project, and you can use them in your own programs too. The page of each one is its data sheet: how it was trained, with which data, how well it works, and what it cannot do.
+
+| Model | What it does | Size | Where it runs |
+|---|---|---|---|
+| [SENSATION Distance](https://huggingface.co/Srinjoy99/sensation-distance) | says how far away everything in a picture is | 8.6 million parameters, 17 MB | in the app and on a computer |
+| [SENSATION Commands](https://huggingface.co/Srinjoy99/sensation-commands) | understands 55 commands in English and German | two files with 1.6 MB and 0.46 MB | in the app and on a computer |
+| [SENSATION Detector Small](https://huggingface.co/Srinjoy99/sensation-detector-small) | finds 376 kinds of things, among them doors, stairs, crosswalks, kerbs and poles | 10.7 million parameters | on a computer, if you choose it |
+| [SENSATION Detector Nano](https://huggingface.co/Srinjoy99/sensation-detector-nano) | the same with a quarter of the work, for slower devices | 4 million parameters | on a computer, if you choose it |
+
+The two detectors are new. They miss many stairs and all elevators, so the app and the setup still take the public ones. To try one on a computer, load it with the command `hf` of the package [huggingface_hub](https://pypi.org/project/huggingface-hub/):
+
+```sh
+hf download Srinjoy99/sensation-detector-small onnx/model.onnx --local-dir sensation-detector-small
+sensation setup --model sensation-detector-small/onnx/model.onnx
+```
+
+`sensation setup --model none` goes back to the public ones.
+
 ## What is where
 
 | Folder | What is in it |
@@ -214,3 +236,7 @@ What was built somewhere else can be packed as well: set `SENSATION_LIBRARY` to 
 1. Try the app on more real phones, and put it into a store, so that it installs and updates with one touch. Then the same for the iPhone. The engine is ready for its laser scanner: with real pictures of one, it is usually wrong by 1 centimeter.
 2. Record walks with the consent of everybody involved, together with blind people and mobility trainers, and check which warnings come, how early they come and which are wrong.
 3. Learn from such recordings what stays invisible today: kerbs, open doors, branches at head height and other things without a name in the public models.
+
+## License
+
+The code is under the [MIT License](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/LICENSE), and the four trained models are under the Apache License 2.0. The sentences, pictures, maps and parts that others have made keep their own licenses. [NOTICE.md](https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant/blob/main/NOTICE.md) names all of them.

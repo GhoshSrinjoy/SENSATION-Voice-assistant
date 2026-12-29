@@ -21,7 +21,8 @@ classifiers = [
   "Topic :: Adaptive Technologies",
   "Topic :: Scientific/Engineering :: Image Recognition",
 ]
-license-files = ["NOTICE.md", "engine/licenses.txt"]
+license = "MIT"
+license-files = ["LICENSE", "NOTICE.md", "engine/licenses.txt"]
 
 [project.urls]
 Repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"

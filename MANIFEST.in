@@ -1,4 +1,4 @@
-include NOTICE.md
+include LICENSE NOTICE.md
 graft engine
 graft assistant
 graft tests

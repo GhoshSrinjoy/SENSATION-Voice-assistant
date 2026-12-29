@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 description = "Offline engine of SENSATION: maps, positions, ways, warnings, object tracks and commands for blind people"
 repository = "https://github.com/GhoshSrinjoy/SENSATION-Voice-assistant"
+license = "MIT"
 publish = false
 
 [lib]

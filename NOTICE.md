@@ -1,16 +1,18 @@
-# Sources of the data
+# Sources and licenses
+
+The code of SENSATION is under the MIT License, see [LICENSE](LICENSE). The models that were trained for this project are under the Apache License 2.0. The text of that license is at the end of [engine/licenses.txt](engine/licenses.txt). What others have made keeps its own license, and this page lists it.
 
 ## Sentences for the commands
 
-`training/sentences.tsv` names the source of every sentence in its first column. The two files in `engine/models` were trained on it.
+`training/sentences.tsv` names the source of every sentence in its first column. The two files in `engine/models` were trained on it. They are under the Apache License 2.0, and their [data sheet](https://huggingface.co/Srinjoy99/sensation-commands) tells more.
 
 | Source | Sentences | License | Authors |
 |---|---:|---|---|
 | massive | 2,794 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | [MASSIVE](https://github.com/alexa/massive), copyright Amazon.com Inc. or its affiliates. Its English part comes from [SLURP](https://github.com/pswietojanski/slurp) by Bastianelli, Vanzo, Swietojanski and Rieser |
 | clinc | 1,699 | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [CLINC150](https://github.com/clinc/oos-eval) by Larson and others |
 | vizwiz | 512 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Questions of blind people from [VizWiz-VQA](https://vizwiz.org/tasks-and-datasets/vqa/) by Gurari and others |
-| generated | 5,063 | none | Written by a language model, not by people, and checked afterwards |
-| written | 2,278 | none | Written for this project |
+| generated | 5,063 | MIT License | Written by a language model, not by people, and checked afterwards |
+| written | 2,278 | MIT License | Written for this project |
 
 What was changed: every sentence got a label for this program. The German sentences marked `-translated` are machine
 translations that were checked and partly corrected. `training/walking.txt` holds further patterns that were written for this project.
@@ -23,7 +25,7 @@ graphics processor finds the same things as the main processor.
 
 ## The model for distances
 
-`python/sensation/distance.onnx` was trained for this project. It is part of the package and of the app, and it contains none of the pictures.
+`python/sensation/distance.onnx` was trained for this project. It is part of the package and of the app, and it contains none of the pictures. It is under the Apache License 2.0, like the encoder that it started from, and its [data sheet](https://huggingface.co/Srinjoy99/sensation-distance) tells more.
 
 | What | From | License |
 |---|---|---|
@@ -67,6 +69,8 @@ The app for Android also contains these, and shows the texts of all licenses und
 | Running the models | [ONNX Runtime](https://onnxruntime.ai) by Microsoft, without its classes for Java | MIT License |
 | Camera, and going on while the screen is off | the libraries CameraX and Lifecycle of [AndroidX](https://developer.android.com/jetpack/androidx), and what they need | Apache License 2.0 |
 | Language | [Kotlin](https://kotlinlang.org) | Apache License 2.0 |
+
+The files `gradlew`, `gradlew.bat` and `gradle/wrapper` in `platforms/android` start the build of the app. They come from [Gradle](https://gradle.org), Apache License 2.0, and are not part of the app.
 
 ## Recorded walks for the checks
 
